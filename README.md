@@ -1,4 +1,4 @@
-# Potion 0.1.10
+# Potion 0.1.11
 
 Windowsで使える、ローカル保存のノートアプリです。ページをタブで開き、見出し・リスト・表・画像を組み合わせて文書を作れます。アカウント登録やクラウド接続は不要です。
 
@@ -114,6 +114,22 @@ powershell -NoProfile -File scripts\build.ps1 -Mode Development -Yes
 既定ではPATH上の `python` を使用します。`-Python指定 3.12` のようなバージョン指定や、`-Python指定 .venv\Scripts\python.exe` のような実行ファイル指定もできます。仮想環境は任意です。ビルダーは環境を検査し、不足・不一致の依存を固定版で導入します。対話実行では導入前に一覧を表示して確認し、`-Yes` では導入も含めて進めます。ブラウザ試験とEXE作成にも同じPythonを使います。配布EXEの利用者にPythonの導入は必要ありません。
 
 リリース用ビルドは設定した配置先へ版付きEXEと固定名ランチャーを配置します。旧版を残し、同版は上書きしません。再ビルド時は `potion/__init__.py`、README、`editor/package.json`・lockのバージョンを更新してください。
+
+### 「npm.cmdが認識されません」と表示された場合
+
+ソースからのビルドにはNode.jsとnpmが必要です。会社PCでは会社で許可された方法で、npmを含むNode.jsのLTS版を導入してください。導入直後は端末を開き直します。配布済みの `Potion.exe` を使うだけなら、これらの導入やビルドは不要です。
+
+ビルダーはPATHと標準の導入先からNode.jsを探し、同じフォルダーの `npm.cmd` を使います。見つからない場合は、Pythonの依存導入や画面資材の作成より前に説明を表示して停止します。独自の場所へ導入している場合は、次のように実際のパスを指定できます。PATHの補完はビルド中のプロセス内だけです。
+
+```powershell
+powershell -NoProfile -File scripts\build.ps1 -Mode Development -Node "C:\導入先\node.exe" -Yes
+```
+
+初回の画面用依存の導入は上記の `npm --prefix editor ci` で行います。npmがPATHにない場合は `& "C:\導入先\npm.cmd" --prefix editor ci` と指定してください。Node.js自体はビルダーから自動導入しません。
+
+共有フォルダーからはビルド用batを使用してください。batの `pushd` が作る一時ドライブ上でPowerShellも実行し、終了時の `popd` で解除します。UNCパスを直接 `-File` に指定した実行は案内を出して停止します。CMD起動時のUNC警告がbatの処理開始前に表示される場合がありますが、後続の「失敗」とは区別してください。初回の `npm ci` も、コマンドプロンプトで対象フォルダーへ `pushd` してから実行し、終了後に `popd` してください。
+
+ビルド中のPython出力・PowerShellの読取り・ログファイルはUTF-8に揃えています。工程名と失敗理由も `build/logs/` に記録します。
 
 ## 動作範囲とライセンス
 

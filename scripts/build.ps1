@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [string]$Node='', [switch]$Yes)
+param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'build_tools.ps1')
 $ルート=Split-Path -Parent $PSScriptRoot
@@ -33,10 +33,6 @@ function 工程を実行([string]$説明,[int]$率,[string]$実行,[string[]]$�
 }
 try {
     if($ルート.StartsWith('\\')) { throw '共有フォルダー上のビルドはビルド実行_開発用.batまたはビルド実行_リリース用.batから開始してください。一時ドライブを利用してUNCパスでのCMD実行を避けます。' }
-    $nodeTools=Resolve-BuildNode -Node $Node
-    Write-BuildMessage "Node.js: $($nodeTools.Node)`nnpm: $($nodeTools.Npm)"
-    工程を実行 'Node.js環境の確認' 0 $nodeTools.Node @('--version')
-    工程を実行 'npm環境の確認' 0 $nodeTools.Npm @('--version')
     工程を実行 'Python環境の確認' 1 $Python @('scripts/check_dependencies.py','--environment-only')
     $計画パス=[IO.Path]::ChangeExtension($ログ,'.pip.json')
     工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r','requirements-build.txt')
@@ -50,19 +46,15 @@ try {
     if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 2 $Python @('-m','potion.release','check') }
     工程を実行 '固定依存の確認' 5 $Python @('scripts/check_dependencies.py')
     工程を実行 '依存関係の確認' 10 $Python @('-m','pip','check')
-    工程を実行 '画面資材の作成' 15 $nodeTools.Npm @('--prefix','editor','run','build')
+    工程を実行 '画面資材の作成' 15 $Python @('scripts/build_assets.py')
     工程を実行 '保存と終了の試験' 25 $Python @('-m','unittest','discover','-s','tests','-v')
-    Push-Location (Join-Path $ルート 'editor')
-    try {
-        工程を実行 'Edgeの編集試験' 40 $nodeTools.Node @('test.mjs')
-        工程を実行 'タブと非同期保存の試験' 50 $nodeTools.Node @('test-tabs.mjs')
-        工程を実行 '絵文字と移動線の試験' 52 $nodeTools.Node @('test-ui-repro.mjs')
-        工程を実行 'フォルダと取込の試験' 55 $nodeTools.Node @('test-import-tree.mjs')
-        工程を実行 'コピーと画像と列の試験' 57 $nodeTools.Node @('test-layout.mjs')
-        工程を実行 '設定画面の試験' 58 $nodeTools.Node @('test-settings.mjs')
-    } finally { Pop-Location }
-    工程を実行 'EXE・ランチャー・ZIP作成' 60 $Python @('scripts/build.py','--mode',$Mode)
-    Write-Host "`n完了: dist/Potion.exe`nログ: $ログ" -ForegroundColor Green
+    工程を実行 'Edgeの編集試験' 40 $Python @('scripts/test_browser.py')
+    $packageArgs=@('scripts/build.py','--mode',$Mode)
+    if($StageOnly){$packageArgs+='--stage-only'}
+    $packageLabel=if($StageOnly){'検証用EXE作成'}else{'EXE・ランチャー・ZIP作成'}
+    工程を実行 $packageLabel 60 $Python $packageArgs
+    $resultPath=if($StageOnly){"build/package/Potion.exe（dist未更新）"}else{"dist/Potion.exe"}
+    Write-Host "`n完了: $resultPath`nログ: $ログ" -ForegroundColor Green
     exit 0
 } catch { Write-BuildMessage "`n失敗: $($_.Exception.Message)`nログ: $ログ" Red; exit 1 }
 finally { Write-Progress -Activity 'Potion ビルド' -Completed }

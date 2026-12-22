@@ -10,7 +10,7 @@ export function initSidebar(preferences, save) {
     workspace.classList.toggle('sidebar-pinned',pinned)
     if(narrow())workspace.classList.toggle('sidebar-open',expanded)
     toggle.setAttribute('aria-expanded',String(expanded))
-    toggle.title=!expanded?'ページ一覧を一時展開':!pinned?'ページ一覧を固定':'ページ一覧を折りたたむ'
+    toggle.title=!expanded?'ダブルクリックでページ一覧を展開・固定':!pinned?'ページ一覧を固定':'ページ一覧を折りたたむ'
     iconButton(pin,pinned?'collapse':'pin',pinned?'折りたたむ':'展開を固定')
     pin.setAttribute('aria-label',pin.title);grip.hidden=!pinned
   }
@@ -18,12 +18,10 @@ export function initSidebar(preferences, save) {
     clearTimeout(timer);pinned=mode==='pinned';expanded=mode!=='closed'
     save({sidebarPinned:pinned});render()
   }
-  toggle.onclick=()=>change(!expanded?'temporary':!pinned?'pinned':'closed')
+  toggle.onclick=()=>{if(expanded)change('closed')}
+  toggle.ondblclick=()=>change('pinned')
   pin.onclick=()=>change(pinned?'closed':'pinned')
-  sidebar.addEventListener('dblclick',event=>{if(!event.target.closest('button,input,a,[role=separator],.tree-row')){event.preventDefault();toggle.onclick()}})
-  sidebar.addEventListener('mouseenter',()=>{clearTimeout(timer);if(!expanded&&!narrow()){expanded=true;render()}})
-  sidebar.addEventListener('mouseleave',()=>{if(!pinned)timer=setTimeout(()=>{if(!sidebar.contains(document.activeElement)){expanded=false;render()}},1000)})
-  sidebar.addEventListener('focusout',()=>{if(!pinned&&!sidebar.matches(':hover'))timer=setTimeout(()=>{expanded=false;render()},1000)})
+  sidebar.addEventListener('dblclick',event=>{if(!event.target.closest('button,input,a,[role=separator],.tree-row')){event.preventDefault();change(expanded?'closed':'pinned')}})
   const menu=document.getElementById('sidebar-menu')
   sidebar.addEventListener('contextmenu',event=>{
     if(event.target.closest('input'))return

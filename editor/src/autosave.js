@@ -29,6 +29,7 @@ export class Autosave {
       tab.saving=true; this.notify(tab)
       const result=await this.send({...value,id:tab.id,revision:tab.revision})
       tab.revision=result.revision; tab.metadata=result.metadata||tab.metadata;tab.committed=change; tab.error=null
+      tab.afterSave?.()
       tab.dirtySince=this.dirty(tab)?Date.now():0
     }
     const task=this.tail.catch(()=>{}).then(run)

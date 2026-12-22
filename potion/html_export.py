@@ -18,6 +18,13 @@ def render_html(node, assets):
             tag = {'bold':'strong', 'italic':'em', 'underline':'u', 'strike':'del', 'code':'code'}.get(mark['type'])
             if tag:
                 body = f'<{tag}>{body}</{tag}>'
+            elif mark['type']=='textColor':
+                color=mark.get('attrs',{}).get('color','')
+                if re.fullmatch(r'#[0-9a-fA-F]{6}',color):body=f'<span style="color:{color}">{body}</span>'
+            elif mark['type']=='highlight':
+                color=next((m.get('attrs',{}).get('color','') for m in node.get('marks',[]) if m['type']=='textColor'),'#29231b')
+                if not re.fullmatch(r'#[0-9a-fA-F]{6}',color):color='#29231b'
+                body=f'<mark style="background-color:#fff2a8;color:{color}">{body}</mark>'
             elif mark['type'] == 'link':
                 href = mark.get('attrs', {}).get('href', '')
                 if re.match(r'^(https?://|mailto:)', href, re.I):

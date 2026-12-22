@@ -7,3 +7,4 @@
 
 # Generated JavaScript may contain significant spaces inside multiline string literals.
 potion/web/*.js -whitespace
+editor/vendor/vendor.js -whitespace

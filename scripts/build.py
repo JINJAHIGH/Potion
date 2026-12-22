@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).absolute().parents[1]
 sys.path.insert(0, str(ROOT))
 from potion import __version__
-from potion.config import load_config, config_text, PERSONAL_KEYS
+from potion.config import load_config, config_text
 from potion.filesystem import inspect_path, ensure_directories, list_files
 from potion.release import atomic_write, check_release, publish, write_launcher
 
@@ -16,10 +16,9 @@ from potion.release import atomic_write, check_release, publish, write_launcher
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mode', choices=['Development', 'Release'], default='Development')
+    parser.add_argument('--stage-only', action='store_true', help='実行中EXEを置換せず、検証済みEXEをbuild/packageへ作成する')
     args = parser.parse_args()
     config = load_config()
-    if any(config[key] for key in PERSONAL_KEYS):
-        raise ValueError('保存先・ログ先・更新者名は個人設定へ移してください。共通EXEには同梱できません。')
     if args.mode == 'Release': check_release(config)
     build, dist = ROOT / 'build', ROOT / 'dist'
     ensure_directories([build, dist, build / 'defaults'])
@@ -45,10 +44,13 @@ def main():
     if result.stdout.strip() != 'Potion ' + __version__:
         raise ValueError('EXEのバージョンが一致しません。')
     subprocess.run([sys.executable,'scripts/smoke_conversion.py',str(executable)],cwd=ROOT,check=True)
+    if args.stage_only:
+        print('検証用EXE作成完了（dist未更新）:', executable)
+        return
     atomic_write(dist / 'Potion.exe', executable.read_bytes())
     atomic_write(stamp, (__version__+'\n').encode())
     write_launcher(dist)
-    documents = ['README.md', 'LICENSE', 'potion_config.example.py', 'potion_user_config.example.py',
+    documents = ['README.md', 'LICENSE', 'potion_config.example.py',
                  'docs/architecture.md', 'docs/licenses.md', 'docs/verification.md', 'docs/research.md',
                  'assets/potion-purple-64.png']
     for name in documents:

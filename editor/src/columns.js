@@ -1,4 +1,4 @@
-import {Node} from '@tiptap/core'
+import {v0 as Node} from './vendor.js'
 export const Column=Node.create({name:'column',content:'block+',isolating:true,defining:true,parseHTML:()=>[{tag:'div[data-potion-column]'}],renderHTML:()=>['div',{'data-potion-column':'',class:'potion-column'},0]})
 export const Columns=Node.create({
  name:'columns',group:'block',content:'column{2,4}',isolating:true,defining:true,

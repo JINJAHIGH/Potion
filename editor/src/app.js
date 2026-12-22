@@ -1,3 +1,4 @@
+import './editor.js'
 import {showSettings,applyAppearance} from './settings.js'
 import {Autosave,saveTransport} from './autosave.js'
 import {initSidebar} from './sidebar.js'
@@ -11,7 +12,7 @@ const token=location.hash.slice(1)||sessionStorage.getItem('potion-token')
 if(token) sessionStorage.setItem('potion-token',token)
 history.replaceState(null,'','/')
 const client=crypto.randomUUID(), tabs=new Map()
-let sidebar
+let sidebar,creationTail=Promise.resolve()
 let lastExport=null
 let tree,current=null,pages=[],root='',active=true,closing=false,restoring=true,importBusy=0,navigation=Promise.resolve()
 let preferences={recentEmoji:[],sidebarPinned:true,sidebarWidth:236,tabs:[],activeTab:'',dark:false}, preferencesReady=true
@@ -19,7 +20,7 @@ let preferenceTimer,preferenceTail=Promise.resolve(),preferencePatch={}
 
 async function api(name,data={}) {
   const response=await fetch('/api/'+name,{method:'POST',headers:{'X-Potion-Token':token||'','Content-Type':'application/json'},
-    body:JSON.stringify({...data,client}),signal:AbortSignal.timeout(name==='image-reference'?130000:name==='import'?60000:30000)})
+    body:JSON.stringify({...data,client}),signal:AbortSignal.timeout(['image-reference','export'].includes(name)||(name==='settings'&&data.action==='export')?130000:name==='import'?60000:30000)})
   const result=await response.json()
   if(!response.ok) throw Error(result.error||'処理を完了できませんでした。')
   return result
@@ -83,8 +84,8 @@ function renderTabs() {
 }
 function renderPages() { tree?.render() }
 async function refreshPages() {
-  const info=await api('list');pages=info.pages;root=info.root
-  byId('version').textContent=info.version;byId('storage').title=root;if(tree)await tree.refresh();renderPages()
+  const info=await api('list');pages=[...info.pages,...pages.filter(p=>tabs.has(p.id)&&!info.pages.some(item=>item.id===p.id))];root=info.root
+  byId('version').textContent=info.version;if(tree)await tree.refresh();renderPages()
   const recovery=byId('recovery');recovery.replaceChildren()
   for(const item of info.recovery||[]) {
     const button=document.createElement('button');button.className='recovery-row';button.textContent='保護データを復元 · '+item.title;button.disabled=!!item.invalid
@@ -122,7 +123,18 @@ async function openPage(id) {
   if(preferences.animations!==false&&!matchMedia('(prefers-reduced-motion: reduce)').matches) byId('paper').animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:160,easing:'ease-out'})
 }
 async function newPage(parent=tree?.parent) {
-  checkCapacity();const page=await api('create');await tree?.place(page.id,parent);await refreshPages();await openPage(page.id);window.noteEditor.commands.focus('start')
+  checkCapacity()
+  const id=crypto.randomUUID().replaceAll('-',''),previous=tabs.get(current)
+  if(previous)autosave.save(previous).catch(()=>{})
+  Note.openTab(id,{document:{type:'doc',content:[{type:'pageTitle'},{type:'paragraph'}]},assets:{},revision:null})
+  const tab={id,revision:null,metadata:{},change:1,committed:0,dirtySince:Date.now(),error:null,pending:null,saving:false}
+  tabs.set(id,tab);current=id;pages.push({id,title:'無題',parent});renderPages();updateState(tab);rememberTabs();window.noteEditor.commands.focus('start')
+  tab.afterSave=()=>{
+    if(tab.placing||tab.placed)return
+    tab.placing=true
+    creationTail=creationTail.catch(()=>{}).then(async()=>{await tree?.place(id,parent);tab.placed=true;await refreshPages()}).catch(report).finally(()=>{tab.placing=false})
+  }
+  autosave.save(tab).catch(report)
 }
 async function closeTab(id) {
   const tab=tabs.get(id);if(!tab)return
@@ -135,7 +147,7 @@ async function closeTab(id) {
 addEventListener('potion-change',()=>{
   const tab=tabs.get(current);if(!tab||!active)return
   autosave.changed(tab)
-  const page=pages.find(p=>p.id===current);if(page)page.title=titleFor(current)
+  const page=pages.find(p=>p.id===current);if(page){const oldIcon=page.icon;page.title=titleFor(current);page.icon=Note.tabInfo(current).icon;if(oldIcon!==page.icon)renderPages()}
   // 入力ごとの全文比較・画像のJSON化・一覧全体の作り直しは行わない。
   const row=byId('pages').querySelector(`[data-id="${current}"] .tree-label`);if(row)row.textContent=titleFor(current)
 })
@@ -147,8 +159,7 @@ Note.rememberEmoji=emoji=>queuePreferences({recentEmoji:[emoji,...preferences.re
 
 async function exportPage(format='markdown') {
   const id=current;await autosave.flush(tabs.get(id))
-  if(!confirm(format==='markdown'?'Markdownを書き出します。表の結合・列幅、下線、折りたたみ、画像サイズなどはHTMLで補います。表示は閲覧ソフトによって異なります。元のページは残ります。':format==='html'?'HTMLを書き出します。文書の見た目を残す閲覧用です。元のページは残ります。':'テキストを書き出します。書式・表の構造・画像は残りません。元のページは残ります。'))return
-  const result=await api('export',{id,format});showExport(result)
+  const result=await api('export',{id,format});if(result.cancelled)return;showExport(result)
   if(['file','folder'].includes(preferences.openExport))await api('open-export',{exportId:result.exportId,target:preferences.openExport})
 }
 function importPage(mode='markdown') {
@@ -177,8 +188,15 @@ byId('new-page').onclick=()=>navigate(newPage);byId('new-tab').onclick=()=>navig
 byId('search').oninput=renderPages;byId('protect').onclick=()=>protect().catch(report)
 byId('retry').onclick=()=>autosave.flush(tabs.get(current)).then(()=>notice('')).catch(report)
 for(const target of ['folder','file'])byId('open-export-'+target).onclick=async()=>{const button=byId('open-export-'+target);button.disabled=true;try{await api('open-export',{exportId:lastExport,target})}catch(error){report(error)}finally{button.disabled=false}}
-byId('storage').onclick=()=>notice('保存先: '+root)
-byId('theme').onclick=()=>{const theme=document.body.classList.contains('dark')?'light':'dark';queuePreferences({theme,dark:theme==='dark'});applyAppearance(preferences)}
+byId('theme').onclick=async()=>{
+ const theme=document.body.classList.contains('dark')?'light':'dark'
+ queuePreferences({theme,dark:theme==='dark'})
+ const apply=()=>applyAppearance(preferences)
+ if(!document.startViewTransition||preferences.animations===false||matchMedia('(prefers-reduced-motion: reduce)').matches){apply();return}
+ const transition=document.startViewTransition(apply)
+ await transition.ready
+ document.documentElement.animate({clipPath:['circle(0px at 0% 100%)',`circle(${Math.hypot(innerWidth,innerHeight)}px at 0% 100%)`]}, {duration:550,easing:'ease-out',pseudoElement:'::view-transition-new(root)'})
+}
 byId('settings').onclick=()=>showSettings({read:()=>({...preferences}),api,preview:value=>{applyAppearance(value);sidebar?.apply(value)},exported:showExport,save:async patch=>{if(!preferencesReady)throw Error('既存の設定を読み込めないため上書きできません。');await flushPreferences();const result=await api('preferences',{patch});Object.assign(preferences,result);applySettings(preferences)}}).catch(report)
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>applyAppearance(preferences))
 byId('markdown-file').onchange=async event=>{

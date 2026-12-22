@@ -1,29 +1,32 @@
+import {Mark} from './vendor.js'
 import {clipboardContent,copyContent,copyEvent} from './clipboard.js'
 import {Column,Columns,insertColumns} from './columns.js'
 import {icon as faIcon} from './icons.js'
-import MarkdownIt from 'markdown-it'
+import {v1 as MarkdownIt} from './vendor.js'
 import {showEmojiPicker,closeEmojiPicker} from './emoji.js'
-import { Editor, Node as TiptapNode, mergeAttributes } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
-import { Placeholder } from '@tiptap/extensions'
-import { TableKit } from '@tiptap/extension-table'
-import TaskList from '@tiptap/extension-task-list'
-import TaskItem from '@tiptap/extension-task-item'
-import { Details, DetailsSummary, DetailsContent } from '@tiptap/extension-details'
-import Image from '@tiptap/extension-image'
-import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
-import { DOMParser as PMDOMParser } from '@tiptap/pm/model'
-import { NodeSelection, TextSelection } from '@tiptap/pm/state'
-import { closeHistory } from '@tiptap/pm/history'
-import { createLowlight } from 'lowlight'
-import javascript from 'highlight.js/lib/languages/javascript'
-import python from 'highlight.js/lib/languages/python'
-import sql from 'highlight.js/lib/languages/sql'
-import vbnet from 'highlight.js/lib/languages/vbnet'
-import json from 'highlight.js/lib/languages/json'
-import xml from 'highlight.js/lib/languages/xml'
-import powershell from 'highlight.js/lib/languages/powershell'
+import {v2 as Editor,v0 as TiptapNode,v3 as mergeAttributes} from './vendor.js'
+import {v4 as StarterKit} from './vendor.js'
+import {v5 as Placeholder} from './vendor.js'
+import {v6 as TableKit} from './vendor.js'
+import {v7 as TaskList} from './vendor.js'
+import {v8 as TaskItem} from './vendor.js'
+import {v9 as Details,v10 as DetailsSummary,v11 as DetailsContent} from './vendor.js'
+import {v12 as Image} from './vendor.js'
+import {v13 as CodeBlockLowlight} from './vendor.js'
+import {v14 as PMDOMParser} from './vendor.js'
+import {v15 as NodeSelection,v16 as TextSelection} from './vendor.js'
+import {v17 as closeHistory} from './vendor.js'
+import {v18 as createLowlight} from './vendor.js'
+import {v19 as javascript} from './vendor.js'
+import {v20 as python} from './vendor.js'
+import {v21 as sql} from './vendor.js'
+import {v22 as vbnet} from './vendor.js'
+import {v23 as json} from './vendor.js'
+import {v24 as xml} from './vendor.js'
+import {v25 as powershell} from './vendor.js'
 
+const TextColor=Mark.create({name:'textColor',addAttributes(){return {color:{default:'#7952dc',parseHTML:e=>e.getAttribute('data-color')||'#7952dc'}}},parseHTML(){return [{tag:'span[data-color]'}]},renderHTML({HTMLAttributes}){return ['span',{'data-color':HTMLAttributes.color,style:'color:'+HTMLAttributes.color},0]}})
+const Highlight=Mark.create({name:'highlight',parseHTML(){return [{tag:'mark'}]},renderHTML(){return ['mark',{style:'background-color:#fff2a8;color:#29231b'},0]}})
 const $ = id => document.getElementById(id)
 const lowlight = createLowlight({ javascript, js: javascript, python, sql, vb: vbnet, json, xml, powershell })
 const languages = { javascript: 'JavaScript', js: 'JavaScript', text: 'プレーンテキスト', vb: 'VBA', sql: 'SQL Server', python: 'Python', json: 'JSON', xml: 'XML', powershell: 'PowerShell' }
@@ -114,7 +117,7 @@ function renderMenu(items, title, x, y, { compact = false, input = false } = {})
   menu.setAttribute('aria-label',title)
   menu.append(el('div', 'menu-heading', title))
   if (input) { const search = el('input', 'menu-input'); search.placeholder = 'ブロックを検索…'; search.value = menuQuery; search.oninput = () => { menuQuery = search.value; menuIndex = 0; showChoices(x, y, true) }; menu.append(search) }
-  items.forEach((item, i) => { const row = button('', '', () => item.run()); row.className = `menu-item${compact ? ' compact' : ''}${i === menuIndex ? ' active' : ''}`; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(i === menuIndex)); const glyph=el('span','menu-icon');glyph.append(faIcon(item.symbol||({'＋':'plus','↓':'save','↗':'export','↶':'undo','↷':'redo','⏻':'exit','↔':'layout','A':'font','T':'font','☑':'checklist','≡':'list','1.':'ordered','▸':'right','❞':'quote','―':'minus','▦':'table','▧':'image','<>':'code','H₁':'heading','H₂':'heading','H₃':'heading'})[item.icon]||'file'));row.append(glyph); const label = el('span'); label.append(el('strong', '', item.label)); if (item.description && !compact) label.append(el('small', '', item.description)); row.append(label); if (item.shortcut) row.append(el('span', 'menu-shortcut', item.shortcut)); row.onmouseenter = () => { menuIndex = i; highlightMenu() }; row.onmousedown = event => event.preventDefault(); menu.append(row) })
+  items.forEach((item, i) => { const row = button('', '', () => item.run()); row.className = `menu-item${compact ? ' compact' : ''}${i === menuIndex ? ' active' : ''}`; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(i === menuIndex)); const glyph=el('span','menu-icon');glyph.style.color=item.color||'';glyph.append(faIcon(item.symbol||({'＋':'plus','↓':'save','↗':'export','↶':'undo','↷':'redo','⏻':'exit','↔':'layout','A':'font','T':'font','☑':'checklist','≡':'list','1.':'ordered','▸':'right','❞':'quote','―':'minus','▦':'table','▧':'image','<>':'code','H₁':'heading','H₂':'heading','H₃':'heading','✂':'cut','⧉':'copy','▤':'paste','B':'bold','I':'italic','U':'underline','S':'strike','⠿':'grip','↳':'right','↑':'up','×':'trash','↓':'save'})[item.icon]||'file'));row.append(glyph); const label = el('span'); label.append(el('strong', '', item.label)); if (item.description && !compact) label.append(el('small', '', item.description)); row.append(label); if (item.shortcut) row.append(el('span', 'menu-shortcut', item.shortcut)); row.onmouseenter = () => { menuIndex = i; highlightMenu() }; row.onmousedown = event => event.preventDefault(); menu.append(row) })
   if (!items.length) menu.append(el('div', 'menu-heading', '一致するブロックがありません'))
   menu.append(el('div', 'menu-footer', '↑↓ 移動　 Enter 選択　 Esc 閉じる'))
   menu.setAttribute('role', 'listbox'); place(menu, x, y)
@@ -163,7 +166,12 @@ function linkMenu() {
   menu.append(button('適用', 'リンクを適用', apply), button('リンクを解除', 'リンクを解除', () => { input.value = ''; apply() })); input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }; place(menu, rect.left, rect.bottom + 8); input.focus(); input.select()
 }
 
-function format(kind) { if (kind === 'link') { linkMenu(); return } if (kind === 'type') { const rect = $('bubble').getBoundingClientRect(); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.bottom + 6, true); return } const commands = { bold: 'toggleBold', italic: 'toggleItalic', underline: 'toggleUnderline', strike: 'toggleStrike', code: 'toggleCode' }; editor.chain().focus()[commands[kind]]().run() }
+function textColorMenu(){
+ const {from,to}=editor.state.selection,rect=$('bubble').getBoundingClientRect()
+ const colors=[['既定色',null],['グレー','#787774'],['茶色','#9f6b53'],['オレンジ','#d9730d'],['黄色','#b58b00'],['緑','#0f7b6c'],['青','#0b6e99'],['紫','#7952dc'],['ピンク','#ad1a72'],['赤','#d44c47']]
+ renderMenu(colors.map(([label,color])=>({label,symbol:'font',color,run:()=>{closeMenu();const chain=editor.chain().focus().setTextSelection({from,to});(color?chain.setMark('textColor',{color}):chain.unsetMark('textColor')).run()}})),'文字色',rect.left,rect.bottom+6,{compact:true})
+}
+function format(kind) { if(kind==='color'){textColorMenu();return}if(kind==='highlight'){editor.chain().focus().toggleMark('highlight').run();return} if (kind === 'link') { linkMenu(); return } if (kind === 'type') { const rect = $('bubble').getBoundingClientRect(); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.bottom + 6, true); return } const commands = { bold: 'toggleBold', italic: 'toggleItalic', underline: 'toggleUnderline', strike: 'toggleStrike', code: 'toggleCode' }; editor.chain().focus()[commands[kind]]().run() }
 document.querySelectorAll('[data-format]').forEach(item => { item.onmousedown = e => e.preventDefault(); item.onclick = () => format(item.dataset.format) })
 
 function updateOverlays() {
@@ -207,7 +215,10 @@ function showHandle(target, x, y) {
     $('handles').hidden = true; return
   }
   hovered = block; const rect = block.dom.getBoundingClientRect()
-  $('handles').hidden = false; $('handles').style.left = `${Math.max(4, rect.left - 50)}px`; $('handles').style.top = `${Math.max(64, rect.top)}px`
+  const style=getComputedStyle(block.dom),line=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.6,size=Math.max(12,Math.min(24,line/2))
+  const center=rect.top+parseFloat(style.paddingTop||0)+Math.min(rect.height,line)/2
+  $('handles').style.setProperty('--handle-size',size+'px')
+  $('handles').hidden=false;$('handles').style.left=`${Math.max(4,rect.left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
 }
 function moveBlock(direction) {
   if (!hovered) return; const { pos, node } = hovered, $pos = editor.state.doc.resolve(pos), parent = $pos.parent, index = $pos.index(); if ((direction < 0 && index === 0) || (direction > 0 && index >= parent.childCount - 1)) return
@@ -392,7 +403,7 @@ function createEditor(content) {
   if (editor) editor.destroy()
   editor = new Editor({
     element: $('editor'), content,
-    extensions: [Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
+    extensions: [TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
       TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Details.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), DetailsSummary, DetailsContent, NoteImage, NoteCode],
     editorProps: {

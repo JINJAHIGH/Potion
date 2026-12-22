@@ -168,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = "index.html" if self.path == "/" else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
-        if name not in {"index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
+        if name not in {"index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
             self.send(404, {"error": "見つかりません。"})
             return
         path = WEB_ROOT / name
@@ -268,7 +268,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == 'validate': return values
             if action == 'export':
                 from uuid import uuid4
-                path = store.root / 'exports' / ('Potion-settings-' + uuid4().hex[:8] + '.json')
+                from .export_dialog import choose_export
+                selected=choose_export('Potion-settings.json')
+                if not selected:return {'cancelled':True}
+                path=Path(selected)
                 return store.write_export(path, json.dumps({'potionSettings': 1, 'values': values}, ensure_ascii=False, indent=2))
             raise ValueError('設定の操作が不明です。')
         if self.path == "/api/list":
@@ -293,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             try:return store.open_export(body.get('exportId'),body.get('target'))
             except (ValueError,OSError,NotImplementedError):raise ImportFailure('開けませんでした。出力ファイルの移動・変更や、既定のアプリの設定を確認してください。') from None
         if self.path == "/api/export":
-            return store.export(body["id"],body.get('format','markdown'))
+            return store.export(body["id"],body.get('format','markdown'),choose=True)
         if self.path == "/api/image":
             data, size = image_info(body["uri"])
             return {"key": "potion-asset:" + fingerprint(data), "uri": body["uri"], "width": size[0]}

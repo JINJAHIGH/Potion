@@ -129,11 +129,12 @@ def validate(document, assets):
         if not isinstance(node.get("marks", []), list):
             raise ValueError("文字装飾の形式が不正です。")
         for mark in node.get("marks", []):
-            if not isinstance(mark, dict) or mark.get("type") not in {"bold", "italic", "underline", "strike", "code", "link"}:
+            if not isinstance(mark, dict) or mark.get("type") not in {"bold", "italic", "underline", "strike", "code", "link", "textColor", "highlight"}:
                 raise ValueError("対応していない文字装飾です。")
             if set(mark) - {"type", "attrs"} or not isinstance(mark.get("attrs", {}), dict):
                 raise ValueError("未知の文字装飾があります。")
-            allowed = {"href", "target", "rel", "class", "title"} if mark["type"] == "link" else set()
+            allowed = {"href", "target", "rel", "class", "title"} if mark["type"] == "link" else ({'color'} if mark['type']=='textColor' else set())
+            if mark['type']=='textColor' and not re.fullmatch(r'#[0-9a-fA-F]{6}',str(mark.get('attrs',{}).get('color',''))):raise ValueError('文字色の形式が不正です。')
             if set(mark.get("attrs", {})) - allowed:
                 raise ValueError("未知のリンク設定があります。")
             if mark["type"] == "link" and not re.match(r"^(https?://|mailto:)", mark.get("attrs", {}).get("href", ""), re.I):
@@ -216,7 +217,7 @@ class Store:
                 key = info['name'].split(".")[0]
                 try:
                     payload = self.read(key, info)
-                    result.append({"id": key, "title": title_of(payload["document"])})
+                    result.append({"id": key, "title": title_of(payload["document"]), "icon": payload["document"].get("attrs",{}).get("icon","")})
                 except (ValueError, OSError, KeyError, TypeError, RecursionError):
                     result.append({"id": key, "title": "読み取れないページ", "invalid": True})
         return result
@@ -289,7 +290,7 @@ class Store:
             key = Path(info['name']).stem
             try:
                 payload = self.read_draft(key, info)
-                result.append({"id": key, "title": title_of(payload["document"])})
+                result.append({"id": key, "title": title_of(payload["document"]), "icon": payload["document"].get("attrs",{}).get("icon","")})
             except (ValueError, OSError, KeyError, TypeError):
                 result.append({"id": key, "title": "読めない保護データ（保存先で確認）", "invalid": True})
         return result
@@ -311,7 +312,7 @@ class Store:
             (self.root / "recovery" / (key + ".json")).unlink()
             return result
 
-    def export(self, key, format='markdown'):
+    def export(self, key, format='markdown', choose=False):
         from .markdown import markdown
         from .html_export import render_html, escape
         payload = self.read(key)
@@ -320,6 +321,11 @@ class Store:
         extensions={'markdown':'md','html':'html','text':'txt'}
         if format not in extensions:raise ValueError('書出し形式を選んでください。')
         path = folder / ("Potion-" + (name or "無題") + "-" + uuid4().hex[:8] + '.'+extensions[format])
+        if choose:
+            from .export_dialog import choose_export
+            selected=choose_export(path.name)
+            if not selected:return {'cancelled':True}
+            path=Path(selected)
         if format=='markdown':text=markdown(payload['document'],payload['assets'])
         elif format=='html':
             text='<!doctype html><html lang="ja"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'"><title>'+escape(title_of(payload['document']))+'</title><style>body{max-width:900px;margin:3em auto;padding:0 2em;line-height:1.7;font-family:system-ui,sans-serif}img{max-width:100%;height:auto}pre{padding:1em;background:#f5f5f5}table{max-width:100%}</style><body>'+render_html(payload['document'],payload['assets'])+'</body></html>'

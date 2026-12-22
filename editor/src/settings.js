@@ -13,17 +13,22 @@ const el=(tag,text)=>{const node=document.createElement(tag);if(text)node.textCo
 export async function showSettings({read,save,api,preview,exported}){
  if(document.querySelector('.settings-dialog'))return
  const info=await api('settings'),original=read(),draft={...original},fields=new Map(),panels=[],buttons=[]
- let selected=0,busy=false,accepted=false
+ let selected=-1,busy=false,accepted=false
  const dialog=el('dialog');dialog.className='settings-dialog';dialog.setAttribute('aria-labelledby','settings-heading')
  const heading=el('h2','設定');heading.id='settings-heading'
  const nav=el('div');nav.className='settings-tabs';nav.setAttribute('role','tablist')
  const status=el('p');status.className='settings-status';status.setAttribute('role','status')
  const footer=el('div');footer.className='settings-footer'
  const defaults=el('button','既定値'),cancel=el('button','キャンセル'),submit=el('button','保存');submit.className='settings-primary'
- function select(index){selected=index;panels.forEach((panel,i)=>panel.hidden=i!==index);buttons.forEach((button,i)=>{button.setAttribute('aria-selected',String(i===index));button.tabIndex=i===index?0:-1});defaults.hidden=index===2}
+ function select(index){
+  const previous=selected;selected=index;nav.style.setProperty('--selected-tab',index)
+  panels.forEach((panel,i)=>{panel.hidden=i!==index;panel.inert=i!==index;panel.classList.remove('settings-panel-enter')})
+  if(previous!==-1&&previous!==index){const panel=panels[index];panel.style.setProperty('--panel-direction',index>previous?'16px':'-16px');void panel.offsetWidth;panel.classList.add('settings-panel-enter')}
+  buttons.forEach((button,i)=>{button.setAttribute('aria-selected',String(i===index));button.tabIndex=i===index?0:-1});defaults.hidden=index===2
+ }
  for(const [i,label] of ['基本','外観','情報'].entries()){
   const button=el('button',label),panel=el('section');button.setAttribute('role','tab');button.id='settings-tab-'+i;button.setAttribute('aria-controls','settings-panel-'+i);panel.id='settings-panel-'+i;panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',button.id)
-  button.onclick=()=>select(i);button.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const next=(i+(e.key==='ArrowRight'?1:2))%3;select(next);buttons[next].focus()}}
+  button.onclick=()=>select(i);button.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?2:(i+(e.key==='ArrowRight'?1:2))%3;select(next);buttons[next].focus()}}
   panel.className='settings-panel';buttons.push(button);panels.push(panel);nav.append(button)
  }
  function field(index,key,label,kind,options){
@@ -46,7 +51,7 @@ export async function showSettings({read,save,api,preview,exported}){
  const transfer=el('div');transfer.className='settings-transfer';const load=el('button','設定を読み込む'),output=el('button','設定を書き出す'),file=el('input');file.type='file';file.accept='.json';file.hidden=true
  load.onclick=()=>file.click();file.onchange=async()=>{const chosen=file.files[0];file.value='';if(!chosen)return;try{if(chosen.size>65536)throw Error('64KB以下の設定ファイルを選んでください。');const data=JSON.parse(await chosen.text());if(data.potionSettings!==1||Object.keys(data).some(k=>!['potionSettings','values'].includes(k)))throw Error('Potionの設定ファイルではありません。');const imported=await api('settings',{action:'validate',values:data.values});if(!dialog.open)return;Object.assign(draft,imported);refresh();status.textContent='読み込みました。内容を確認して「保存」を押してください。'}catch(error){status.textContent=error.message}}
  const values=()=>Object.fromEntries([...Object.keys(info.defaults)].map(key=>[key,draft[key]??info.defaults[key]]))
- output.onclick=async()=>{output.disabled=true;try{const result=await api('settings',{action:'export',values:values()});exported(result);status.textContent='設定を書き出しました。ページやパス、履歴は含みません。'}catch(error){status.textContent=error.message}finally{output.disabled=false}}
+ output.onclick=async()=>{output.disabled=true;try{const result=await api('settings',{action:'export',values:values()});if(result.cancelled)return;exported(result);status.textContent='設定を書き出しました。ページやパス、履歴は含みません。'}catch(error){status.textContent=error.message}finally{output.disabled=false}}
  transfer.append(load,output,file);panels[0].append(transfer)
  field(1,'sidebarPinned','サイドバーの展開を固定する','checkbox')
  field(1,'theme','テーマ','select',[['light','ライト'],['dark','ダーク'],['system','Windowsに合わせる']])
@@ -58,13 +63,10 @@ export async function showSettings({read,save,api,preview,exported}){
  field(1,'textSize','本文の文字サイズ（px）','number',[12,24,1])
  field(1,'codeSize','コードの文字サイズ（px）','number',[10,24,1])
  panels[1].append(el('p','外観はすぐにプレビューできます。キャンセルすると元に戻ります。Windowsで動きを減らす設定が有効な場合は、そちらを優先します。'))
- const check=el('button','アップデートを確認');check.onclick=async()=>{check.disabled=true;try{const result=await api('settings',{action:'check-update'});status.textContent=result.message}catch(error){status.textContent=error.message}finally{check.disabled=false}}
+ const check=el('button','アップデートを確認');check.className='settings-primary update-check';check.onclick=async()=>{check.disabled=true;try{const result=await api('settings',{action:'check-update'});status.textContent=result.message}catch(error){status.textContent=error.message}finally{check.disabled=false}}
  const logo=el('img');logo.src='potion.png';logo.width=64;logo.height=64;logo.alt='Potion'
- panels[2].append(logo,el('h3','Potion'),el('p','バージョン '+info.version),el('p','ローカルに保存する、あなたのノート。'))
+ panels[2].classList.add('settings-about');panels[2].append(logo,el('h3','Potion'),el('p','バージョン '+info.version))
  panels[2].append(check)
- for(const [label,value] of [['ノートの保存先',info.root],['書き出し先',info.exportFolder],['個人設定',info.preferencesFile]]){const row=el('div');row.className='settings-location';row.append(el('strong',label),el('div',value));panels[2].append(row)}
- panels[2].append(el('p','保存先・配布先は構成ファイルで管理します。保存先を変更しても既存のノートは自動で移動しません。'))
- const license=el('a','第三者ライセンス');license.href='THIRD_PARTY_LICENSES.txt';license.target='_blank';license.rel='noopener';panels[2].append(license)
  defaults.onclick=()=>{for(const [key,field] of fields)if(field.index===selected)draft[key]=info.defaults[key];refresh();status.textContent='このタブを既定値に戻しました。「保存」で確定します。'}
  cancel.onclick=()=>dialog.close()
  submit.onclick=async()=>{if([...fields.values()].some(({input})=>!input.reportValidity()))return;busy=true;submit.disabled=cancel.disabled=defaults.disabled=true;try{await save(values());accepted=true;dialog.close()}catch(error){status.textContent='保存できませんでした。'+error.message}finally{busy=false;submit.disabled=cancel.disabled=defaults.disabled=false}}

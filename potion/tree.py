@@ -29,6 +29,9 @@ class PageTree:
         for node in nodes:
             if not isinstance(node,dict) or node.get('kind') not in ('page','folder') or not re.fullmatch('[0-9a-f]{32}',node.get('id','')) or node['id'] in lookup: raise ValueError('フォルダ一覧が不正です。')
             expected={'id','kind','parent'} | ({'name'} if node['kind']=='folder' else set())
+            if node['kind']=='folder' and 'color' in node:
+                expected.add('color')
+                if not isinstance(node['color'],str) or (node['color'] and not re.fullmatch(r'#[0-9a-fA-F]{6}',node['color'])):raise ValueError('フォルダ色が不正です。')
             if set(node)!=expected or (node['parent'] is not None and not isinstance(node['parent'],str)): raise ValueError('フォルダ情報が不正です。')
             if node['kind']=='folder' and (not isinstance(node['name'],str) or not node['name'].strip() or len(node['name'])>120): raise ValueError('フォルダ名は1〜120文字にしてください。')
             lookup[node['id']]=node
@@ -45,6 +48,10 @@ class PageTree:
             nodes=current['nodes'];lookup={node['id']:node for node in nodes};operation=action.get('operation')
             if operation=='folder':
                 node={'id':uuid4().hex,'kind':'folder','parent':action.get('parent'),'name':str(action.get('name','')).strip()};nodes.append(node)
+            elif operation=='color':
+                node=lookup[action['id']]
+                if node['kind']!='folder':raise ValueError('フォルダを選択してください。')
+                node['color']=action.get('color','')
             elif operation=='rename':
                 node=lookup[action['id']]
                 if node['kind']!='folder': raise ValueError('ページ名はタイトルから変更してください。')

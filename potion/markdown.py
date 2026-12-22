@@ -12,7 +12,7 @@ def markdown(document, assets):
     def inline(nodes):
         pieces = []
         for node in nodes:
-            if any(m['type']=='underline' for m in node.get('marks',[])):
+            if any(m['type'] in ('underline','textColor','highlight') for m in node.get('marks',[])):
                 pieces.append(render_html(node, assets))
                 continue
             if node["type"] == "hardBreak":
@@ -45,6 +45,7 @@ def markdown(document, assets):
         kind, attrs, children = node["type"], node.get("attrs", {}), node.get("content", [])
         text = inline(children) if kind in {"pageTitle", "paragraph", "heading", "detailsSummary"} else ""
         if kind == "pageTitle":
+            text = (html.escape(document.get("attrs",{}).get("icon") or "",quote=False)+" "+text).strip()
             return "# " + text if text else ""
         if kind == "paragraph":
             text = re.sub(r"(?m)^( *)([#>+\-])(?=\s)", r"\1\\\2", text)

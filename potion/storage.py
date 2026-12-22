@@ -9,12 +9,13 @@ import re
 import threading
 import subprocess
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from datetime import datetime, timezone
 
 from PIL import Image
-from .filesystem import inspect_path, ensure_directories, list_files, list_names
+from .filesystem import inspect_path, ensure_directories, list_files, list_names, write_file, remove_file, read_file
+
+from . import protection
 
 MAX_DOCUMENT = 24 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
@@ -47,17 +48,7 @@ def fingerprint(data):
 
 def atomic_write(path, data):
     """同じフォルダーの一時ファイルを同期してから置換する。"""
-    temp = None
-    try:
-        with NamedTemporaryFile(dir=path.parent, prefix=".potion-", suffix=".tmp", delete=False) as stream:
-            temp = Path(stream.name)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-    finally:
-        if temp:
-            temp.unlink(missing_ok=True)
+    write_file(path, data)
 
 
 def image_info(uri):
@@ -196,10 +187,10 @@ class Store:
             info = info or inspect_path(path)
             if info["reparse"] or not info["file"]:
                 raise ValueError("このファイルは開けません。")
-            if info["length"] > MAX_DOCUMENT:
+            if info["length"] > MAX_DOCUMENT * 2:
                 raise ValueError("ページが24MBを超えています。")
-            raw = path.read_bytes()
-            payload = json.loads(raw)
+            raw = read_file(path)
+            payload = protection.decode(raw, key)
             if not isinstance(payload, dict) or payload.get("format") != "potion" or payload.get("version") not in (1,2):
                 raise ValueError("未知の保存形式です。元のファイルは変更しません。")
             expected={"format", "version", "document", "assets"} | ({'metadata'} if payload['version']==2 else set())
@@ -209,7 +200,7 @@ class Store:
                 metadata=payload['metadata']
                 if not isinstance(metadata,dict) or set(metadata)!={'createdAt','updatedAt','updatedBy'} or any(not isinstance(value,str) or len(value)>160 for value in metadata.values()):raise ValueError('更新情報の形式が不明です。元のファイルは変更しません。')
             validate(payload["document"], payload["assets"])
-            return {**payload, "id": key, "revision": fingerprint(raw)}
+            return {**payload, "id": key, "revision": fingerprint(raw), "protected": protection.locked(json.loads(raw))}
 
     def names(self):
         return [{"id": key, **self.summaries.get(key, {"title": item['name'], "pending": True})}
@@ -219,32 +210,25 @@ class Store:
     def summary(self, key):
         try:
             page = self.read(key)
-            value = {"title": title_of(page['document']), "icon": page['document'].get('attrs', {}).get('icon', '')}
+            value = {'title':'保護されたページ', 'protected':True} if page.get('protected') else {"title": title_of(page['document']), "icon": page['document'].get('attrs', {}).get('icon', '')}
+        except protection.PasswordRequired:
+            value = {'title':'保護されたページ', 'protected':True}
         except (ValueError, OSError, KeyError, TypeError, RecursionError):
             value = {"title": "読み取れないページ", "invalid": True}
         self.summaries[key] = value
         return {"id": key, **value}
 
     def list(self):
-        result = []
-        with self.lock:
-            for info in sorted(list_files(self.pages, "*.potion.json"), key=lambda item: item['name']):
-                key = info['name'].split(".")[0]
-                try:
-                    payload = self.read(key, info)
-                    result.append({"id": key, "title": title_of(payload["document"]), "icon": payload["document"].get("attrs",{}).get("icon","")})
-                except (ValueError, OSError, KeyError, TypeError, RecursionError):
-                    result.append({"id": key, "title": "読み取れないページ", "invalid": True})
-        return result
+        return [self.summary(item['id']) for item in self.names()]
 
     def save(self, key, revision, document, assets):
         validate(document, assets)
         with self.lock:
             path = self.path(key)
             info = inspect_path(path)
-            if info["reparse"] or info["length"] > MAX_DOCUMENT:
+            if info["reparse"] or info["length"] > MAX_DOCUMENT * 2:
                 raise ValueError("このファイルには保存できません。")
-            previous = path.read_bytes() if info["exists"] else None
+            previous = read_file(path) if info["exists"] else None
             try:
                 previous_page=self.read(key,info) if previous is not None else None
             except (ValueError, KeyError, TypeError):
@@ -260,14 +244,63 @@ class Store:
             metadata={'createdAt':(previous_page or {}).get('metadata',{}).get('createdAt',now),'updatedAt':now,'updatedBy':self.author}
             raw=json.dumps({'format':'potion','version':2,'document':document,'assets':assets,'metadata':metadata},ensure_ascii=False).encode('utf-8')
             if len(raw)>MAX_DOCUMENT:raise ValueError('ページが24MBを超えています。画像を減らしてください。')
+            if previous_page and previous_page.get('protected'):
+                raw = protection.seal(raw, key, protection.credentials.get()[key])
             if previous is not None:
                 self.read(key, info)
                 atomic_write(path.with_suffix(".json.bak"), previous)
-                if path.read_bytes() != previous:
+                if read_file(path) != previous:
                     raise ConflictError("保存中に外部変更がありました。上書きを中止しました。")
             atomic_write(path, raw)
-            self.summaries[key] = {'title': title_of(document), 'icon': document.get('attrs', {}).get('icon', '')}
+            self.summaries[key] = {'title':'保護されたページ', 'protected':True} if previous_page and previous_page.get('protected') else {'title': title_of(document), 'icon': document.get('attrs', {}).get('icon', '')}
             return {"id": key, "revision": fingerprint(raw),'metadata':metadata}
+
+    def unlock(self, key, password, recovery=False):
+        path = self.root / 'recovery' / (key + '.json') if recovery else self.path(key)
+        self.path(key)
+        with self.lock:
+            info = inspect_path(path)
+            if not info['file'] or info['reparse'] or info['length'] > MAX_DOCUMENT * 2:
+                raise ValueError('保護ページを読み取れません。')
+            envelope = json.loads(read_file(path))
+            if not protection.locked(envelope): return {'ok':True}
+            salt = base64.b64decode(envelope['salt'], validate=True)
+            if len(salt) != 16: raise ValueError('保護形式が不正です。')
+            credential = (salt, protection.derive(password, salt))
+            protection.unseal(envelope, credential)
+            protection.credentials.get()[envelope['id']] = credential
+            return {'ok':True}
+
+    def protect(self, key, revision, password):
+        with self.lock:
+            page = self.read(key)
+            if page['revision'] != revision: raise ConflictError('保護する前にページが変更されました。')
+            if page.get('protected'): raise ValueError('すでに保護されています。')
+            path = self.path(key)
+            original = read_file(path)
+            credential = (os.urandom(16), None)
+            credential = (credential[0], protection.derive(password, credential[0]))
+            copies = []
+            backup = path.with_suffix('.json.bak')
+            if inspect_path(backup)['file']: copies.append(backup)
+            for item in list_files(self.root / 'recovery', '*.json'):
+                candidate = self.root / 'recovery' / item['name']
+                value = json.loads(read_file(candidate))
+                if value.get('id') == key: copies.append(candidate)
+            for candidate in copies:
+                if inspect_path(candidate)['reparse']: raise ValueError('保護コピーを確認できません。')
+                raw = read_file(candidate)
+                envelope = json.loads(raw)
+                if protection.locked(envelope):
+                    old_salt = base64.b64decode(envelope['salt'], validate=True)
+                    raw = protection.unseal(envelope, (old_salt, protection.derive(password, old_salt)))
+                atomic_write(candidate, protection.seal(raw, key, credential))
+            if read_file(path) != original: raise ConflictError('保護中にページが変更されました。')
+            raw = protection.seal(original, key, credential)
+            atomic_write(path, raw)
+            protection.credentials.get()[key] = credential
+            self.summaries[key] = {'title':'保護されたページ','protected':True}
+            return {'revision':fingerprint(raw), 'protected':True}
 
     def create(self, document=None, assets=None):
         key = uuid4().hex
@@ -283,6 +316,15 @@ class Store:
         if len(raw) > MAX_DOCUMENT:
             raise ValueError("保護できるサイズを超えています。")
         with self.lock:
+            info = inspect_path(self.path(payload['id']))
+            is_protected = False
+            if info['file']:
+                try: is_protected = protection.locked(json.loads(read_file(self.path(payload['id']))))
+                except (ValueError, UnicodeError): pass
+            if (protection.credentials.get() or {}).get(payload['id']) or is_protected:
+                credential = (protection.credentials.get() or {}).get(payload['id'])
+                if credential is None: raise protection.PasswordRequired('保護ページを開き直してください。')
+                raw = protection.seal(raw, payload['id'], credential)
             entries = list_files(folder, '*.json')
             if not any(item['name'] == path.name for item in entries) and len(entries) >= 128:
                 raise ValueError("保護中のページが多すぎます。保存先のrecoveryフォルダーを確認してください。")
@@ -298,7 +340,7 @@ class Store:
             payload = self.read_draft(path.stem, info)
             # 保存中のページ離脱が、より新しい編集を保護している場合は残す。
             if payload['document'] == document and payload['assets'] == assets:
-                path.unlink()
+                remove_file(path)
 
     def recoveries(self):
         result = []
@@ -307,6 +349,8 @@ class Store:
             try:
                 payload = self.read_draft(key, info)
                 result.append({"id": key, "title": title_of(payload["document"]), "icon": payload["document"].get("attrs",{}).get("icon","")})
+            except protection.PasswordRequired:
+                result.append({'id':key, 'title':'保護された復旧データ', 'protected':True})
             except (ValueError, OSError, KeyError, TypeError):
                 result.append({"id": key, "title": "読めない保護データ（保存先で確認）", "invalid": True})
         return result
@@ -315,17 +359,30 @@ class Store:
         self.path(key)
         path = self.root / "recovery" / (key + ".json")
         info = info or inspect_path(path)
-        if info["reparse"] or not info["file"] or info["length"] > MAX_DOCUMENT:
+        if info["reparse"] or not info["file"] or info["length"] > MAX_DOCUMENT * 2:
             raise ValueError("保護データを読み取れません。")
-        payload = json.loads(path.read_bytes())
+        payload = protection.decode(read_file(path))
         validate(payload["document"], payload["assets"])
         return payload
 
     def restore(self, key):
         with self.lock:
             payload = self.read_draft(key)
-            result = self.create(payload["document"], payload["assets"])
-            (self.root / "recovery" / (key + ".json")).unlink()
+            envelope = json.loads(read_file(self.root / 'recovery' / (key + '.json')))
+            if protection.locked(envelope):
+                credential = protection.credentials.get()[envelope['id']]
+                new_id = uuid4().hex
+                now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+                value = {'format':'potion','version':2,'document':payload['document'],'assets':payload['assets'],
+                         'metadata':{'createdAt':now,'updatedAt':now,'updatedBy':self.author}}
+                raw = protection.seal(json.dumps(value,ensure_ascii=False).encode('utf-8'), new_id, credential)
+                atomic_write(self.path(new_id), raw)
+                protection.credentials.get()[new_id] = credential
+                self.summaries[new_id] = {'title':'保護されたページ','protected':True}
+                result = {'id':new_id, 'revision':fingerprint(raw)}
+            else:
+                result = self.create(payload['document'], payload['assets'])
+            remove_file(self.root / "recovery" / (key + ".json"))
             return result
 
     def export(self, key, format='markdown', choose=False):
@@ -369,7 +426,7 @@ class Store:
             path,revision=self.exported[export_id]
         info=inspect_path(path);folder=inspect_path(path.parent)
         if not info['file'] or info['reparse'] or folder['reparse'] or info['length']>MAX_DOCUMENT*2:raise ValueError('書き出したファイルを開けません。')
-        if fingerprint(path.read_bytes())!=revision:raise ValueError('書き出した後にファイルが変更されています。再度書き出してください。')
+        if fingerprint(read_file(path))!=revision:raise ValueError('書き出した後にファイルが変更されています。再度書き出してください。')
         if target=='file':os.startfile(str(path),'open')
         else:subprocess.Popen([str(Path(os.environ['SystemRoot'])/'explorer.exe'),str(path.parent)])
         return {'ok':True}

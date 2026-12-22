@@ -57,7 +57,7 @@ def setup_log(folder):
 def main():
     parser = argparse.ArgumentParser(description="Potion — ローカルノート")
     parser.add_argument("--version", action="version", version="Potion " + __version__)
-    parser.add_argument("--data-dir", type=Path, help="ノートの保存先（既定: LOCALAPPDATA/Potion）")
+    parser.add_argument("--data-dir", type=Path, help="試験用保存先（通常は保管庫/WindowsログインID）")
     parser.add_argument("--no-tray", action="store_true", help="通知領域に常駐しない（診断用）")
     args = parser.parse_args()
     root = args.data_dir

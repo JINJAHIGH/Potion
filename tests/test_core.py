@@ -52,7 +52,7 @@ class StorageTests(unittest.TestCase):
         page = self.store.create()
         path = self.store.path(page['id'])
         original = path.read_bytes()
-        with patch('potion.storage.os.replace', side_effect=PermissionError):
+        with patch('potion.storage.write_file', side_effect=PermissionError):
             with self.assertRaises(PermissionError):
                 document=blank();document['content'][1]['content']=[{'type':'text','text':'変更'}]
                 self.store.save(page['id'], page['revision'], document, {})
@@ -130,13 +130,13 @@ class StorageTests(unittest.TestCase):
     def test_main_replace_failure_has_backup_and_recovery(self):
         page = self.store.create()
         original = self.store.path(page['id']).read_bytes()
-        import os
-        replace = os.replace
-        def fail_page(source, destination):
+        from potion.filesystem import write_file
+        replace = write_file
+        def fail_page(destination, source):
             if destination == self.store.path(page['id']):
                 raise PermissionError()
-            return replace(source, destination)
-        with patch('potion.storage.os.replace', side_effect=fail_page):
+            return replace(destination, source)
+        with patch('potion.storage.write_file', side_effect=fail_page):
             with self.assertRaises(PermissionError):
                 document=blank();document['content'][1]['content']=[{'type':'text','text':'変更'}]
                 self.store.save(page['id'], page['revision'], document, {})

@@ -1,9 +1,8 @@
 """ページIDを変えずに、フォルダと並び順を管理する。"""
 import json
 import re
-import os
 from uuid import uuid4
-from .filesystem import inspect_path, ensure_directories
+from .filesystem import inspect_path, ensure_directories, move_file, read_file
 from .storage import atomic_write, fingerprint, ConflictError, MAX_DOCUMENT
 
 
@@ -26,9 +25,9 @@ class PageTree:
                 if item['id'] in removed and item['kind'] == 'page':
                     path = self.store.path(item['id'])
                     info = inspect_path(path)
-                    if not info['file'] or info['reparse'] or info['length'] > MAX_DOCUMENT:
+                    if not info['file'] or info['reparse'] or info['length'] > MAX_DOCUMENT * 2:
                         raise ValueError('このファイルは削除できません。保存先で確認してください。')
-                    pages[item['id']] = fingerprint(path.read_bytes())
+                    pages[item['id']] = fingerprint(read_file(path))
             return {'id': key, 'kind': node['kind'], 'nodes': sorted(removed),
                     'revision': tree['revision'], 'pages': pages}
 
@@ -47,16 +46,16 @@ class PageTree:
             try:
                 for page_id, expected in pages.items():
                     path = self.store.path(page_id)
-                    if fingerprint(path.read_bytes()) != expected:
+                    if fingerprint(read_file(path)) != expected:
                         raise ConflictError('削除中にページが外部で変更されました。')
                     target = trash / path.name
-                    os.replace(path, target)
+                    move_file(path, target)
                     moved.append((path, target))
                     backup = path.with_suffix('.json.bak')
                     info = inspect_path(backup)
                     if info['file'] and not info['reparse']:
                         target = trash / backup.name
-                        os.replace(backup, target)
+                        move_file(backup, target)
                         moved.append((backup, target))
                 if self.read([])['revision'] != revision:
                     raise ConflictError('削除中に一覧が外部で変更されました。')
@@ -64,14 +63,14 @@ class PageTree:
                 atomic_write(self.path, raw)
             except Exception:
                 for original, target in reversed(moved):
-                    if not inspect_path(original)['exists']: os.replace(target, original)
+                    if not inspect_path(original)['exists']: move_file(target, original)
                 raise
             for page_id in pages: self.store.summaries.pop(page_id, None)
             return {'deleted': plan['nodes']}
 
     def read(self, pages):
         info = inspect_path(self.path)
-        raw = self.path.read_bytes() if info['exists'] and info['file'] and not info['reparse'] and info['length'] <= 2_000_000 else None
+        raw = read_file(self.path) if info['exists'] and info['file'] and not info['reparse'] and info['length'] <= 2_000_000 else None
         if info['exists'] and raw is None: raise ValueError('フォルダ一覧を読み取れません。元のファイルは残しています。')
         value = json.loads(raw) if raw else {'version':1,'nodes':[]}
         if not isinstance(value,dict) or set(value)!= {'version','nodes'} or value['version']!=1: raise ValueError('未知のフォルダ形式です。')
@@ -106,7 +105,7 @@ class PageTree:
             if current['revision']!=revision: raise ConflictError('一覧が他の操作で更新されました。再表示してから操作してください。')
             nodes=current['nodes'];lookup={node['id']:node for node in nodes};operation=action.get('operation')
             if operation=='folder':
-                node={'id':uuid4().hex,'kind':'folder','parent':action.get('parent'),'name':str(action.get('name','')).strip()};nodes.append(node)
+                node={'id':action.get('id',uuid4().hex),'kind':'folder','parent':action.get('parent'),'name':str(action.get('name','')).strip()};nodes.append(node)
             elif operation=='color':
                 node=lookup[action['id']]
                 if node['kind']!='folder':raise ValueError('フォルダを選択してください。')

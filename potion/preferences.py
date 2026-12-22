@@ -2,10 +2,10 @@
 import json
 import threading
 from pathlib import Path
-from .filesystem import inspect_path
+from .filesystem import inspect_path, read_file
 from .storage import atomic_write
 
-DEFAULTS = {'recentPages': [], 'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
+DEFAULTS = {'recentCollapsed':False, 'pagesCollapsed':False, 'recentPages': [], 'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
 SETTINGS = {'recentPageCount': 5, 'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
             'openExport': 'none', 'theme': 'light', 'accent': '#7952dc',
             'animations': True, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
@@ -31,12 +31,12 @@ def validate(values):
             import re
             if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
                 raise ValueError('色の指定が不正です。')
-        if key in ('sidebarPinned', 'dark') and type(value) is not bool:
+        if key in ('sidebarPinned', 'dark', 'recentCollapsed', 'pagesCollapsed') and type(value) is not bool:
             raise ValueError('画面設定が不正です。')
         if key == 'sidebarWidth' and (type(value) is not int or not 206 <= value <= 360):
             raise ValueError('サイドバーの幅が不正です。')
         if key in ('recentPages', 'recentEmoji', 'tabs','collapsedFolders'):
-            if not isinstance(value, list) or len(value) > {'recentPages':50,'recentEmoji':24,'tabs':12,'collapsedFolders':5000}[key]:
+            if not isinstance(value, list) or len(value) > {'recentPages':50,'recentEmoji':24,'tabs':100,'collapsedFolders':5000}[key]:
                 raise ValueError('画面設定の件数が多すぎます。')
             if any(not isinstance(item, str) or len(item) > 64 for item in value):
                 raise ValueError('画面設定が不正です。')
@@ -55,7 +55,7 @@ class Preferences:
             return dict(DEFAULTS)
         if info['reparse'] or not info['file'] or info['length'] > 65536:
             raise ValueError('画面設定を読み取れません。元のファイルは変更しません。')
-        data = json.loads(self.path.read_bytes())
+        data = json.loads(read_file(self.path))
         if not isinstance(data, dict) or set(data) != {'version', 'values'} or data['version'] != 1:
             raise ValueError('未知の画面設定です。元のファイルは変更しません。')
         validate(data['values'])

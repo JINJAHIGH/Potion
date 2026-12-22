@@ -1,6 +1,7 @@
 """ループバック限定の通信。本文の読出しも起動トークンで認可する。"""
 
 import json
+from . import protection
 import logging
 import secrets
 import threading
@@ -89,6 +90,7 @@ class Server(ThreadingHTTPServer):
     block_on_close = True
 
     def __init__(self, store):
+        self.page_credentials = {}
         self.slots = threading.BoundedSemaphore(32)
         self.request_queue_size = 32
         super().__init__(("127.0.0.1", 0), Handler)
@@ -214,10 +216,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(403, {"error": "Potionを起動し直してください。"})
                 return
             self.server.life.touch(body.get("client"))
-            result = self.dispatch(body)
+            session_keys = self.server.page_credentials.setdefault(body['client'], {})
+            context = protection.credentials.set(session_keys)
+            try:
+                result = self.dispatch(body)
+            finally:
+                protection.credentials.reset(context)
             if self.path == "/api/leave":
                 self.server.life.touch(body.get("client"), True)
+                self.server.page_credentials.pop(body["client"], None)
             self.send(200, result)
+        except protection.PasswordRequired as exc:
+            self.send(423, {'error':str(exc), 'passwordRequired':True})
         except ImportFailure as exc:
             self.send(400, {"error": str(exc)})
         except ConflictError as exc:
@@ -286,6 +296,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.server.tree.delete(body['id'], body['revision'], body['pages'])
         if self.path == "/api/image-reference":
             return self.server.images.choose()
+        if self.path == '/api/unlock':
+            return store.unlock(body['id'], body['password'], body.get('recovery', False))
+        if self.path == '/api/protect':
+            return store.protect(body['id'], body['revision'], body['password'])
+        if self.path == '/api/lock':
+            protection.credentials.get().pop(body['id'], None)
+            return {'ok':True}
         if self.path == "/api/read":
             page=store.read(body["id"])
             return {**page,"previews":self.server.images.previews(page["document"])}
@@ -316,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if self.path in ("/api/ping", "/api/leave"):
             if self.path == '/api/leave' and body.get('drafts'):
-                if not isinstance(body['drafts'], list) or len(body['drafts']) > 12:
+                if not isinstance(body['drafts'], list) or len(body['drafts']) > 100:
                     raise ValueError('保護するタブが多すぎます。')
                 for draft in body['drafts']:
                     store.draft(body['client'], draft)

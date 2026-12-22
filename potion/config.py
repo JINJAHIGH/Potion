@@ -8,7 +8,7 @@ from pathlib import Path
 from .filesystem import inspect_path
 
 ROOT = Path(__file__).absolute().parents[1]
-DEFAULTS = {"保存先フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
+DEFAULTS = {"保管庫フォルダ": "","保存先フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
             "ログ先フォルダ": "", "更新者名": "", "通知領域に常駐": True, "起動アニメーション": True, "更新確認間隔秒": 3600}
 
 
@@ -20,8 +20,13 @@ def user_root():
 
 
 def load_runtime_config():
-    values = load_config()
-    values['保存先フォルダ'] = str(user_root())
+    values = dict(load_config())
+    vault = values['保管庫フォルダ'] or values['保存先フォルダ']
+    import getpass
+    login = getpass.getuser()
+    if not login or login in ('.', '..') or any(c in login for c in '<>:"/\\|?*') or login.endswith(('.', ' ')):
+        raise ValueError('WindowsのログインIDを取得できません。')
+    values['保存先フォルダ'] = str((Path(vault) if vault else user_root() / '保管庫') / login)
     return values
 
 

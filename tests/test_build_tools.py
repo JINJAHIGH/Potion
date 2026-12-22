@@ -1,5 +1,6 @@
 """Node.jsを使わない資材作成の検証。"""
 import os
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,13 +10,22 @@ import unittest
 ROOT=Path(__file__).absolute().parents[1]
 class BuildToolsTests(unittest.TestCase):
  def test_assets_build_without_node_path(self):
-  result=subprocess.run([sys.executable,str(ROOT/'scripts/build_assets.py')],env={**os.environ,'PATH':'' ,'PYTHONUTF8':'1'},capture_output=True,text=True,encoding='utf-8')
+  result=subprocess.run([sys.executable,str(ROOT/'scripts/build_assets.py')],env={**os.environ,'PATH':'' ,'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8'},capture_output=True)
   self.assertEqual(result.returncode,0,result.stderr)
+  self.assertIn('同梱資材から画面を作成しました',result.stdout.decode('utf-8'))
   self.assertEqual((ROOT/'editor/src/app.js').read_bytes(),(ROOT/'potion/web/app.js').read_bytes())
   self.assertIn('type="module"',(ROOT/'potion/web/index.html').read_text(encoding='utf-8'))
  def test_build_has_no_node_command(self):
   source=(ROOT/'scripts/build.ps1').read_text(encoding='utf-8-sig')
   self.assertNotIn('node.exe',source);self.assertNotIn('npm.cmd',source)
+
+ def test_thread_decode_error_is_a_test_failure(self):
+  with tempfile.TemporaryDirectory() as folder:
+   (Path(folder)/'test_thread.py').write_text("import threading,unittest\nclass Example(unittest.TestCase):\n def test_background(self):\n  def broken():b'\\x93'.decode('utf-8')\n  worker=threading.Thread(target=broken);worker.start();worker.join()\n",encoding='utf-8')
+   result=subprocess.run([sys.executable,str(ROOT/'scripts/test_unit.py'),'--directory',folder],env={**os.environ,'PYTHONIOENCODING':'utf-8'},capture_output=True)
+   self.assertEqual(result.returncode,1)
+   self.assertIn('UnicodeDecodeError',result.stderr.decode('utf-8'))
+   self.assertIn('試験中のスレッド例外',result.stderr.decode('utf-8'))
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell専用")
 class BuildEncodingAndBatchTests(unittest.TestCase):
@@ -103,12 +113,58 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
         result = self.run_ps(
             "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(932); "
             "Initialize-BuildEncoding; $ログ=$env:POTION_TEST_LOG; "
-            "$text=& $env:POTION_TEST_PYTHON $env:POTION_TEST_SOURCE; "
-            "Write-BuildMessage $text", encoding='cp932')
+            "$code=Invoke-BuildProcess $env:POTION_TEST_PYTHON @($env:POTION_TEST_SOURCE); exit $code", encoding='cp932')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), self.env['POTION_TEST_TEXT'])
         self.assertEqual((self.root / 'build.log').read_text(encoding='utf-8-sig').strip(),
                          self.env['POTION_TEST_TEXT'])
+
+    def test_process_drains_both_streams_preserves_arguments_and_exit(self):
+        arguments=['','日本語 path','C:\\space path\\','a"b',r'\\"quoted"','$(nothing) & ! %']
+        self.env.update(POTION_TEST_PYTHON=sys.executable,POTION_TEST_LOG=str(self.root/'process.log'),POTION_TEST_ARGS=json.dumps(arguments,ensure_ascii=False))
+        script=self.root/'streams.py'
+        script.write_text("import sys,json\nfor i in range(1000):\n print('標準出力'+str(i));print('標準エラー'+str(i),file=sys.stderr)\nprint(json.dumps(sys.argv[1:],ensure_ascii=False))\nsys.exit(7)\n",encoding='utf-8')
+        self.env['POTION_TEST_SOURCE']=str(script)
+        result=self.run_ps("Initialize-BuildEncoding; $ログ=$env:POTION_TEST_LOG; $items=ConvertFrom-Json $env:POTION_TEST_ARGS; $values=@($env:POTION_TEST_SOURCE)+$items; $code=Invoke-BuildProcess $env:POTION_TEST_PYTHON $values; exit $code")
+        self.assertEqual(result.returncode,7,result.stderr)
+        lines=(self.root/'process.log').read_text(encoding='utf-8').splitlines()
+        self.assertEqual(sum(line.startswith('標準出力') for line in lines),1000)
+        self.assertEqual(sum(line.startswith('標準エラー') for line in lines),1000)
+        self.assertEqual(json.loads(next(line for line in lines if line.startswith('['))),arguments)
+
+    def test_process_rejects_invalid_utf8(self):
+        script=self.root/'invalid.py';script.write_text("import sys;sys.stdout.buffer.write(b'\\x93\\n')",encoding='utf-8')
+        self.env.update(POTION_TEST_PYTHON=sys.executable,POTION_TEST_LOG=str(self.root/'process.log'),POTION_TEST_SOURCE=str(script))
+        result=self.run_ps("$ログ=$env:POTION_TEST_LOG; Invoke-BuildProcess $env:POTION_TEST_PYTHON @($env:POTION_TEST_SOURCE)")
+        self.assertNotEqual(result.returncode,0)
+
+    def test_build_browser_tests_are_explicit_and_failure_blocks_packaging(self):
+        project=self.root/'build fixture';scripts=project/'scripts';scripts.mkdir(parents=True)
+        shutil.copyfile(ROOT/'scripts/build.ps1',scripts/'build.ps1')
+        helper=(ROOT/'scripts/build_tools.ps1').read_text(encoding='utf-8-sig')
+        helper+='''
+function Invoke-BuildProcess([string]$Executable,[string[]]$Arguments) {
+ [IO.File]::AppendAllText($env:POTION_TEST_CALLS,(ConvertTo-Json -InputObject @($Arguments) -Compress)+[Environment]::NewLine)
+ if($Arguments -contains '--report') { [IO.File]::WriteAllText($Arguments[[Array]::IndexOf($Arguments,'--report')+1],'{"install":[]}') }
+ if($env:POTION_TEST_FAIL_BROWSER -eq '1' -and $Arguments[0] -eq 'scripts/test_browser.py'){return 5}
+ return 0
+}
+'''
+        (scripts/'build_tools.ps1').write_text(helper,encoding='utf-8-sig')
+        shell=str(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe')
+        for browser,fail in [(False,False),(True,False),(True,True)]:
+            with self.subTest(browser=browser,fail=fail):
+                calls=self.root/f'calls-{browser}-{fail}.jsonl'
+                env={**os.environ,'POTION_TEST_CALLS':str(calls),'POTION_TEST_FAIL_BROWSER':str(int(fail))}
+                command=[shell,'-NoProfile','-File',str(scripts/'build.ps1'),'-Mode','Development','-Yes','-Python',sys.executable]
+                if browser:command.append('-BrowserTests')
+                result=subprocess.run(command,env=env,capture_output=True,timeout=20)
+                self.assertEqual(result.returncode,1 if fail else 0,result.stderr)
+                invoked=[json.loads(line) for line in calls.read_text(encoding='utf-8').splitlines()]
+                self.assertEqual(any(args[0]=='scripts/test_browser.py' for args in invoked),browser)
+                self.assertEqual(any(args[0]=='scripts/build.py' for args in invoked),not fail)
+                plan=next(args for args in invoked if '--report' in args)
+                self.assertIn('requirements-test.txt' if browser else 'requirements-build.txt',plan)
 
     def test_batch_keeps_selected_directory_and_exit_code(self):
         project = self.root / '日本語 project'

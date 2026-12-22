@@ -1,5 +1,6 @@
 """固定依存でEXE・ランチャー・ZIPを作る。リリース時だけ指定先へ配置する。"""
 import argparse
+import json
 import subprocess
 import sys
 import zipfile
@@ -17,6 +18,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mode', choices=['Development', 'Release'], default='Development')
     parser.add_argument('--stage-only', action='store_true', help='実行中EXEを置換せず、検証済みEXEをbuild/packageへ作成する')
+    parser.add_argument('--unit-tests-passed', action='store_true')
+    parser.add_argument('--browser-tests-passed', action='store_true')
     args = parser.parse_args()
     config = load_config()
     if args.mode == 'Release': check_release(config)
@@ -44,10 +47,16 @@ def main():
     if result.stdout.strip() != 'Potion ' + __version__:
         raise ValueError('EXEのバージョンが一致しません。')
     subprocess.run([sys.executable,'scripts/smoke_conversion.py',str(executable)],cwd=ROOT,check=True)
+    verification=json.dumps({'version':__version__,
+        'python_tests':'passed' if args.unit_tests_passed else 'not_run',
+        'edge_browser_tests':'passed' if args.browser_tests_passed else 'not_run',
+        'packaged_conversion_tests':'passed'},ensure_ascii=False,indent=2).encode('utf-8')
+    atomic_write(build/'package/build-verification.json',verification)
     if args.stage_only:
         print('検証用EXE作成完了（dist未更新）:', executable)
         return
     atomic_write(dist / 'Potion.exe', executable.read_bytes())
+    atomic_write(dist / 'build-verification.json', verification)
     atomic_write(stamp, (__version__+'\n').encode())
     write_launcher(dist)
     documents = ['README.md', 'LICENSE', 'potion_config.example.py',
@@ -60,7 +69,7 @@ def main():
             atomic_write(dist / name, (ROOT / source).read_bytes())
     archive = dist / f'Potion-{__version__}.zip'
     with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED) as zip:
-        for name in ['Potion.exe','Potion_START.cmd','Potion_START.NOTICE.txt',*documents]:
+        for name in ['Potion.exe','Potion_START.cmd','Potion_START.NOTICE.txt','build-verification.json',*documents]:
             if inspect_path(dist / name)['file']: zip.write(dist / name, name)
         for info in list_files(ROOT / 'licenses', '*'):
             zip.write(ROOT / 'licenses' / info['name'], 'licenses/' + info['name'])

@@ -1,4 +1,4 @@
-# Potion 0.1.13
+# Potion 0.1.14
 
 Windowsで使える、ローカル保存のノートアプリです。ページをタブで開き、見出し・リスト・表・画像を組み合わせて文書を作れます。アカウント登録やクラウド接続は不要です。
 
@@ -104,11 +104,19 @@ powershell -NoProfile -File scripts/build.ps1 -Mode Development -Yes
 
 画面のJavaScriptはブラウザー標準のES modulesとして読み込み、Pythonがソースと同梱済み `editor/vendor/vendor.js` を配置します。フォント・絵文字・ライセンスもローカル同梱で、CDNは不要です。旧 `editor/test*.mjs` は過去の試験記録用で、現行ビルドでは実行しません。依存ライブラリの版と由来はeditorのロックファイルとvendorの記録に残します。通常の画面修正・ビルドではJavaScriptのパッケージ導入やバンドル処理を行いません。
 
-ビルドではPython試験と `scripts/test_browser.py` のSelenium/Edge試験を実行します。試験用のEdge WebDriverはSelenium Managerが初回に取得・キャッシュします。会社の通信制限で取得できない場合は、管理者が承認した、Edgeに対応するWebDriverを事前に用意してください。取得・試験できなければビルドを停止し、成功扱いにしません。これは開発用の依存で、配布EXEには同梱しません。
+通常ビルドはPython試験と配布EXE内の変換試験を実行し、Edgeの画面試験は省略します。SeleniumやEdge WebDriverの導入・取得は行いません。画面試験の省略はログに「未実施」、配布物の `build-verification.json` に `not_run` と記録します。Python試験の失敗や試験中のスレッド例外はビルドを停止します。
+
+開発環境で画面試験も行う場合だけ、次のオプションを付けます。追加依存は `requirements-test.txt` に分離しています。Selenium Managerが対応するEdge WebDriverを取得・キャッシュするため、その取得が可能な環境が必要です。指定した画面試験が失敗した場合はビルドを停止します。
+
+```powershell
+powershell -NoProfile -File scripts/build.ps1 -Mode Development -Yes -BrowserTests
+```
+
+試験だけを実行する場合は `python scripts/test_unit.py`、画面試験は開発用依存を導入した環境で `python scripts/test_browser.py` を使います。pdftosvgのビルド手順を参考に、通常の配布作成と開発用の画面試験を分けました。参考元の変更やコード転載は行っていません。
 
 共有フォルダーでは `ビルド実行_開発用.bat` または `ビルド実行_リリース用.bat` を使います。起動後の一時ドライブを保持し、終了時に解除します。ログはUTF-8で `build/logs/` に記録します。共有先への追記に失敗した場合は `%LOCALAPPDATA%/Potion/build-logs/` へ切り替え、画面に保存先を表示します。切替え前のログは元の場所に残ります。両方に保存できない場合も画面のエラー表示とビルドの終了コードを保持します。
 
-コンソールのコードページは変更せず、Pythonの標準出力を現在のコードページに合わせます。表示できない文字はエスケープ表記になります。bat起動直後のUNC警告はCMDがbatの実行前に出すもので、pushd後に一時ドライブから処理が進む場合、警告だけでビルド失敗とはなりません。
+コンソールのコードページは変更せず、Pythonとのパイプ通信はUTF-8に固定して明示的にデコードします。標準出力と標準エラーを並行して読み、UTF-8のログへ保存します。進捗は工程ごとの行表示にし、進捗バーの再描画は行いません。bat起動直後のUNC警告はCMDがbatの実行前に出すもので、pushd後に一時ドライブから処理が進む場合、警告だけでビルド失敗とはなりません。
 
 `-StageOnly` を付けると、`dist/` を置換せず `build/package/Potion.exe` まで作成します。実行中の旧EXEを残して検証用の版を作る場合に使います。
 

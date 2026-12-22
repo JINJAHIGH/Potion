@@ -114,6 +114,6 @@ Windows標準PowerShell 5.1上の.NET Framework/WinFormsを使う。新たなラ
 
 ## Node.jsを使わないビルド（0.1.12）
 
-固定依存のブラウザー用ES moduleをeditor/vendorへ同梱し、画面ソースと一緒にPythonでpotion/webへ配置する。通常の編集・ビルド・回帰試験にNode.js/npmは使用しない。試験はPythonのSeleniumと既存Edgeで行い、WebDriverは開発環境だけに必要。配布EXEはこれらの開発用依存を必要としない。
+固定依存のブラウザー用ES moduleをeditor/vendorへ同梱し、画面ソースと一緒にPythonでpotion/webへ配置する。通常の編集・ビルド・回帰試験にNode.js/npmは使用しない。Python試験は通常ビルドで実行する。Seleniumと既存Edgeによる画面試験は-BrowserTests指定時だけ実行し、WebDriverはその開発環境だけに必要。省略した画面試験はbuild-verification.jsonにnot_runとして記録する。配布EXEはこれらの開発用依存を必要としない。
 
 設定タブは[Animate UIのTabs](https://animate-ui.com/docs/primitives/animate-ui/tabs)の選択背景移動と内容切替を参考に、同梱CSSとJavaScriptで実装した。矢印・Home・Endキーに対応し、非表示パネルはhidden/inertにする。アニメーション無効設定・OSの動きを減らす設定では即時に切り替える。

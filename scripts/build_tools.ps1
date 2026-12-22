@@ -1,8 +1,54 @@
 ﻿function Initialize-BuildEncoding {
-    # ホストのコードページを変えず、Pythonの標準入出力だけを合わせる。
+    # ホストのコードページと、パイプで交換するUTF-8を分ける。
     $script:OutputEncoding=[Console]::OutputEncoding
     $env:PYTHONUTF8='1'
-    $env:PYTHONIOENCODING='cp'+[Console]::OutputEncoding.CodePage+':backslashreplace'
+    $env:PYTHONIOENCODING='utf-8'
+}
+
+function ConvertTo-BuildArgument([AllowEmptyString()][string]$Value) {
+    '"'+(($Value -replace '(\\*)"','$1$1\"') -replace '(\\+)$','$1$1')+'"'
+}
+
+function Invoke-BuildProcess([string]$Executable, [string[]]$Arguments) {
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$Executable
+    $start.Arguments=(@($Arguments | ForEach-Object { ConvertTo-BuildArgument $_ }) -join ' ')
+    $start.WorkingDirectory=(Get-Location).ProviderPath
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    $start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
+    $start.StandardErrorEncoding=[Text.UTF8Encoding]::new($false,$true)
+    $start.EnvironmentVariables['PYTHONUTF8']='1'
+    $start.EnvironmentVariables['PYTHONIOENCODING']='utf-8'
+    $start.EnvironmentVariables['PYTHONUNBUFFERED']='1'
+    $process=[Diagnostics.Process]::new()
+    $process.StartInfo=$start
+    $started=$false
+    try {
+        [void]$process.Start()
+        $started=$true
+        $readers=@($process.StandardOutput,$process.StandardError)
+        $pending=@($readers[0].ReadLineAsync(),$readers[1].ReadLineAsync())
+        while($null -ne $pending[0] -or $null -ne $pending[1]) {
+            $received=$false
+            foreach($index in 0,1) {
+                if($null -ne $pending[$index] -and $pending[$index].IsCompleted) {
+                    $line=$pending[$index].GetAwaiter().GetResult()
+                    if($null -eq $line) { $pending[$index]=$null }
+                    else { Write-BuildMessage $line; $pending[$index]=$readers[$index].ReadLineAsync() }
+                    $received=$true
+                }
+            }
+            if(-not $received) { Start-Sleep -Milliseconds 10 }
+        }
+        $process.WaitForExit()
+        return $process.ExitCode
+    } catch {
+        if($started -and -not $process.HasExited) { try { $process.Kill() } catch {} }
+        throw
+    } finally { $process.Dispose() }
 }
 
 function Add-BuildLogLine([string]$Path, [string]$Message) {

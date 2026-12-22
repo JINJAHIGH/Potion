@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly)
+param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly, [switch]$BrowserTests)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'build_tools.ps1')
 $ルート=Split-Path -Parent $PSScriptRoot
@@ -20,21 +20,16 @@ if(-not $Yes -and (Read-Host "Potion $Mode ビルドを実行しますか？ [y/
 $ログ先=Join-Path $ルート 'build/logs'
 Initialize-BuildLog $ログ先
 function 工程を実行([string]$説明,[int]$率,[string]$実行,[string[]]$引数) {
-    Write-BuildMessage "`n$説明" Cyan
-    Write-Progress -Activity 'Potion ビルド' -Status $説明 -PercentComplete $率
-    $前の設定=$ErrorActionPreference
-    $ErrorActionPreference='Continue'
-    try { & $実行 @引数 2>&1 | ForEach-Object {
-        $line=if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ }
-        Write-BuildMessage ([string]$line)
-    } } finally { $ErrorActionPreference=$前の設定 }
-    if($LASTEXITCODE -ne 0) { throw "$説明 に失敗しました（終了コード $LASTEXITCODE）。" }
+    Write-BuildMessage "`n[$率%] $説明" Cyan
+    $code=Invoke-BuildProcess $実行 $引数
+    if($code -ne 0) { throw "$説明 に失敗しました（終了コード $code）。" }
 }
 try {
     if($ルート.StartsWith('\\')) { throw '共有フォルダー上のビルドはビルド実行_開発用.batまたはビルド実行_リリース用.batから開始してください。一時ドライブを利用してUNCパスでのCMD実行を避けます。' }
     工程を実行 'Python環境の確認' 1 $Python @('scripts/check_dependencies.py','--environment-only')
     $計画パス=[IO.Path]::ChangeExtension($ログ,'.pip.json')
-    工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r','requirements-build.txt')
+    $依存ファイル=if($BrowserTests){'requirements-test.txt'}else{'requirements-build.txt'}
+    工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r',$依存ファイル)
     $計画=Get-Content -LiteralPath $計画パス -Raw -Encoding UTF8 | ConvertFrom-Json
     $導入対象=@(foreach($項目 in $計画.install) { '{0}=={1}' -f $項目.metadata.name,$項目.metadata.version })
     if($導入対象.Count -gt 0) {
@@ -43,17 +38,21 @@ try {
         工程を実行 '固定依存の導入' 4 $Python (@('-m','pip','--disable-pip-version-check','--no-input','install','--no-deps')+$導入対象)
     }
     if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 2 $Python @('-m','potion.release','check') }
-    工程を実行 '固定依存の確認' 5 $Python @('scripts/check_dependencies.py')
+    $依存確認=@('scripts/check_dependencies.py')
+    if($BrowserTests){$依存確認+='--browser-tests'}
+    工程を実行 '固定依存の確認' 5 $Python $依存確認
     工程を実行 '依存関係の確認' 10 $Python @('-m','pip','check')
     工程を実行 '画面資材の作成' 15 $Python @('scripts/build_assets.py')
-    工程を実行 '保存と終了の試験' 25 $Python @('-m','unittest','discover','-s','tests','-v')
-    工程を実行 'Edgeの編集試験' 40 $Python @('scripts/test_browser.py')
-    $packageArgs=@('scripts/build.py','--mode',$Mode)
+    工程を実行 '保存と終了の試験' 25 $Python @('scripts/test_unit.py')
+    if($BrowserTests){工程を実行 'Edgeの編集試験' 40 $Python @('scripts/test_browser.py')}
+    else { Write-BuildMessage 'Edgeの画面試験: 未実施（通常ビルドでは省略。実行する場合は -BrowserTests を指定）' Yellow }
+    $packageArgs=@('scripts/build.py','--mode',$Mode,'--unit-tests-passed')
+    if($BrowserTests){$packageArgs+='--browser-tests-passed'}
     if($StageOnly){$packageArgs+='--stage-only'}
     $packageLabel=if($StageOnly){'検証用EXE作成'}else{'EXE・ランチャー・ZIP作成'}
     工程を実行 $packageLabel 60 $Python $packageArgs
     $resultPath=if($StageOnly){"build/package/Potion.exe（dist未更新）"}else{"dist/Potion.exe"}
     Write-Host "`n完了: $resultPath`nログ: $ログ" -ForegroundColor Green
+    if(-not $BrowserTests){Write-BuildMessage 'このビルドではEdgeの画面試験を実施していません。' Yellow}
     exit 0
 } catch { Write-BuildMessage "`n失敗: $($_.Exception.Message)`nログ: $ログ" Red; exit 1 }
-finally { Write-Progress -Activity 'Potion ビルド' -Completed }

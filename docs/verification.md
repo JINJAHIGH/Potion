@@ -140,3 +140,19 @@ Windows PowerShell 5.1で、別のFileStreamが読取りを許可しないログ
 ローカルのPython 3.12.10 / Windows 11 / Windows PowerShell 5.1で、Python55件と隔離Edge試験が成功した。ログ関連の9件には今回追加の5件が含まれる。Node.jsをPATHから外して実行した。画面試験は自動入力によるもので、実IMEの確認ではない。
 
 開発用ビルドの全工程とEXE内の変換試験が成功し、dist/Potion.exeとPotion-0.1.13.zipを作成した。--versionはPotion 0.1.13。EXEは76,691,372 bytes、SHA256は63CC04291AB30838C8945F40C8C15DBF06C0BE82F4CFF7C1F9061DC41600C87E。試験用のbuild/native-0.1.13を指定して通常起動し、起動ログ・新しいEdgeウィンドウ・アクセシビリティ情報の0.1.13／保存済み／本文編集欄を確認した。実画面からの手入力・通常終了・再起動による復元は今回は実施していない。起動確認用のEXEは開いたまま残している。
+
+
+## 0.1.14のビルドと画面試験の分離
+
+pdftosvgのscripts/build.bat、scripts/build.py、dev-requirements.txt、READMEを読み、配布物の作成と開発用試験を分ける構成を参考にした。参考元のファイル変更・コード転載は行っていない。通常のbat/build.ps1はEdge画面試験を省略し、Seleniumを含まないrequirements-build.txtを使う。明示した-BrowserTestsの場合だけrequirements-test.txtと画面試験を使い、試験失敗時はEXE作成へ進まない。分岐と失敗時の停止は模擬プロセスで試験した。
+
+PYTHONIOENCODING=cp932:backslashreplaceを継承した子プロセスをUTF-8として読み、Windowsのsubprocess読取りスレッドでUnicodeDecodeErrorが発生する現象をローカルで再現した。子プロセスとのパイプをUTF-8に固定し、PowerShell側は.NETの非同期読取りで標準出力・標準エラーを明示的にデコードする。コードページCP932の保持、日本語のUTF-8ログ、両ストリーム各1000行、空文字・日本語・空白・引用符・末尾バックスラッシュを含む引数、終了コード7の保持、不正UTF-8の拒否を試験した。ユニット試験中のスレッド例外も全体を失敗にする入口を追加した。
+
+通常ビルドの画面試験未実施は、ログと配布ZIP内のbuild-verification.jsonに残す。進捗バーの再描画をなくしたが、会社PCでの文字二重表示自体は再現・解消確認できていない。会社PCのPython 3.13.11、実共有フォルダー、VDI、実IME、実スリープは未検証。
+
+
+Windows 11 / Windows PowerShell 5.1 / Python 3.12.10で、CP932のPython出力設定を親から継承する条件のビルド関連13件が成功。Node.jsをPATHから外した通常ビルドではPython59件、EXE内のDOCX・HTML・CSV・ZIP変換と画像・音声変換拒否が成功した。画面試験は省略したままEXE・ZIP作成まで完了した。ZIPの整合性検査と、build-verification.jsonのpython_tests=passed、edge_browser_tests=not_run、packaged_conversion_tests=passedを確認した。
+
+開発PCでは通常ビルドと別にscripts/test_browser.pyを実行し、日本語保存・再読込、初回保存遅延と失敗後の保全、書式・絵文字・フォルダー・外観・設定・競合復旧・終了時保存の隔離Edge試験も成功した。会社PCでの画面試験成功を意味しない。自動入力・模擬ダイアログによる検証であり、実IMEやWindows保存ダイアログの手操作は含まない。
+
+配布EXEの--versionはPotion 0.1.14。サイズ76,692,408 bytes、SHA256は4B4FA62FA8CB76D41184E1D72101AAFF7D2EF65841D13A9FE0BF239B66FD8B37。旧dist/Potion.exeは利用者の既存の強制終了指示に基づき絶対パスを確認して停止した。新EXEを試験用保存先build/native-0.1.14へ通常起動し、新しいEdgeウィンドウ・起動ログ・アクセシビリティ情報の0.1.14／保存済み／本文編集欄を確認した。編集欄へのクリックはGetCursorPosのアクセス拒否（0x80070005）で失敗したため、今回の配布EXEで手入力→保存→通常終了→再起動による復元は未検証。起動確認用の新EXEは開いたまま残した。

@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).absolute().parents[1]
 sys.path.insert(0, str(ROOT))
+from build_runtime import build_environment, verify_runtime_sources
 from potion import __version__
 from potion.config import load_config, config_text
 from potion.filesystem import inspect_path, ensure_directories, list_files
@@ -41,7 +42,8 @@ def main():
     for source, destination in [('potion/web','potion/web'),('potion/native','potion/native'),
                                 ('build/defaults/potion_config.py','.'),('licenses','licenses'),('LICENSE','.')]:
         command += ['--add-data', str(ROOT / source) + ':' + destination]
-    subprocess.run(command + ['potion.py'], cwd=ROOT, check=True)
+    subprocess.run(command + ['potion.py'], cwd=ROOT, check=True, env=build_environment())
+    verify_runtime_sources(build/'pyinstaller/Potion/Analysis-00.toc')
     executable = build / 'package/Potion.exe'
     result = subprocess.run([str(executable),'--version'], capture_output=True, text=True, check=True)
     if result.stdout.strip() != 'Potion ' + __version__:

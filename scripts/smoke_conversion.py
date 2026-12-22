@@ -20,7 +20,9 @@ def main():
     for name,data,expected in cases:
         result=subprocess.run([executable,'--convert-worker'],input=json.dumps({'mode':'file','name':name,'data':base64.b64encode(data).decode()}).encode(),capture_output=True,timeout=50,creationflags=subprocess.CREATE_NO_WINDOW)
         try:value=json.loads(result.stdout)
-        except ValueError:raise RuntimeError('配布EXEの変換器を起動できません: '+name) from None
+        except ValueError:
+            detail=result.stderr.decode('utf-8',errors='replace')[:2000]
+            raise RuntimeError(f'配布EXEの変換器が正常応答しません: {name}; 終了コード={result.returncode} (0x{result.returncode & 0xffffffff:08X}); stderr={detail or chr(45)}') from None
         if expected is None:assert result.returncode==1 and 'error' in value, name
         else:assert result.returncode==0 and expected in value.get('text',''), (name,value)
     print('配布EXE: DOCX/HTML/CSV/ZIP変換と画像・音声変換の無効化を確認')

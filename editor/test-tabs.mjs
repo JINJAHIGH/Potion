@@ -4,7 +4,7 @@ import {once} from 'node:events'
 import {readFile,readdir} from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
-const root=path.resolve('..'),child=spawn(path.join(root,'.venv/Scripts/python.exe'),[path.join(root,'scripts/test_server.py')],{stdio:['pipe','pipe','inherit']})
+const root=path.resolve('..'),child=spawn(process.env.POTION_PYTHON || 'python',[path.join(root,'scripts/test_server.py')],{stdio:['pipe','pipe','inherit']})
 let browser,page
 try{
   const [data]=await once(child.stdout,'data'),session=JSON.parse(data.toString())

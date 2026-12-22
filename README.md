@@ -1,4 +1,4 @@
-# Potion 0.1.9
+# Potion 0.1.10
 
 Windowsで使える、ローカル保存のノートアプリです。ページをタブで開き、見出し・リスト・表・画像を組み合わせて文書を作れます。アカウント登録やクラウド接続は不要です。
 
@@ -76,9 +76,7 @@ Copy-Item potion_config.example.py potion_config.py
 
 | 設定 | 内容 |
 | --- | --- |
-| 更新者名 | 空欄なら「この端末」。本文や書出しには含めない表示名 |
-| 保存先フォルダ | 空欄でユーザー別の既定保存先。指定時は絶対パス |
-| ログ先フォルダ | 空欄でユーザー別の既定ログ先 |
+| 更新者名 / 保存先フォルダ / ログ先フォルダ | 共通設定では空欄。指定するとビルドを停止します。変更は下記の個人設定で行います |
 | リリース先フォルダ / 配布用フォルダ | リリース用ビルドの配置先。開発用では空欄で利用可能 |
 | 通知領域に常駐 | ウィンドウを閉じた後も常駐するか |
 | 起動アニメーション | ランチャーの起動演出を使うか |
@@ -88,16 +86,23 @@ Copy-Item potion_config.example.py potion_config.py
 
 設定に含めたパスは配布EXEにも入ります。一般公開用のビルドでは、個別環境の設定を含めずサンプルの値を使ってください。
 
+### 共有EXEと個人設定
+
+共有フォルダーに置いた同一のEXEを各利用者が実行する構成を想定しています。既定のノート・画面設定は各Windowsユーザーの `%LOCALAPPDATA%/Potion`、ログはその下の `logs` に保存し、EXEのあるフォルダーには書き込みません。別のWindowsアカウントでは保存先も分かれます。同じWindowsアカウントを共用する場合は分離されません。
+
+保存先・ログ先・更新者名を個人で変える場合は、[potion_user_config.example.py](potion_user_config.example.py) を `%LOCALAPPDATA%/Potion/potion_config.py` としてコピーし、編集後に再起動します。このファイルはビルドに含めません。設定ファイルを置く場所は、ノートの保存先を変更しても変わりません。以前のノートの自動移動は行いません。旧版で共通設定に個人用パスを指定していた場合は、同じ値を個人設定に移してから新版を利用してください。
+
+共有EXEの利用は共同編集機能ではありません。複数人の個人設定で同じノート保存先を指定する運用は対象外です。共有フォルダーからの複数ユーザー同時実行は実環境では未検証です。
+
 ## 開発とビルド
 
 Windows x64、Python 3.12、Node.jsとnpmを使用します。固定バージョンはPythonのrequirementsと `editor/package-lock.json` を参照してください。
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+python -m pip install -r requirements-build.txt
 npm --prefix editor ci
 npm --prefix editor run build
-.\.venv\Scripts\python.exe potion.py
+python potion.py
 ```
 
 ```powershell
@@ -105,6 +110,8 @@ powershell -NoProfile -File scripts\build.ps1 -Mode Development -Yes
 ```
 
 ビルダーは依存関係、保存・競合のPython試験、インストール済みEdgeを使うブラウザ試験を実行し、`dist/` にEXE・ランチャー・版付きZIPを作ります。`ビルド実行_開発用.bat` からも起動できます。ブラウザ試験は隔離プロファイルを使い、通常起動の既定プロファイルとは別に検証します。
+
+既定ではPATH上の `python` を使用します。`-Python指定 3.12` のようなバージョン指定や、`-Python指定 .venv\Scripts\python.exe` のような実行ファイル指定もできます。仮想環境は任意です。ビルダーは環境を検査し、不足・不一致の依存を固定版で導入します。対話実行では導入前に一覧を表示して確認し、`-Yes` では導入も含めて進めます。ブラウザ試験とEXE作成にも同じPythonを使います。配布EXEの利用者にPythonの導入は必要ありません。
 
 リリース用ビルドは設定した配置先へ版付きEXEと固定名ランチャーを配置します。旧版を残し、同版は上書きしません。再ビルド時は `potion/__init__.py`、README、`editor/package.json`・lockのバージョンを更新してください。
 

@@ -12,7 +12,7 @@ from . import __version__
 from .server import Server
 from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
-from .config import load_config
+from .config import load_runtime_config, user_root
 from .desktop import Desktop, notify_ready, show_event, signal_event
 from .release import latest_version
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS
@@ -60,8 +60,8 @@ def main():
     parser.add_argument("--data-dir", type=Path, help="ノートの保存先（既定: LOCALAPPDATA/Potion）")
     parser.add_argument("--no-tray", action="store_true", help="通知領域に常駐しない（診断用）")
     args = parser.parse_args()
-    root = args.data_dir or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Potion"
-    log_root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Potion/logs"
+    root = args.data_dir
+    log_root = None
     log = logging.getLogger("potion")
     log.setLevel(logging.INFO)
     store = None
@@ -89,7 +89,9 @@ def main():
             store.close()
             store = None
     try:
-        config = load_config()
+        root = args.data_dir or user_root()
+        log_root = user_root() / 'logs'
+        config = load_runtime_config()
         if not args.data_dir and config['保存先フォルダ']:
             root = Path(config['保存先フォルダ'])
         if config['ログ先フォルダ']:

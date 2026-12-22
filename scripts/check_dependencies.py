@@ -1,9 +1,15 @@
 """依存を勝手に更新せず、固定値と不足する準備を案内する。"""
 import importlib.metadata
 import sys
+import struct
 from pathlib import Path
 
 root = Path(__file__).absolute().parents[1]
+print(f'Python {sys.version.split()[0]} / {struct.calcsize("P") * 8}bit / {sys.platform}')
+if sys.platform != 'win32' or struct.calcsize('P') != 8 or sys.version_info < (3, 12):
+    raise SystemExit('Windows x64のPython 3.12以降が必要です。固定依存の対応状況も確認してください。')
+if '--environment-only' in sys.argv:
+    raise SystemExit(0)
 errors = []
 for filename in ('requirements.txt', 'requirements-build.txt'):
     for line in (root / filename).read_text().splitlines():

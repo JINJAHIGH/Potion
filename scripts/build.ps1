@@ -1,12 +1,20 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Release','Development','')][string]$Mode='', [string]$Python='', [switch]$Yes)
+param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes)
 $ErrorActionPreference='Stop'
 $ルート=Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $ルート
 $env:PYTHONUTF8='1'
 if(-not $Mode) { $選択=Read-Host '0 リリース（Enter） / 1 開発用'; $Mode=if($選択 -eq '1'){'Development'}else{'Release'} }
-if(-not $Python) { $Python=Join-Path $ルート '.venv/Scripts/python.exe' }
-if(-not (Test-Path -LiteralPath $Python -PathType Leaf)) { throw 'Python開発環境がありません。READMEの初回セットアップを実行してください。' }
+if(Test-Path -LiteralPath $Python -PathType Leaf) {
+    $Python=(Resolve-Path -LiteralPath $Python).ProviderPath
+} elseif($Python -eq 'python') {
+    $Python=(Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+} elseif($Python -match '^3\.\d+$') {
+    $選択Python=& py "-$Python" -c 'import sys; print(sys.executable)'
+    if($LASTEXITCODE -ne 0) { throw '指定したPythonがありません。' }
+    $Python=$選択Python.Trim()
+} else { throw 'Pythonには実行ファイルのパス、python、または3.12等のバージョンを指定してください。' }
+$env:POTION_PYTHON=$Python
 if(-not $Yes -and (Read-Host "Potion $Mode ビルドを実行しますか？ [y/N]") -notmatch '^[yY]$') { exit 130 }
 $ログ先=Join-Path $ルート 'build/logs'
 [void][IO.Directory]::CreateDirectory($ログ先)
@@ -20,6 +28,16 @@ function 工程を実行([string]$説明,[int]$率,[string]$実行,[string[]]$�
     if($LASTEXITCODE -ne 0) { throw "$説明 に失敗しました（終了コード $LASTEXITCODE）。" }
 }
 try {
+    工程を実行 'Python環境の確認' 1 $Python @('scripts/check_dependencies.py','--environment-only')
+    $計画パス=[IO.Path]::ChangeExtension($ログ,'.pip.json')
+    工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r','requirements-build.txt')
+    $計画=Get-Content -LiteralPath $計画パス -Raw -Encoding UTF8 | ConvertFrom-Json
+    $導入対象=@(foreach($項目 in $計画.install) { '{0}=={1}' -f $項目.metadata.name,$項目.metadata.version })
+    if($導入対象.Count -gt 0) {
+        Write-Host ($導入対象 -join "`n")
+        if(-not $Yes -and (Read-Host '上記の固定依存を導入しますか？ [y/N]') -notmatch '^[yY]$') { exit 130 }
+        工程を実行 '固定依存の導入' 4 $Python (@('-m','pip','--disable-pip-version-check','--no-input','install','--no-deps')+$導入対象)
+    }
     if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 2 $Python @('-m','potion.release','check') }
     工程を実行 '固定依存の確認' 5 $Python @('scripts/check_dependencies.py')
     工程を実行 '依存関係の確認' 10 $Python @('-m','pip','check')

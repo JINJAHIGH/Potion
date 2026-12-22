@@ -1,6 +1,7 @@
 """既定値を構文として読む。設定ファイルに書かれたコードは実行しない。"""
 
 import ast
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +10,30 @@ from .filesystem import inspect_path
 ROOT = Path(__file__).absolute().parents[1]
 DEFAULTS = {"保存先フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
             "ログ先フォルダ": "", "更新者名": "", "通知領域に常駐": True, "起動アニメーション": True, "更新確認間隔秒": 3600}
+PERSONAL_KEYS = {'保存先フォルダ', 'ログ先フォルダ', '更新者名'}
+
+
+def user_root():
+    value = os.environ.get('LOCALAPPDATA')
+    if not value or not Path(value).is_absolute():
+        raise ValueError('ユーザーのローカル保存領域を取得できません。LOCALAPPDATAを確認してください。')
+    return Path(value) / 'Potion'
+
+
+def load_runtime_config():
+    values = load_config()
+    # 共通EXEの個人用パスを使わず、実行したユーザーの設定だけを適用する。
+    values.update({key: DEFAULTS[key] for key in PERSONAL_KEYS})
+    source = user_root() / 'potion_config.py'
+    info = inspect_path(source)
+    if info['exists']:
+        if not info['file'] or info['length'] > 16384:
+            raise ValueError('個人設定ファイルを読み取れません。')
+        personal = parse_config(source.read_text(encoding='utf-8-sig'))
+        if set(personal) - PERSONAL_KEYS:
+            raise ValueError('個人設定には保存先フォルダ・ログ先フォルダ・更新者名だけを指定してください。')
+        values.update(personal)
+    return values
 
 
 def parse_config(text):

@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly, [switch]$BrowserTests, [switch]$FullTests, [switch]$Clean)
 $ErrorActionPreference='Stop'
+$ビルド時計=[Diagnostics.Stopwatch]::StartNew()
 . (Join-Path $PSScriptRoot 'build_tools.ps1')
 $ルート=Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $ルート
@@ -20,7 +21,8 @@ if(-not $Yes -and (Read-Host "Potion $Mode ビルドを実行しますか？ [y/
 $ログ先=Join-Path $ルート 'build/logs'
 Initialize-BuildLog $ログ先
 function 工程を実行([string]$説明,[int]$率,[string]$実行,[string[]]$引数) {
-    Write-BuildMessage "`n[$率%] $説明" Cyan
+    Write-Progress -Activity "Potion ビルド" -Status $説明 -PercentComplete $率
+    Write-BuildMessage ("[{0}{1}] {2}% {3}" -f ('■' * [int]($率/5)),('□' * (20-[int]($率/5))),$率,$説明) Cyan
     $code=Invoke-BuildProcess $実行 $引数
     if($code -ne 0) { throw "$説明 に失敗しました（終了コード $code）。" }
 }
@@ -64,7 +66,14 @@ try {
     $packageLabel=if($StageOnly){'検証用EXE作成'}else{'EXE・ランチャー・ZIP作成'}
     工程を実行 $packageLabel 60 $Python $packageArgs
     $resultPath=if($StageOnly){"build/package/Potion.exe（dist未更新）"}else{"dist/Potion.exe"}
+    Write-BuildMessage '[■■■■■■■■■■■■■■■■■■■■] 100% 完了' Green
     Write-Host "`n完了: $resultPath`nログ: $ログ" -ForegroundColor Green
     if(-not $BrowserTests){Write-BuildMessage 'このビルドではEdgeの画面試験を実施していません。' Yellow}
     exit 0
 } catch { Write-BuildMessage "`n失敗: $($_.Exception.Message)`nログ: $ログ" Red; exit 1 }
+
+finally {
+    $ビルド時計.Stop()
+    Write-Progress -Activity 'Potion ビルド' -Completed
+    Write-BuildMessage ('処理時間: {0:00}:{1:00}:{2:00}（{3:N1}秒）' -f [int][Math]::Floor($ビルド時計.Elapsed.TotalHours),$ビルド時計.Elapsed.Minutes,$ビルド時計.Elapsed.Seconds,$ビルド時計.Elapsed.TotalSeconds) Cyan
+}

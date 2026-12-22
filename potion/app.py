@@ -1,0 +1,185 @@
+"""既存Edgeを開く。ブラウザ全体の終了や設定変更はしない。"""
+
+import argparse
+import ctypes
+import logging
+import os
+import subprocess
+import threading
+from pathlib import Path
+
+from . import __version__
+from .server import Server
+from .storage import Store
+from .filesystem import inspect_paths, ensure_directories
+from .config import load_config
+from .desktop import Desktop, notify_ready, show_event, signal_event
+from .release import latest_version
+from .preferences import DEFAULTS as PREFERENCE_DEFAULTS
+
+
+def find_edge():
+    import winreg
+    candidates = []
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as key:
+                path = Path(winreg.QueryValueEx(key, None)[0])
+                candidates.append(path)
+        except OSError:
+            pass
+    for name in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        if os.environ.get(name):
+            path = Path(os.environ[name]) / "Microsoft/Edge/Application/msedge.exe"
+            candidates.append(path)
+    for path, info in zip(candidates, inspect_paths(candidates)):
+        if info["file"]:
+            return str(path)
+    raise ValueError("Microsoft Edgeが見つかりません。管理担当者にEdgeの利用可否をご確認ください。")
+
+
+def launch_edge(edge, url):
+    subprocess.Popen([edge, "--app=" + url, "--no-first-run", "--no-default-browser-check"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def setup_log(folder):
+    ensure_directories([folder])
+    paths = [folder / name for name in ('startup.log', 'startup.log.1', 'startup.log.2')]
+    info = inspect_paths(paths)
+    if info[0]['length'] >= 1_000_000:
+        if info[1]['file']:
+            os.replace(paths[1], paths[2])
+        os.replace(paths[0], paths[1])
+    return logging.FileHandler(paths[0], encoding='utf-8')
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Potion — ローカルノート")
+    parser.add_argument("--version", action="version", version="Potion " + __version__)
+    parser.add_argument("--data-dir", type=Path, help="ノートの保存先（既定: LOCALAPPDATA/Potion）")
+    parser.add_argument("--no-tray", action="store_true", help="通知領域に常駐しない（診断用）")
+    args = parser.parse_args()
+    root = args.data_dir or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Potion"
+    log_root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Potion/logs"
+    log = logging.getLogger("potion")
+    log.setLevel(logging.INFO)
+    store = None
+    server = None
+    worker = None
+    handler = None
+    desktop = None
+    updates_stop = threading.Event()
+    updates_worker = None
+    def cleanup():
+        nonlocal server, store, desktop
+        updates_stop.set()
+        if updates_worker:
+            updates_worker.join(timeout=11)
+        if desktop:
+            desktop.close()
+            desktop = None
+        if server:
+            if worker:
+                server.shutdown()
+                worker.join()
+            server.server_close()
+            server = None
+        if store:
+            store.close()
+            store = None
+    try:
+        config = load_config()
+        if not args.data_dir and config['保存先フォルダ']:
+            root = Path(config['保存先フォルダ'])
+        if config['ログ先フォルダ']:
+            log_root = Path(config['ログ先フォルダ'])
+        if signal_event(show_event(root)):
+            notify_ready()
+            return 0
+        try:
+            handler = setup_log(log_root)
+            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+            log.addHandler(handler)
+        except OSError as exc:
+            raise ValueError("診断ログを作成できません。ユーザーのローカル保存領域へのアクセスをご確認ください。") from exc
+        store = Store(root,config['更新者名'])
+        store.acquire()
+        edge = find_edge()
+        server = Server(store)
+        try: startup_preferences = server.preferences.read()
+        except (OSError, ValueError):
+            startup_preferences = dict(PREFERENCE_DEFAULTS)
+            log.warning('preferences unavailable; defaults used without overwriting')
+        server.update_folder = config['リリース先フォルダ']
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        if config['リリース先フォルダ']:
+            def check_updates():
+                while not updates_stop.is_set():
+                    try:
+                        if server.preferences.read()['autoUpdate']:
+                            server.update_version = latest_version(config['リリース先フォルダ'])
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        log.warning('release check unavailable')
+                    if updates_stop.wait(config['更新確認間隔秒']):
+                        break
+            updates_worker = threading.Thread(target=check_updates, daemon=True)
+            updates_worker.start()
+        url = server.origin + "/#" + server.token
+        if config['通知領域に常駐'] and startup_preferences['closeToTray'] and not args.no_tray:
+            desktop = Desktop(root, config['起動アニメーション'] and startup_preferences['launchAnimation'] and not os.environ.get('POTION_READY_EVENT'))
+        launch_edge(edge, url)
+        log.info("started version=%s port=%s", __version__, server.server_port)
+        stop = threading.Event()
+        connected = False
+        while not stop.wait(0.25):
+            if server.life.clients and not connected:
+                connected = True
+                notify_ready()
+            if desktop:
+                if server.life.clients:
+                    desktop.send('ready')
+                event = desktop.poll()
+                if event == 'open':
+                    launch_edge(edge, url)
+                elif event == 'quit':
+                    if server.life.exit_id:
+                        desktop.send('confirm-exit')
+                    else:
+                        server.life.request_exit()
+                        desktop.send('waiting')
+                elif event == 'force-quit':
+                    # 通知領域で警告を読み、本人が明示的に終了を選んだ場合だけ。
+                    log.info('exit confirmed without all window acknowledgements')
+                    break
+                elif event == 'failed':
+                    # 通知領域を失ったまま無期限に常駐させない。保存済みになるまで画面を残す。
+                    log.warning('notification helper stopped')
+                    server.life.request_exit()
+                    launch_edge(edge, url)
+                if server.life.exit_cancelled:
+                    desktop.send('cancelled')
+                    server.life.exit_cancelled = False
+            if server.life.can_exit():
+                break
+            if server.life.expired() and (not desktop or not connected):
+                if not server.life.clients:
+                    raise ValueError("Edgeから接続を確認できませんでした。管理ポリシーやローカル接続の許可を管理担当者にご確認ください。")
+                break
+        log.info("server stopped")
+        return 0
+    except (OSError, ValueError) as exc:
+        log.error("startup or lifecycle error (%s)", type(exc).__name__)
+        # 診断を表示している間も保存先を占有しない。
+        cleanup()
+        message = str(exc) if isinstance(exc, ValueError) else "起動できません。保存先とEdgeの利用可否をご確認ください。"
+        location = "\n\n診断ログ: " + str(log_root / "startup.log") if log.handlers else "\n\n診断ログは作成できませんでした。"
+        ctypes.windll.user32.MessageBoxW(None, message + location, "Potion", 0x10)
+        return 1
+    finally:
+        cleanup()
+        if handler:
+            log.removeHandler(handler)
+            handler.close()
+

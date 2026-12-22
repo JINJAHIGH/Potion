@@ -1,0 +1,80 @@
+"""Markdownで表せないブロックを、外部読込みのないHTMLへ変換する。"""
+import html
+import re
+from .storage import image_info
+
+
+def escape(value):
+    return html.escape(str(value or ''), quote=True)
+
+
+def render_html(node, assets):
+    kind, attrs = node['type'], node.get('attrs', {})
+    children = node.get('content', [])
+    body = ''.join(render_html(child, assets) for child in children)
+    if kind == 'text':
+        body = escape(node.get('text', ''))
+        for mark in node.get('marks', []):
+            tag = {'bold':'strong', 'italic':'em', 'underline':'u', 'strike':'del', 'code':'code'}.get(mark['type'])
+            if tag:
+                body = f'<{tag}>{body}</{tag}>'
+            elif mark['type'] == 'link':
+                href = mark.get('attrs', {}).get('href', '')
+                if re.match(r'^(https?://|mailto:)', href, re.I):
+                    body = f'<a href="{escape(href)}">{body}</a>'
+        return body
+    if kind=='columns':return '<div style="display:flex;gap:24px">'+body+'</div>'
+    if kind=='column':return '<div style="flex:1;min-width:0">'+body+'</div>'
+    if kind == 'image':
+        source = assets.get(attrs.get('src'), attrs.get('src', ''))
+        if attrs.get('reference'):source=attrs['reference']
+        else:image_info(source)
+        width = max(48, min(4096, int(attrs.get('width') or 600)))
+        align=attrs.get('align','center');style='display:block;margin-left:'+('0' if align=='left' else 'auto')+';margin-right:'+('0' if align=='right' else 'auto')
+        image = f'<img style="{style}" src="{escape(source)}" width="{width}" alt="{escape(attrs.get("alt"))}">'
+        return f'<figure>{image}<figcaption>{escape(attrs["alt"])}</figcaption></figure>' if attrs.get('alt') else image
+    if kind == 'codeBlock':
+        code = ''.join(child.get('text', '') for child in children)
+        lang = re.sub(r'[^\w+-]', '', attrs.get('language') or 'text')
+        style = 'white-space:pre-wrap;overflow-wrap:anywhere' if attrs.get('wrap') else 'white-space:pre;overflow:auto'
+        if attrs.get('lines'):
+            lines = ''.join(f'<li><code>{escape(line) or "&#8203;"}</code></li>' for line in code.split('\n'))
+            return f'<ol class="language-{lang}" style="{style};font-family:monospace">{lines}</ol>'
+        return f'<pre style="{style}"><code class="language-{lang}">{escape(code)}</code></pre>'
+    if kind == 'rawBlock':
+        return '<pre>' + escape(''.join(child.get('text','') for child in children)) + '</pre>'
+    if kind == 'details':
+        return '<details' + (' open' if attrs.get('open') else '') + '>' + body + '</details>'
+    if kind in {'tableCell','tableHeader'}:
+        tag = 'th' if kind == 'tableHeader' else 'td'
+        span = ''.join(f' {name}="{int(attrs[name])}"' for name in ('colspan','rowspan') if attrs.get(name,1)>1)
+        style = 'border:1px solid #999;padding:6px;vertical-align:top'
+        widths = attrs.get('colwidth')
+        if widths and sum(widths): style += f';width:{sum(widths)}px'
+        if attrs.get('align') in {'left','center','right','justify'}: style += ';text-align:'+attrs['align']
+        return f'<{tag}{span} style="{style}">{body}</{tag}>'
+    if kind == 'table':
+        return '<table style="border-collapse:collapse">'+body+'</table>'
+    if kind == 'orderedList':
+        return f'<ol start="{int(attrs.get("start",1))}">{body}</ol>'
+    if kind == 'taskItem':
+        return '<li><input type="checkbox" disabled'+(' checked' if attrs.get('checked') else '')+'>'+body+'</li>'
+    if kind == 'hardBreak': return '<br>'
+    if kind == 'horizontalRule': return '<hr>'
+    tag = {'paragraph':'p','pageTitle':'h1','heading':'h'+str(max(1,min(3,int(attrs.get('level',1))))),
+           'detailsSummary':'summary','detailsContent':'div','bulletList':'ul','taskList':'ul',
+           'listItem':'li','tableRow':'tr','blockquote':'blockquote'}.get(kind)
+    return f'<{tag}>{body}</{tag}>' if tag else body
+
+
+def needs_html_table(node):
+    rows = node.get('content', [])
+    widths = {len(row.get('content', [])) for row in rows}
+    if len(widths) != 1: return True
+    for i, row in enumerate(rows):
+        for cell in row.get('content', []):
+            attrs, content = cell.get('attrs', {}), cell.get('content', [])
+            if attrs.get('colspan',1)>1 or attrs.get('rowspan',1)>1 or attrs.get('colwidth') or attrs.get('align'): return True
+            if cell['type'] != ('tableHeader' if i == 0 else 'tableCell'): return True
+            if len(content)!=1 or content[0]['type']!='paragraph': return True
+    return False

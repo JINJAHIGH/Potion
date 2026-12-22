@@ -1,0 +1,85 @@
+"""終了の保存確認と配布の事故防止を検証する。実VDIの確認とは区別する。"""
+import tempfile
+import unittest
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from potion.config import DEFAULTS, parse_config, config_text
+from potion.release import publish, latest_version, launcher_text
+from potion.server import Lifecycle
+from potion.server import Server
+from potion.app import main
+
+
+class ExitTests(unittest.TestCase):
+    def test_second_exit_requests_confirmation_before_forced_exit(self):
+        def server(store):
+            instance = Server(store)
+            instance.life.touch('unresponsive')
+            return instance
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.dict(os.environ, {'LOCALAPPDATA':temporary}), \
+             patch.object(sys,'argv',['potion','--data-dir',temporary]), \
+             patch('potion.app.find_edge',return_value='edge'), \
+             patch('potion.app.launch_edge'), \
+             patch('potion.app.Server',side_effect=server), \
+             patch('potion.app.Desktop') as desktop:
+            desktop.return_value.poll.side_effect=['quit','quit','force-quit']
+            self.assertEqual(main(),0)
+            commands=[call.args[0] for call in desktop.return_value.send.call_args_list]
+            self.assertEqual([c for c in commands if c in ('waiting','confirm-exit')],['waiting','confirm-exit'])
+            desktop.return_value.close.assert_called_once()
+
+    def test_all_windows_must_acknowledge_and_cancel_preserves_running(self):
+        life = Lifecycle()
+        life.touch('a'); life.touch('b')
+        life.request_exit(); request = life.exit_id
+        life.acknowledge_exit('a', request)
+        self.assertFalse(life.can_exit())
+        life.acknowledge_exit('b', request, cancel=True)
+        self.assertFalse(life.can_exit())
+        self.assertIsNone(life.exit_id)
+        life.request_exit()
+        with self.assertRaises(ValueError): life.acknowledge_exit('b', request)
+        life.acknowledge_exit('a', life.exit_id)
+        life.acknowledge_exit('b', life.exit_id)
+        self.assertTrue(life.can_exit())
+
+    def test_no_window_can_exit_but_silent_window_cannot(self):
+        life = Lifecycle(); life.request_exit()
+        self.assertTrue(life.can_exit())
+        life.touch('silent')
+        self.assertFalse(life.can_exit())
+        life.touch('silent', True)
+        self.assertTrue(life.can_exit())
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_literal_config_rejects_execution_unknown_keys_and_bad_types(self):
+        self.assertEqual(parse_config(config_text(DEFAULTS)), DEFAULTS)
+        for source in ['import os', '通知領域に常駐 = 1', '保存先フォルダ = "relative"',
+                       '更新確認間隔秒 = 0', '秘密 = "x"', '保存先フォルダ = str(1)']:
+            with self.subTest(source=source), self.assertRaises(ValueError): parse_config(source)
+
+    def test_publish_version_is_immutable_and_launcher_is_written_last(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); exe=root/'input.exe'; exe.write_bytes(b'test EXE')
+            config={**DEFAULTS,'リリース先フォルダ':str(root/'release'), '配布用フォルダ':str(root/'start')}
+            with patch('potion.release.__version__','0.1.4'):
+                target=publish(exe,config)
+                self.assertEqual(target.read_bytes(),b'test EXE')
+                launcher=(root/'start/Potion_START.cmd').read_text(encoding='utf-8')
+                self.assertIn('Potion_v0.1.4.exe',launcher)
+                with self.assertRaises(ValueError): publish(exe,config)
+            (root/'release/Potion_v0.1.10.exe').write_bytes(b'x')
+            (root/'release/Potion_v0.1.9.exe').write_bytes(b'x')
+            (root/'release/Potion_vinvalid.exe').write_bytes(b'x')
+            self.assertEqual(latest_version(root/'release','0.1.3'),'0.1.10')
+
+    def test_launcher_is_portable_and_has_no_policy_override(self):
+        text=launcher_text()
+        self.assertIn('%~dp0Potion.exe',text)
+        self.assertNotIn('ExecutionPolicy',text)
+        self.assertNotIn('VBA2SRC',text)
+        self.assertIn('100%%', launcher_text(Path(tempfile.gettempdir())/'100%/Potion.exe'))

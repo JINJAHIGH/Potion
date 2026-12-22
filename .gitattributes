@@ -1,0 +1,9 @@
+* text=auto
+*.py text eol=lf
+*.js text eol=lf
+*.md text eol=lf
+*.png binary
+*.ico binary
+
+# Generated JavaScript may contain significant spaces inside multiline string literals.
+potion/web/*.js -whitespace

@@ -1,0 +1,83 @@
+"""VDI向けの存在確認。Pythonのexists/statには依存しない。"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+# パスは環境変数のJSONで渡し、コマンド文字列には埋め込まない。
+_SCRIPT = r'''
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try {
+    $request = $env:POTION_FS_REQUEST | ConvertFrom-Json
+    $result = @()
+    if ($request.mode -eq 'ensure') {
+        foreach ($path in $request.paths) {
+            if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+                [void][IO.Directory]::CreateDirectory($path)
+            }
+            $item = Get-Item -LiteralPath $path -Force
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'link' }
+        }
+    } elseif ($request.mode -eq 'list') {
+        if (Test-Path -LiteralPath $request.path -PathType Container) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $request.path -Filter $request.filter -File -Force)) {
+                $result += @{name=$item.Name; exists=$true; file=$true; length=$item.Length;
+                    reparse=(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)}
+            }
+        }
+    } else {
+        foreach ($path in $request.paths) {
+            $exists = Test-Path -LiteralPath $path
+            $file = Test-Path -LiteralPath $path -PathType Leaf
+            $length = 0; $reparse = $false
+            if ($exists) {
+                $item = Get-Item -LiteralPath $path -Force
+                $reparse = (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
+                if ($file) { $length = $item.Length }
+            }
+            $result += @{exists=$exists; file=$file; length=$length; reparse=$reparse}
+        }
+    }
+    @{items=@($result)} | ConvertTo-Json -Compress -Depth 4
+} catch {
+    [Console]::Out.WriteLine('{"error":true}')
+    exit 1
+}
+'''
+
+
+class FileCheckError(ValueError):
+    pass
+
+
+def _request(payload):
+    if not os.environ.get('SystemRoot'):
+        raise FileCheckError('WindowsのSystemRootを取得できません。')
+    executable = Path(os.environ['SystemRoot']) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    env = os.environ.copy()
+    env["POTION_FS_REQUEST"] = json.dumps(payload, ensure_ascii=True)
+    try:
+        result = subprocess.run([str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT],
+                                capture_output=True, encoding="utf-8", env=env, timeout=15,
+                                creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+        return json.loads(result.stdout.lstrip('\ufeff'))["items"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        raise FileCheckError("PowerShellでファイルを確認できません。保存先とPowerShellの利用可否を管理担当者にご確認ください。") from exc
+
+
+def inspect_paths(paths):
+    return _request({"mode": "inspect", "paths": [str(path) for path in paths]})
+
+
+def inspect_path(path):
+    return inspect_paths([path])[0]
+
+
+def ensure_directories(paths):
+    _request({"mode": "ensure", "paths": [str(path) for path in paths]})
+
+
+def list_files(folder, pattern):
+    return _request({"mode": "list", "path": str(folder), "filter": pattern})

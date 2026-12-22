@@ -1,0 +1,72 @@
+"""画面の設定をローカルファイルへ保存する。未知の設定を黙って上書きしない。"""
+import json
+import threading
+from pathlib import Path
+from .filesystem import inspect_path
+from .storage import atomic_write
+
+DEFAULTS = {'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
+SETTINGS = {'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
+            'openExport': 'none', 'theme': 'light', 'accent': '#7952dc',
+            'animations': True, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
+            'textFont': 'sans', 'season': 'none'}
+DEFAULTS.update(SETTINGS)
+
+
+def validate(values):
+    if not isinstance(values, dict) or set(values) - DEFAULTS.keys():
+        raise ValueError('画面設定の形式が不明です。元の設定ファイルを残しています。')
+    for key, value in values.items():
+        if key in ('restoreTabs', 'animations', 'closeToTray', 'launchAnimation', 'autoUpdate') and type(value) is not bool:
+            raise ValueError('設定の値が不正です。')
+        ranges = {'saveIdle': (500, 10000), 'saveInterval': (5000, 60000), 'textSize': (12, 24), 'codeSize': (10, 24)}
+        if key in ranges and (type(value) is not int or not ranges[key][0] <= value <= ranges[key][1]):
+            raise ValueError('設定の数値が範囲外です。')
+        choices = {'openExport': ('none', 'file', 'folder'), 'theme': ('light', 'dark', 'system'),
+                   'uiFont': ('sans', 'meiryo'), 'textFont': ('sans', 'serif', 'mono'),
+                   'season': ('none', 'auto', 'spring', 'summer', 'autumn', 'winter')}
+        if key in choices and value not in choices[key]:
+            raise ValueError('設定の選択肢が不明です。')
+        if key == 'accent':
+            import re
+            if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+                raise ValueError('色の指定が不正です。')
+        if key in ('sidebarPinned', 'dark') and type(value) is not bool:
+            raise ValueError('画面設定が不正です。')
+        if key == 'sidebarWidth' and (type(value) is not int or not 206 <= value <= 360):
+            raise ValueError('サイドバーの幅が不正です。')
+        if key in ('recentEmoji', 'tabs','collapsedFolders'):
+            if not isinstance(value, list) or len(value) > {'recentEmoji':24,'tabs':12,'collapsedFolders':5000}[key]:
+                raise ValueError('画面設定の件数が多すぎます。')
+            if any(not isinstance(item, str) or len(item) > 64 for item in value):
+                raise ValueError('画面設定が不正です。')
+        if key == 'activeTab' and (not isinstance(value, str) or len(value) > 64):
+            raise ValueError('タブの指定が不正です。')
+
+
+class Preferences:
+    def __init__(self, root):
+        self.path = Path(root) / 'preferences.json'
+        self.lock = threading.Lock()
+
+    def read(self):
+        info = inspect_path(self.path)
+        if not info['exists']:
+            return dict(DEFAULTS)
+        if info['reparse'] or not info['file'] or info['length'] > 65536:
+            raise ValueError('画面設定を読み取れません。元のファイルは変更しません。')
+        data = json.loads(self.path.read_bytes())
+        if not isinstance(data, dict) or set(data) != {'version', 'values'} or data['version'] != 1:
+            raise ValueError('未知の画面設定です。元のファイルは変更しません。')
+        validate(data['values'])
+        values = {**DEFAULTS, **data['values']}
+        if 'theme' not in data['values']:
+            values['theme'] = 'dark' if values['dark'] else 'light'
+        return values
+
+    def update(self, patch):
+        validate(patch)
+        with self.lock:
+            values = {**self.read(), **patch}
+            atomic_write(self.path, json.dumps({'version': 1, 'values': values}, ensure_ascii=False).encode('utf-8'))
+            return values

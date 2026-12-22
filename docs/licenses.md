@@ -1,0 +1,45 @@
+# ライセンス・素材・固定バージョン
+
+Potionのソースと自作アイコンはリポジトリのMIT Licenseで提供する。
+
+## 再利用した実装
+
+VBA2SRC（Copyright 2026 JINJAHIGH、MIT）の `549b63b9601cdf154666e7ac03c939147daa0a24` にあった `note_editor/src/`、ビルドスクリプトとパッケージ固定、および `vba2src_app/note_web.py` のMarkdown書出し関数を基にしている。元のMIT通知は `LICENSE` に維持する。Qtブリッジ、旧保存形式、SQL設定、版管理規則は持ち込んでいない。
+
+起動と終了管理は参考実装の動作を調査し、Potion向けに独立して記述した。参考プロジェクトのソースを転載していない。今回の文書取込には別途MarkItDownを導入した。
+
+## 同梱ライブラリ
+
+| 対象 | 固定版 | 主なライセンス・用途 |
+| --- | --- | --- |
+| Tiptap群 | 3.35.3 | MIT、文書編集。旧Noteの固定維持 |
+| lowlight | 3.3.0 | MIT、コード表示。旧Noteの固定維持 |
+| highlight.js | package-lock参照 | BSD-3-Clause、言語ハイライト |
+| markdown-it | 14.3.4 | MIT、Markdown取込 |
+| emoji-picker-element-data | 1.9.0 | Apache-2.0、日本語の絵文字一覧 |
+| Font Awesome Free | 7.3.1 | アイコンCC BY 4.0、コードMIT。ローカルSVGのUIアイコン |
+| MarkItDown | 0.1.10 | MIT、形式別のローカル文書変換 |
+| Pillow | 13.0.0 | HPND等、PNG/JPEGの検査 |
+| CPython | 3.12.10 | PSF等、EXEにランタイムを同梱 |
+| PyInstaller | 6.22.3 | GPL＋bootloader例外、配布用の束ね処理 |
+| esbuild | 0.28.2 | MIT、開発時のJSビルド |
+| Playwright | 1.58.2 | Apache-2.0、開発時のみの隔離Edge試験 |
+
+依存の全文通知は `potion/web/THIRD_PARTY_LICENSES.txt` と `licenses/` に保持し、配布EXEへも同梱する。正確なJS依存とバージョンは `editor/package-lock.json`。Pythonビルド環境は `requirements-build.txt` に固定。
+
+markdown-itは新規追加時に監査で既知の問題が報告された14.1.0を採用せず、同じメジャー版の修正版14.3.4へ固定した。`npm audit` は今回の固定依存で指摘0件。これを将来の脆弱性がない保証とはしない。PillowはQt画像処理を置換するため新規導入し、導入時に取得できた13.0.0を固定した。
+
+## アイコン
+
+`scripts/icon.py` に独自の16×16ピクセル配置と配色を定義した。ゲームの画像・テクスチャ、外部フォント、外部アイコンセット、画像生成サービスは使用していない。瓶・栓・液体という一般的なモチーフのみを参考にしたオリジナル。
+
+紫と青緑の2案を作成し、`assets/comparison.png` で明るい背景と暗い背景、16/32/48/64pxを確認した。紫を採用。`assets/potion.ico` は16/32/48/64/128/256px入り。各サイズの透明PNGと青緑案も `assets/` に残している。大きいサイズはNearest-neighborで拡大し、ピクセルの輪郭を維持する。
+
+画面はWindowsの既存フォント（Segoe UI / Yu Gothic UI / Meiryo）を使う。フォントファイルは再配布せず、外部フォント配信にも接続しない。
+
+0.1.4のランチャーはVBA2SRCの起動完了イベント・独立ウィンドウ方式を参考にし、PotionのC#描画を新規作成（MIT）。VBA2SRCの外部アニメーション素材・ロゴは転載していない。Animate UIは動きの参考とし、ソースの転載・パッケージ追加はしていない。
+
+
+絵文字は `emoji-picker-element-data` の `ja/emojibase/data.json`（1,932項目）をローカルに同梱する。描画はOSの絵文字フォントを使用し、画像を外部から取得しない。絵文字の内容は変更せずカテゴリ別JSONへ分割し、選択したカテゴリだけ読み込む。元データのEmojibaseのMIT通知も `licenses/Emojibase.txt` に保持する。
+
+MarkItDownの推移依存もrequirements.txtへ固定し、通知は `licenses/python-dependencies.txt` に収録する。画像キャプション・音声・クラウド用の追加依存は採用していない。Font AwesomeのSVGは `editor/src/icons.js` で必要なものだけ選び、アプリの瓶アイコンとは区別する。

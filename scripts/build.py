@@ -1,0 +1,69 @@
+"""固定依存でEXE・ランチャー・ZIPを作る。リリース時だけ指定先へ配置する。"""
+import argparse
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).absolute().parents[1]
+sys.path.insert(0, str(ROOT))
+from potion import __version__
+from potion.config import load_config, config_text
+from potion.filesystem import inspect_path, ensure_directories, list_files
+from potion.release import atomic_write, check_release, publish, write_launcher
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--mode', choices=['Development', 'Release'], default='Development')
+    args = parser.parse_args()
+    config = load_config()
+    if args.mode == 'Release': check_release(config)
+    build, dist = ROOT / 'build', ROOT / 'dist'
+    ensure_directories([build, dist, build / 'defaults'])
+    stamp = dist / 'build-version.txt'
+    if inspect_path(stamp)['file'] and stamp.read_text().strip() == __version__:
+        raise ValueError('配布ビルドを作り直す前にバージョンを更新してください。')
+    if inspect_path(dist / f'Potion-{__version__}.zip')['exists']:
+        raise ValueError('同じ版の配布ZIPがあります。バージョンを更新してください。')
+    (build / 'defaults/potion_config.py').write_text(config_text(config), encoding='utf-8')
+    number = tuple(map(int, __version__.split('.'))) + (0,)
+    version = f"""VSVersionInfo(ffi=FixedFileInfo(filevers={number}, prodvers={number}, mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), kids=[StringFileInfo([StringTable('041104B0',[StringStruct('FileDescription','Potion'),StringStruct('ProductName','Potion'),StringStruct('FileVersion','{__version__}'),StringStruct('ProductVersion','{__version__}'),StringStruct('OriginalFilename','Potion.exe')])]),VarFileInfo([VarStruct('Translation',[1041,1200])])])"""
+    (build / 'version-info.txt').write_text(version, encoding='utf-8')
+    command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile',
+        '--name', 'Potion', '--console', '--hide-console', 'hide-early', '--noupx',
+        '--specpath', 'build', '--distpath', 'build/package', '--workpath', 'build/pyinstaller',
+        '--version-file', str(build / 'version-info.txt'), '--icon', str(ROOT / 'assets/potion.ico')]
+    for source, destination in [('potion/web','potion/web'),('potion/native','potion/native'),
+                                ('build/defaults/potion_config.py','.'),('licenses','licenses'),('LICENSE','.')]:
+        command += ['--add-data', str(ROOT / source) + ':' + destination]
+    subprocess.run(command + ['potion.py'], cwd=ROOT, check=True)
+    executable = build / 'package/Potion.exe'
+    result = subprocess.run([str(executable),'--version'], capture_output=True, text=True, check=True)
+    if result.stdout.strip() != 'Potion ' + __version__:
+        raise ValueError('EXEのバージョンが一致しません。')
+    subprocess.run([sys.executable,'scripts/smoke_conversion.py',str(executable)],cwd=ROOT,check=True)
+    atomic_write(dist / 'Potion.exe', executable.read_bytes())
+    atomic_write(stamp, (__version__+'\n').encode())
+    write_launcher(dist)
+    documents = ['README.md', 'LICENSE', 'potion_config.example.py',
+                 'docs/architecture.md', 'docs/licenses.md', 'docs/verification.md', 'docs/research.md',
+                 'assets/potion-purple-64.png']
+    for name in documents:
+        source = name
+        if inspect_path(ROOT / source)['file']:
+            ensure_directories([(dist / name).parent])
+            atomic_write(dist / name, (ROOT / source).read_bytes())
+    archive = dist / f'Potion-{__version__}.zip'
+    with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED) as zip:
+        for name in ['Potion.exe','Potion_START.cmd','Potion_START.NOTICE.txt',*documents]:
+            if inspect_path(dist / name)['file']: zip.write(dist / name, name)
+        for info in list_files(ROOT / 'licenses', '*'):
+            zip.write(ROOT / 'licenses' / info['name'], 'licenses/' + info['name'])
+        zip.write(ROOT / 'potion/web/THIRD_PARTY_LICENSES.txt', 'licenses/editor.txt')
+    if args.mode == 'Release': print('リリース:', publish(dist / 'Potion.exe', config))
+    print('完了:', dist / 'Potion.exe', 'Potion ' + __version__)
+
+
+if __name__ == '__main__':
+    main()

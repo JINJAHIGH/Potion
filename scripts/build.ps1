@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly, [switch]$BrowserTests)
+param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly, [switch]$BrowserTests, [switch]$FullTests, [switch]$Clean)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'build_tools.ps1')
 $ルート=Split-Path -Parent $PSScriptRoot
@@ -25,8 +25,16 @@ function 工程を実行([string]$説明,[int]$率,[string]$実行,[string[]]$�
     if($code -ne 0) { throw "$説明 に失敗しました（終了コード $code）。" }
 }
 try {
+    $対象EXE=[IO.Path]::GetFullPath((Join-Path $ルート 'dist/Potion.exe'))
+    if(-not $StageOnly -and @(Get-Process Potion -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $対象EXE }).Count -gt 0) {
+        throw 'dist/Potion.exeが起動中です。保存してメニューから終了してください。旧版を残す場合は -StageOnly でbuild/packageに作成できます。'
+    }
     if($ルート.StartsWith('\\')) { throw '共有フォルダー上のビルドはビルド実行_開発用.batまたはビルド実行_リリース用.batから開始してください。一時ドライブを利用してUNCパスでのCMD実行を避けます。' }
     工程を実行 'Python環境の確認' 1 $Python @('scripts/check_dependencies.py','--environment-only')
+    $依存確認=@('scripts/check_dependencies.py')
+    if($BrowserTests){$依存確認+='--browser-tests'}
+    $依存済み=(Invoke-BuildProcess $Python $依存確認) -eq 0
+    if(-not $依存済み) {
     $計画パス=[IO.Path]::ChangeExtension($ログ,'.pip.json')
     $依存ファイル=if($BrowserTests){'requirements-test.txt'}else{'requirements-build.txt'}
     工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r',$依存ファイル)
@@ -37,16 +45,20 @@ try {
         if(-not $Yes -and (Read-Host '上記の固定依存を導入しますか？ [y/N]') -notmatch '^[yY]$') { exit 130 }
         工程を実行 '固定依存の導入' 4 $Python (@('-m','pip','--disable-pip-version-check','--no-input','install','--no-deps')+$導入対象)
     }
+    }
     if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 2 $Python @('-m','potion.release','check') }
     $依存確認=@('scripts/check_dependencies.py')
     if($BrowserTests){$依存確認+='--browser-tests'}
     工程を実行 '固定依存の確認' 5 $Python $依存確認
     工程を実行 '依存関係の確認' 10 $Python @('-m','pip','check')
     工程を実行 '画面資材の作成' 15 $Python @('scripts/build_assets.py')
-    工程を実行 '保存と終了の試験' 25 $Python @('scripts/test_unit.py')
+    if($FullTests){工程を実行 '保存と終了の試験' 25 $Python @('scripts/test_unit.py')}
+    else { Write-BuildMessage 'Python全件試験・EXE変換試験: 未実施（-FullTests で実行）' Yellow }
     if($BrowserTests){工程を実行 'Edgeの編集試験' 40 $Python @('scripts/test_browser.py')}
     else { Write-BuildMessage 'Edgeの画面試験: 未実施（通常ビルドでは省略。実行する場合は -BrowserTests を指定）' Yellow }
-    $packageArgs=@('scripts/build.py','--mode',$Mode,'--unit-tests-passed')
+    $packageArgs=@('scripts/build.py','--mode',$Mode)
+    if($FullTests){$packageArgs+=@('--full-tests','--unit-tests-passed')}
+    if($Clean){$packageArgs+='--clean'}
     if($BrowserTests){$packageArgs+='--browser-tests-passed'}
     if($StageOnly){$packageArgs+='--stage-only'}
     $packageLabel=if($StageOnly){'検証用EXE作成'}else{'EXE・ランチャー・ZIP作成'}

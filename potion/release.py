@@ -52,7 +52,7 @@ def atomic_write(path, data):
 
 
 def write_launcher(folder, target=None):
-    atomic_write(folder / NOTICE, 'Potion 起動演出・ポーション原画: Potion contributors / MIT\nVBA2SRCの起動完了イベント方式を参考に、描画はPotion用に新規作成。\nゲーム画像・外部のアニメーション素材は使用していません。\n'.encode('utf-8'))
+    atomic_write(folder / NOTICE, (Path(__file__).parent.parent / 'licenses/animation-NOTICE.txt').read_bytes())
     atomic_write(folder / LAUNCHER, launcher_text(target).encode('utf-8'))
 
 

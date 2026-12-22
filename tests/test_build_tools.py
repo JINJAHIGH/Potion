@@ -163,8 +163,12 @@ function Invoke-BuildProcess([string]$Executable,[string[]]$Arguments) {
                 invoked=[json.loads(line) for line in calls.read_text(encoding='utf-8').splitlines()]
                 self.assertEqual(any(args[0]=='scripts/test_browser.py' for args in invoked),browser)
                 self.assertEqual(any(args[0]=='scripts/build.py' for args in invoked),not fail)
-                plan=next(args for args in invoked if '--report' in args)
-                self.assertIn('requirements-test.txt' if browser else 'requirements-build.txt',plan)
+                self.assertFalse(any('--report' in args for args in invoked))
+                self.assertFalse(any(args[0]=='scripts/test_unit.py' for args in invoked))
+                if not fail:
+                    package=next(args for args in invoked if args[0]=='scripts/build.py')
+                    self.assertNotIn('--unit-tests-passed',package)
+                if browser:self.assertTrue(any('--browser-tests' in args for args in invoked))
 
     def test_batch_keeps_selected_directory_and_exit_code(self):
         project = self.root / '日本語 project'

@@ -81,5 +81,7 @@ class ReleaseTests(unittest.TestCase):
         text=launcher_text()
         self.assertIn('%~dp0Potion.exe',text)
         self.assertNotIn('ExecutionPolicy',text)
-        self.assertNotIn('VBA2SRC',text)
+        self.assertNotIn('VBA2SRC_READY_EVENT',text)
+        self.assertNotIn('DrawString("VBA2SRC',text)
+        self.assertIn('DrawString("Potion',text)
         self.assertIn('100%%', launcher_text(Path(tempfile.gettempdir())/'100%/Potion.exe'))

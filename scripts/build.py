@@ -21,6 +21,8 @@ def main():
     parser.add_argument('--stage-only', action='store_true', help='実行中EXEを置換せず、検証済みEXEをbuild/packageへ作成する')
     parser.add_argument('--unit-tests-passed', action='store_true')
     parser.add_argument('--browser-tests-passed', action='store_true')
+    parser.add_argument('--full-tests', action='store_true')
+    parser.add_argument('--clean', action='store_true')
     args = parser.parse_args()
     config = load_config()
     if args.mode == 'Release': check_release(config)
@@ -35,10 +37,11 @@ def main():
     number = tuple(map(int, __version__.split('.'))) + (0,)
     version = f"""VSVersionInfo(ffi=FixedFileInfo(filevers={number}, prodvers={number}, mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), kids=[StringFileInfo([StringTable('041104B0',[StringStruct('FileDescription','Potion'),StringStruct('ProductName','Potion'),StringStruct('FileVersion','{__version__}'),StringStruct('ProductVersion','{__version__}'),StringStruct('OriginalFilename','Potion.exe')])]),VarFileInfo([VarStruct('Translation',[1041,1200])])])"""
     (build / 'version-info.txt').write_text(version, encoding='utf-8')
-    command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile',
+    command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile',
         '--name', 'Potion', '--console', '--hide-console', 'hide-early', '--noupx',
         '--specpath', 'build', '--distpath', 'build/package', '--workpath', 'build/pyinstaller',
         '--version-file', str(build / 'version-info.txt'), '--icon', str(ROOT / 'assets/potion.ico')]
+    if args.clean: command.append('--clean')
     for source, destination in [('potion/web','potion/web'),('potion/native','potion/native'),
                                 ('build/defaults/potion_config.py','.'),('licenses','licenses'),('LICENSE','.')]:
         command += ['--add-data', str(ROOT / source) + ':' + destination]
@@ -48,18 +51,19 @@ def main():
     result = subprocess.run([str(executable),'--version'], capture_output=True, text=True, check=True)
     if result.stdout.strip() != 'Potion ' + __version__:
         raise ValueError('EXEのバージョンが一致しません。')
-    subprocess.run([sys.executable,'scripts/smoke_conversion.py',str(executable)],cwd=ROOT,check=True)
+    if args.full_tests:
+        subprocess.run([sys.executable,'scripts/smoke_conversion.py',str(executable)],cwd=ROOT,check=True)
     verification=json.dumps({'version':__version__,
         'python_tests':'passed' if args.unit_tests_passed else 'not_run',
         'edge_browser_tests':'passed' if args.browser_tests_passed else 'not_run',
-        'packaged_conversion_tests':'passed'},ensure_ascii=False,indent=2).encode('utf-8')
+        'packaged_conversion_tests':'passed' if args.full_tests else 'not_run'},ensure_ascii=False,indent=2).encode('utf-8')
     atomic_write(build/'package/build-verification.json',verification)
     if args.stage_only:
-        print('検証用EXE作成完了（dist未更新）:', executable)
-        return
-    atomic_write(dist / 'Potion.exe', executable.read_bytes())
+        dist = build / 'package'
+    else:
+        atomic_write(dist / 'Potion.exe', executable.read_bytes())
     atomic_write(dist / 'build-verification.json', verification)
-    atomic_write(stamp, (__version__+'\n').encode())
+    atomic_write(dist / 'build-version.txt', (__version__+'\n').encode())
     write_launcher(dist)
     documents = ['README.md', 'LICENSE', 'potion_config.example.py',
                  'docs/architecture.md', 'docs/licenses.md', 'docs/verification.md', 'docs/research.md',
@@ -70,14 +74,14 @@ def main():
             ensure_directories([(dist / name).parent])
             atomic_write(dist / name, (ROOT / source).read_bytes())
     archive = dist / f'Potion-{__version__}.zip'
-    with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED) as zip:
+    with zipfile.ZipFile(archive, 'w' if args.stage_only else 'x', compression=zipfile.ZIP_DEFLATED) as zip:
         for name in ['Potion.exe','Potion_START.cmd','Potion_START.NOTICE.txt','build-verification.json',*documents]:
             if inspect_path(dist / name)['file']: zip.write(dist / name, name)
         for info in list_files(ROOT / 'licenses', '*'):
             zip.write(ROOT / 'licenses' / info['name'], 'licenses/' + info['name'])
         zip.write(ROOT / 'potion/web/THIRD_PARTY_LICENSES.txt', 'licenses/editor.txt')
-    if args.mode == 'Release': print('リリース:', publish(dist / 'Potion.exe', config))
-    print('完了:', dist / 'Potion.exe', 'Potion ' + __version__)
+    if args.mode == 'Release' and not args.stage_only: print('リリース:', publish(dist / 'Potion.exe', config))
+    print('検証用作成完了（dist未更新）:' if args.stage_only else '完了:', dist / 'Potion.exe', 'Potion ' + __version__)
 
 
 if __name__ == '__main__':

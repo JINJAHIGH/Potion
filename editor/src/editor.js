@@ -1,3 +1,6 @@
+import {renderDiagram} from './diagrams.js'
+import {editDiagram} from './diagram-editor.js'
+import {TableOfContents,refreshOutline} from './toc.js'
 import {Mark} from './vendor.js'
 import {clipboardContent,copyContent,copyEvent} from './clipboard.js'
 import {Column,Columns,insertColumns} from './columns.js'
@@ -28,8 +31,9 @@ import {v25 as powershell} from './vendor.js'
 const TextColor=Mark.create({name:'textColor',addAttributes(){return {color:{default:'#7952dc',parseHTML:e=>e.getAttribute('data-color')||'#7952dc'}}},parseHTML(){return [{tag:'span[data-color]'}]},renderHTML({HTMLAttributes}){return ['span',{'data-color':HTMLAttributes.color,style:'color:'+HTMLAttributes.color},0]}})
 const Highlight=Mark.create({name:'highlight',parseHTML(){return [{tag:'mark'}]},renderHTML(){return ['mark',{style:'background-color:#fff2a8;color:#29231b'},0]}})
 const $ = id => document.getElementById(id)
-const lowlight = createLowlight({ javascript, js: javascript, python, sql, vb: vbnet, json, xml, powershell })
-const languages = { javascript: 'JavaScript', js: 'JavaScript', text: 'プレーンテキスト', vb: 'VBA', sql: 'SQL Server', python: 'Python', json: 'JSON', xml: 'XML', powershell: 'PowerShell' }
+const mermaidSyntax=()=>({name:'Mermaid',keywords:{keyword:'graph flowchart subgraph end direction sequenceDiagram participant actor loop alt else opt par and rect classDiagram class stateDiagram state erDiagram gantt pie journey gitGraph mindmap timeline style classDef linkStyle',literal:'TD TB BT LR RL'},contains:[{scope:'comment',begin:/%%/,end:/$/},{scope:'string',begin:/"/,end:/"/},{scope:'operator',begin:/-->|---|==>|-\.->|<-->/},{scope:'number',begin:/\b\d+\b/}]})
+const lowlight = createLowlight({ mermaid:mermaidSyntax, javascript, js: javascript, python, sql, vb: vbnet, json, xml, powershell })
+const languages = { mermaid:'Mermaid', javascript: 'JavaScript', js: 'JavaScript', text: 'プレーンテキスト', vb: 'VBA', sql: 'SQL Server', python: 'Python', json: 'JSON', xml: 'XML', powershell: 'PowerShell' }
 let editor, assets = {}, generation = 0, revision = 0, savedJSON = '', loading = false
 let hovered = null, dragBlock = null, dropTarget = null, menuItems = [], menuIndex = 0, menuMode = '', menuQuery = '', slashRange = null, dismissedSlash = null
 let imagePosition = null, toastTimer, currentPath = '', warning = ''
@@ -43,7 +47,7 @@ function toast(text) { $('toast').textContent = text; $('toast').hidden = false;
 function place(panel, x, y, above = false) { panel.hidden = false; const r = panel.getBoundingClientRect(); panel.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 10))}px`; panel.style.top = `${Math.max(48, Math.min(above ? y - r.height - 8 : y, innerHeight - r.height - 10))}px` }
 function sendAction(action) { closeMenu(); window.dispatchEvent(new CustomEvent('potion-action', {detail: action})) }
 function dirtyState() { return JSON.stringify(editor.getJSON()) !== savedJSON }
-function updateStatus() { $('crumb').textContent = editor.state.doc.firstChild.textContent || '無題'; document.title = $('crumb').textContent + ' — Potion' }
+function updateStatus() { requestAnimationFrame(()=>refreshOutline(editor)); const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'; $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/'); document.title = title + ' — Potion' }
 function setDocAttr(name, value) { const tr = editor.state.tr.setDocAttribute(name, value); editor.view.dispatch(closeHistory(tr)); applyPageStyle() }
 function applyPageStyle() { const attrs = editor.state.doc.attrs; $('paper').classList.toggle('wide', !!attrs.wide); $('paper').classList.toggle('small', !!attrs.small); $('editor').style.fontFamily = attrs.font === 'serif' ? 'Georgia, "Yu Mincho", serif' : attrs.font === 'mono' ? 'Consolas, "Yu Gothic UI", monospace' : ''; $('emoji').hidden = !attrs.icon; $('emoji').textContent = attrs.icon || ''; $('add-icon').hidden = !!attrs.icon }
 
@@ -51,7 +55,7 @@ const Root = TiptapNode.create({ name: 'doc', topNode: true, content: 'pageTitle
 const PageTitle = TiptapNode.create({
   name: 'pageTitle', priority: 1000, content: 'inline*', marks: '', defining: true,
   parseHTML: () => [{ tag: 'h1[data-page-title]' }], renderHTML: ({ HTMLAttributes }) => ['h1', mergeAttributes(HTMLAttributes, { 'data-page-title': '', class: 'page-title' }), 0],
-  addKeyboardShortcuts() { return { Enter: () => { if (this.editor.state.selection.$from.parent.type.name !== 'pageTitle') return false; const pos = this.editor.state.doc.firstChild.nodeSize; return this.editor.chain().insertContentAt(pos, { type: 'paragraph' }).setTextSelection(pos + 1).run() } } },
+  addKeyboardShortcuts() { return { Tab: () => { if (this.editor.state.selection.$from.parent.type.name !== 'pageTitle') return false; return this.editor.chain().focus().setTextSelection(this.editor.state.doc.firstChild.nodeSize + 1).run() }, Enter: () => { if (this.editor.state.selection.$from.parent.type.name !== 'pageTitle') return false; const pos = this.editor.state.doc.firstChild.nodeSize; return this.editor.chain().insertContentAt(pos, { type: 'paragraph' }).setTextSelection(pos + 1).run() } } },
 })
 const RawBlock = TiptapNode.create({ name: 'rawBlock', group: 'block', content: 'text*', marks: '', code: true, defining: true, parseHTML: () => [{ tag: 'pre[data-raw]' }], renderHTML: () => ['pre', { 'data-raw': '', class: 'raw-block' }, 0] })
 
@@ -80,22 +84,29 @@ const NoteImage = Image.extend({
 const NoteCode = CodeBlockLowlight.extend({
   addAttributes() { return { ...this.parent?.(), lines: { default: false }, wrap: { default: false } } },
   addNodeView() { return ({ node, getPos, editor: ed }) => {
-    let current = node
+    let current = node, previewMode=true,rendered='',renderTicket=0,alive=true
     const dom = el('div', 'code-block'), bar = el('div', 'code-bar'), select = el('select'), actions = el('div', 'code-actions'), content = el('div', 'code-content'), numbers = el('div', 'line-numbers'), pre = el('pre'), code = el('code')
     bar.contentEditable = 'false'; numbers.contentEditable = 'false'; numbers.setAttribute('aria-hidden', 'true'); select.setAttribute('aria-label', 'コードの言語')
     for (const [id, name] of Object.entries(languages)) { const option = el('option', '', name); option.value = id; select.append(option) }
     const commit = attrs => ed.view.dispatch(closeHistory(ed.state.tr.setNodeMarkup(getPos(), undefined, { ...current.attrs, ...attrs })))
     select.onchange = () => commit({ language: select.value })
     actions.append(button('行番号', '行番号を表示', () => commit({ lines: !current.attrs.lines })), button('折り返し', 'コードを折り返す', () => commit({ wrap: !current.attrs.wrap })), button('コピー', 'コードをコピー', () => { navigator.clipboard.writeText(current.textContent).then(()=>toast('コードをコピーしました')).catch(()=>toast('コピーできません。本文を選択してコピーしてください')) }))
-    bar.append(select, actions); pre.append(code); content.append(numbers, pre); dom.append(bar, content)
-    function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.textContent = current.textContent.split('\n').map((_, i) => i + 1).join('\n'); dom.classList.toggle('wrap', !!current.attrs.wrap) }
+    const preview=el('div','mermaid-preview','ビジュアル編集ボタンから図を作成できます。');preview.contentEditable='false'
+    const mode=button('','コードモード',()=>{previewMode=!previewMode;refresh()})
+    const visual=button('','ビジュアル編集',()=>{const original=current.textContent;editDiagram(original,value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])))})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
+    mode.className='mermaid-mode';visual.className='mermaid-edit';actions.append(mode,visual)
+    bar.append(select, actions); pre.append(code); content.append(numbers, pre); dom.append(bar, content,preview)
+    function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.textContent = current.textContent.split('\n').map((_, i) => i + 1).join('\n'); dom.classList.toggle('wrap', !!current.attrs.wrap)
+      const diagram=current.attrs.language==='mermaid';mode.hidden=visual.hidden=!diagram;content.hidden=diagram&&previewMode;preview.hidden=!diagram||!previewMode
+      mode.replaceChildren(faIcon(previewMode?'code':'preview'));mode.title=previewMode?'コードモード':'プレビューモード';mode.setAttribute('aria-label',mode.title)
+      if(diagram&&previewMode&&rendered!==current.textContent){rendered=current.textContent;const ticket=++renderTicket;preview.classList.remove('diagram-error');preview.textContent='図を描画しています…';renderDiagram(rendered).then(svg=>{if(alive&&ticket===renderTicket)preview.innerHTML=svg}).catch(error=>{if(alive&&ticket===renderTicket){preview.textContent='図を表示できません。コードモードで確認してください。 '+error.message;preview.classList.add('diagram-error')}})}
+    }
     refresh()
-    return { dom, contentDOM: code, update(next) { if (next.type !== node.type) return false; current = next; refresh(); return true }, stopEvent: event => bar.contains(event.target), ignoreMutation: mutation => mutation.type !== 'selection' && !code.contains(mutation.target) }
+    return { dom, contentDOM: code, destroy(){alive=false;renderTicket++}, update(next) { if (next.type !== node.type) return false; current = next; refresh(); return true }, stopEvent: event => bar.contains(event.target)||preview.contains(event.target), ignoreMutation: mutation => mutation.type !== 'selection' && !code.contains(mutation.target) }
   } },
 }).configure({ lowlight, defaultLanguage: 'text', enableTabIndentation: true })
 
 const blockChoices = [
-  ...[2,3,4].map(count=>['columns'+count,count+'列','ブロックを横に並べます。','▦','columns カラム 列 '+count]),
   ['text', 'テキスト', '通常のテキストを入力します。', 'T', 'text paragraph テキスト'],
   ['h1', '見出し1', '大きなセクション見出し。', 'H₁', 'heading h1 見出し1'],
   ['h2', '見出し2', '中くらいのセクション見出し。', 'H₂', 'heading h2 見出し2'],
@@ -105,10 +116,12 @@ const blockChoices = [
   ['number', '番号付きリスト', '番号で順番を付けます。', '1.', 'ordered list 番号'],
   ['toggle', 'トグルリスト', '中のブロックを折りたたみます。', '▸', 'toggle details トグル 折りたたみ'],
   ['quote', '引用', '引用文を目立たせます。', '❞', 'quote 引用'],
-  ['divider', '区切り線', 'ブロックを視覚的に分けます。', '―', 'divider horizontal 区切り'],
   ['table', 'テーブル', 'シンプルな表を追加します。', '▦', 'table テーブル 表'],
+  ['toc', '目次', '見出しから自動更新されるリンク付き目次。', '≡', 'toc contents 目次'],
   ['image', '画像', 'PNG・JPEGを追加します。', '▧', 'image picture 画像'],
   ['code', 'コード', 'コードを読みやすく表示します。', '<>', 'code コード sql python vba'],
+  ['divider', '区切り線', 'ブロックを視覚的に分けます。', '―', 'divider horizontal 区切り'],
+  ...[2,3,4].map(count=>['columns'+count,count+'列','ブロックを横に並べます。','▦','columns カラム 列 '+count]),
 ]
 
 function closeMenu() { $('menu').hidden = true; menuMode = ''; menuItems = []; slashRange = null }
@@ -138,6 +151,7 @@ function chooseBlock(kind) {
   else if (kind === 'number') editor.chain().focus().toggleOrderedList().run()
   else if (kind === 'task') editor.chain().focus().toggleTaskList().run()
   else if (kind === 'quote') editor.chain().focus().toggleBlockquote().run()
+  else if (kind === 'toc') editor.chain().focus().insertContent({type:'tableOfContents'}).run()
   else if (kind === 'code') editor.chain().focus().setCodeBlock({ language: 'text' }).run()
   else if (kind === 'divider') editor.chain().focus().setHorizontalRule().run()
   else if (kind === 'table') editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
@@ -192,9 +206,10 @@ function updateOverlays() {
 }
 
 function hoveredBlock(target) {
-  let dom = target.closest('.code-block,.image-block,.tableWrapper,summary,p,h1,h2,h3,li,blockquote,hr,pre')
+  let dom = target.closest('.toc-block,.code-block,.image-block,.tableWrapper,summary,p,h1,h2,h3,li,blockquote,hr,pre')
   if (!dom || !editor.view.dom.contains(dom) || dom.classList.contains('page-title')) return null
-  if (dom.closest('.tableWrapper')) dom = dom.closest('.tableWrapper')
+  if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
+  else if (dom.closest('.tableWrapper')) dom = dom.closest('.tableWrapper')
   else if (dom.closest('.code-block')) dom = dom.closest('.code-block')
   else if (dom.tagName === 'SUMMARY') dom = dom.closest('[data-type=details]')
   else if (dom.parentElement.tagName === 'LI') dom = dom.parentElement
@@ -216,7 +231,7 @@ function showHandle(target, x, y) {
   }
   hovered = block; const rect = block.dom.getBoundingClientRect()
   const style=getComputedStyle(block.dom),line=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.6,size=Math.max(12,Math.min(24,line/2))
-  const center=rect.top+parseFloat(style.paddingTop||0)+Math.min(rect.height,line)/2
+  const center=rect.top+rect.height/2
   $('handles').style.setProperty('--handle-size',size+'px')
   $('handles').hidden=false;$('handles').style.left=`${Math.max(4,rect.left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
 }
@@ -288,7 +303,7 @@ function imageMenu(){
  const rect=editor.view.coordsAtPos(imagePosition??editor.state.selection.from);menuMode='image'
  renderMenu([
   {symbol:'image',label:'画像を埋め込む',description:'ページ内に保存します。',run:()=>{closeMenu();$('image-file').click()}},
-  {symbol:'link',label:'元の画像ファイルを参照',description:'移動・削除すると表示できなくなります。',run:async()=>{const session=generation,pos=imagePosition;closeMenu();try{const image=await Note.referenceImage();if(image.cancelled||session!==generation)return;assets[image.key]=image.uri;editor.chain().focus().insertContentAt(Math.max(editor.state.doc.firstChild.nodeSize,pos),{type:'image',attrs:{src:image.key,reference:image.reference,width:Math.min(600,image.width),alt:image.reference.split(/[\\/]/).pop()}}).run()}catch(error){toast(error.message)}}}
+  {symbol:'link',label:'画像ファイルを参照',description:'移動・削除すると表示できなくなります。',run:async()=>{const session=generation,pos=imagePosition;closeMenu();toast('内容を読み取れません。形式・画像サイズを確認してください。');try{const image=await Note.referenceImage();if(image.cancelled||session!==generation)return;assets[image.key]=image.uri;editor.chain().focus().insertContentAt(Math.max(editor.state.doc.firstChild.nodeSize,pos),{type:'image',attrs:{src:image.key,reference:image.reference,width:Math.min(600,image.width),alt:image.reference.split(/[\\/]/).pop()}}).run()}catch(error){toast(error.message)}}}
  ],'画像の追加',rect.left,rect.bottom+6)
 }
 $('image-file').onchange = event => { importFiles([...event.target.files], imagePosition ?? editor.state.selection.from); event.target.value = ''; imagePosition = null }
@@ -328,8 +343,9 @@ function iconMenu() { closeMenu();showEmojiPicker($('emoji').hidden?$('add-icon'
 $('add-icon').onclick = iconMenu; $('emoji').onclick = iconMenu
 for (const [label, command] of [['行＋', 'addRowAfter'], ['列＋', 'addColumnAfter'], ['行−', 'deleteRow'], ['列−', 'deleteColumn'], ['見出し', 'toggleHeaderRow'], ['表を削除', 'deleteTable']]) { const item = button(label, label, () => editor.chain().focus()[command]().run()); item.onmousedown = e => e.preventDefault(); $('table-tools').append(item) }
 $('end-space').onclick = () => { if (editor.state.doc.lastChild.type.name !== 'paragraph') editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph' }); editor.commands.focus('end') }
-$('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if (menuMode === 'slash') closeMenu(); updateOverlays() })
-document.addEventListener('mousemove', event => { if (event.buttons === 0 && event.target instanceof Element && !event.target.closest('.popover')) showHandle(event.target, event.clientX, event.clientY) })
+let pointer=null
+$('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if (menuMode === 'slash') closeMenu(); updateOverlays();requestAnimationFrame(()=>{if(pointer){const target=document.elementFromPoint(pointer.x,pointer.y);if(target&&!target.closest('.popover'))showHandle(target,pointer.x,pointer.y)}}) })
+document.addEventListener('mousemove', event => { pointer={x:event.clientX,y:event.clientY};if (event.buttons === 0 && event.target instanceof Element && !event.target.closest('.popover')) showHandle(event.target, event.clientX, event.clientY) })
 document.addEventListener('mouseleave', () => { if (!dragBlock && !menuMode) $('handles').hidden = true })
 
 function contextMenu(event) {
@@ -403,7 +419,7 @@ function createEditor(content) {
   if (editor) editor.destroy()
   editor = new Editor({
     element: $('editor'), content,
-    extensions: [TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
+    extensions: [TableOfContents,TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
       TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Details.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), DetailsSummary, DetailsContent, NoteImage, NoteCode],
     editorProps: {
@@ -421,6 +437,8 @@ function createEditor(content) {
   window.noteEditor = editor
 }
 window.Note = {
+  setTabsEditable:(ids,value)=>{for(const id of ids){const target=id===activeTab?editor:tabEditors.get(id)?.editor;target?.setEditable(value,false)}},
+  refreshOutline:()=>{updateStatus()},
   copy:(format='markdown',whole=false)=>copyContent(editor,format,whole),
   clipboardContent:whole=>clipboardContent(editor,whole),
   openTab(id, payload) {
@@ -440,6 +458,7 @@ window.Note = {
     } else { Note.load(payload); tabEditors.set(id,{editor,assets,revision,savedJSON,currentPath,warning,scroll:0}) }
   },
   closeTab(id) { const tab=tabEditors.get(id); if(tab && id!==activeTab) tab.editor.destroy(); tabEditors.delete(id) },
+  duplicateSnapshotFor(id){const target=id===activeTab?{assets}:tabEditors.get(id);return {...Note.snapshotFor(id),previews:Object.fromEntries(Object.entries(target.assets).filter(([key])=>key.startsWith('potion-file:')))}},
   snapshotFor(id) {
     const target=id===activeTab?{editor,assets}:tabEditors.get(id)
     const document=target.editor.getJSON(), used=new Set()

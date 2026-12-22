@@ -15,3 +15,10 @@ MITライセンスの旧NoteのTiptap実装を基にし、Qtのブリッジ・�
 仕様はContext7の現行資料に加え、固定版のソースと動作試験を照合した。設計上の確認と実機での確認は [検証記録](verification.md) に分けて記録する。
 
 MarkItDown 0.1.10とFont Awesome Free 7.3.1についてContext7と固定版のソースを確認した。変換器の明示選択、通信拒否、カテゴリ別絵文字配信、標準dropCursor無効化を採用した。
+
+
+## 2026-12-22: 目次と図
+
+Notion公式 [Columns, headings & dividers](https://www.notion.com/help/columns-headings-and-dividers) を確認。本文目次は見出しを変更すると追従し、H2/H3を字下げしてクリック移動する。右側のページ目次は見出し2つ以上で表示され、ホバーすると展開する。Potionはこの操作を参考にし、列・トグル内の見出しも対象とする（Notionとの相違）。
+
+TiptapのカスタムNodeView、Mermaid 13.0.0のrender API、Highlight.jsのカスタム言語定義、Font Awesomeの個別アイコン読込みはContext7で確認。Mermaidは同梱したES moduleを遅延読込みし、SVGラベルとstrict設定を使用する。GUIの部品操作はフローチャート向けで、未解釈の構文はカスタムコードに保持する。

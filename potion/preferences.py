@@ -5,8 +5,8 @@ from pathlib import Path
 from .filesystem import inspect_path
 from .storage import atomic_write
 
-DEFAULTS = {'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
-SETTINGS = {'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
+DEFAULTS = {'recentPages': [], 'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
+SETTINGS = {'recentPageCount': 5, 'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
             'openExport': 'none', 'theme': 'light', 'accent': '#7952dc',
             'animations': True, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
             'textFont': 'sans', 'season': 'none'}
@@ -19,7 +19,7 @@ def validate(values):
     for key, value in values.items():
         if key in ('restoreTabs', 'animations', 'closeToTray', 'launchAnimation', 'autoUpdate') and type(value) is not bool:
             raise ValueError('設定の値が不正です。')
-        ranges = {'saveIdle': (500, 10000), 'saveInterval': (5000, 60000), 'textSize': (12, 24), 'codeSize': (10, 24)}
+        ranges = {'recentPageCount': (0, 50), 'saveIdle': (500, 10000), 'saveInterval': (5000, 60000), 'textSize': (12, 24), 'codeSize': (10, 24)}
         if key in ranges and (type(value) is not int or not ranges[key][0] <= value <= ranges[key][1]):
             raise ValueError('設定の数値が範囲外です。')
         choices = {'openExport': ('none', 'file', 'folder'), 'theme': ('light', 'dark', 'system'),
@@ -35,8 +35,8 @@ def validate(values):
             raise ValueError('画面設定が不正です。')
         if key == 'sidebarWidth' and (type(value) is not int or not 206 <= value <= 360):
             raise ValueError('サイドバーの幅が不正です。')
-        if key in ('recentEmoji', 'tabs','collapsedFolders'):
-            if not isinstance(value, list) or len(value) > {'recentEmoji':24,'tabs':12,'collapsedFolders':5000}[key]:
+        if key in ('recentPages', 'recentEmoji', 'tabs','collapsedFolders'):
+            if not isinstance(value, list) or len(value) > {'recentPages':50,'recentEmoji':24,'tabs':12,'collapsedFolders':5000}[key]:
                 raise ValueError('画面設定の件数が多すぎます。')
             if any(not isinstance(item, str) or len(item) > 64 for item in value):
                 raise ValueError('画面設定が不正です。')

@@ -14,7 +14,7 @@ from uuid import uuid4
 from datetime import datetime, timezone
 
 from PIL import Image
-from .filesystem import inspect_path, ensure_directories, list_files
+from .filesystem import inspect_path, ensure_directories, list_files, list_names
 
 MAX_DOCUMENT = 24 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
@@ -22,7 +22,7 @@ MAX_PIXELS = 16_000_000
 NODES = {"doc", "pageTitle", "paragraph", "text", "hardBreak", "heading", "blockquote",
          "bulletList", "orderedList", "listItem", "taskList", "taskItem", "codeBlock",
          "horizontalRule", "image", "details", "detailsSummary", "detailsContent",
-         "table", "tableRow", "tableHeader", "tableCell", "rawBlock", "columns", "column"}
+         "table", "tableRow", "tableHeader", "tableCell", "rawBlock", "columns", "column", "tableOfContents"}
 ATTRS = {
     "doc": {"icon", "wide", "small", "font"}, "heading": {"level"},
     "orderedList": {"start", "type"}, "taskItem": {"checked"},
@@ -166,6 +166,7 @@ class Store:
         self.handle = None
         self.exported = {}
         self.author = author or 'この端末'
+        self.summaries = {}
 
     def acquire(self):
         import msvcrt
@@ -210,6 +211,20 @@ class Store:
             validate(payload["document"], payload["assets"])
             return {**payload, "id": key, "revision": fingerprint(raw)}
 
+    def names(self):
+        return [{"id": key, **self.summaries.get(key, {"title": item['name'], "pending": True})}
+                for item in sorted(list_names(self.pages, '*.potion.json'), key=lambda item: item['name'])
+                if re.fullmatch('[0-9a-f]{32}', key := item['name'].split('.')[0])]
+
+    def summary(self, key):
+        try:
+            page = self.read(key)
+            value = {"title": title_of(page['document']), "icon": page['document'].get('attrs', {}).get('icon', '')}
+        except (ValueError, OSError, KeyError, TypeError, RecursionError):
+            value = {"title": "読み取れないページ", "invalid": True}
+        self.summaries[key] = value
+        return {"id": key, **value}
+
     def list(self):
         result = []
         with self.lock:
@@ -251,6 +266,7 @@ class Store:
                 if path.read_bytes() != previous:
                     raise ConflictError("保存中に外部変更がありました。上書きを中止しました。")
             atomic_write(path, raw)
+            self.summaries[key] = {'title': title_of(document), 'icon': document.get('attrs', {}).get('icon', '')}
             return {"id": key, "revision": fingerprint(raw),'metadata':metadata}
 
     def create(self, document=None, assets=None):

@@ -2,16 +2,23 @@
 import html
 import re
 from .storage import image_info
+from .toc import headings, toc_html
 
 
 def escape(value):
     return html.escape(str(value or ''), quote=True)
 
 
-def render_html(node, assets):
+def render_html(node, assets, outline=None):
+    if outline is None: outline = headings(node)
     kind, attrs = node['type'], node.get('attrs', {})
     children = node.get('content', [])
-    body = ''.join(render_html(child, assets) for child in children)
+    body = ''.join(render_html(child, assets, outline) for child in children)
+    if kind == 'tableOfContents': return toc_html(outline)
+    if kind == 'heading':
+        anchor = outline.get(id(node), ('', None))[0]
+        level = max(1, min(3, int(attrs.get('level', 1))))
+        return f'<h{level} id="{anchor}">{body}</h{level}>'
     if kind == 'text':
         body = escape(node.get('text', ''))
         for mark in node.get('marks', []):

@@ -3,17 +3,19 @@
 import html
 import re
 from .html_export import render_html, needs_html_table
+from .toc import headings, toc_html
 
 def plain(node):
     return node.get("text", "") + "".join(plain(c) for c in node.get("content", []))
 
 
 def markdown(document, assets):
+    outline = headings(document)
     def inline(nodes):
         pieces = []
         for node in nodes:
             if any(m['type'] in ('underline','textColor','highlight') for m in node.get('marks',[])):
-                pieces.append(render_html(node, assets))
+                pieces.append(render_html(node, assets, outline))
                 continue
             if node["type"] == "hardBreak":
                 pieces.append("  \n")
@@ -51,10 +53,12 @@ def markdown(document, assets):
             text = re.sub(r"(?m)^( *)([#>+\-])(?=\s)", r"\1\\\2", text)
             text = re.sub(r"(?m)^( *\d+)([.)])(?=\s)", r"\1\\\2", text)
             return text or "<!-- note:empty -->"
+        if kind == "tableOfContents":
+            return toc_html(outline)
         if kind == "heading":
-            return "#" * max(1, min(3, int(attrs.get("level", 1)))) + " " + text
+            return '<a id="' + outline[id(node)][0] + '"></a>\n\n' + "#" * max(1, min(3, int(attrs.get("level", 1)))) + " " + text
         if kind == "rawBlock":
-            return render_html(node, assets)
+            return render_html(node, assets, outline)
         if kind == "horizontalRule":
             return "---"
         if kind == "blockquote":
@@ -70,18 +74,18 @@ def markdown(document, assets):
             return "\n".join(result)
         if kind == "codeBlock":
             if attrs.get('lines') or attrs.get('wrap'):
-                return render_html(node, assets)
+                return render_html(node, assets, outline)
             code = plain(node)
             fence = "`" * max(3, 1 + max((len(s) for s in re.findall(r"`+", code)), default=0))
             lang = re.sub(r"[^\w+-]", "", attrs.get("language") or "text")
             return fence + lang + "\n" + code + ("" if code.endswith("\n") else "\n") + fence
         if kind in {"columns", "image"}:
-            return render_html(node, assets)
+            return render_html(node, assets, outline)
         if kind == "details":
-            return render_html(node, assets)
+            return render_html(node, assets, outline)
         if kind == "table":
             if needs_html_table(node):
-                return render_html(node, assets)
+                return render_html(node, assets, outline)
             rows = []
             for row in children:
                 cells = [blocks(c.get("content", [])).replace("<!-- note:empty -->", "").replace("|", "&#124;").replace("\n", "<br>") for c in row.get("content", [])]

@@ -1,5 +1,5 @@
 import {icon} from './icons.js'
-export function createTree({api,pages,current,title,openPage,createPage,preferences,savePreferences,report}){
+export function createTree({api,pages,current,title,openPage,createPage,deletePage,preferences,savePreferences,report}){
   const nav=document.getElementById('pages'),sidebar=document.getElementById('sidebar'),menu=document.getElementById('sidebar-menu')
   let state={nodes:[],revision:null},parent=null,dragged=null,contextNode=null
   const collapsed=new Set(preferences.collapsedFolders||[])
@@ -10,7 +10,7 @@ export function createTree({api,pages,current,title,openPage,createPage,preferen
   async function folder(){const name=prompt('フォルダ名','新しいフォルダ');if(!name?.trim())return;const result=await update({operation:'folder',name:name.trim(),parent});parent=result.id;collapsed.delete(parent);render()}
   async function move(id,targetParent,index,reveal=true){await update({operation:'move',id,parent:targetParent,index});if(targetParent&&reveal){collapsed.delete(targetParent);savePreferences({collapsedFolders:[...collapsed]});render()}}
   function render(){
-    nav.replaceChildren();const query=document.getElementById('search').value.trim().toLocaleLowerCase(),pageMap=new Map(pages().map(page=>[page.id,page]))
+    window.Note.refreshOutline?.();nav.replaceChildren();const query=document.getElementById('search').value.trim().toLocaleLowerCase(),pageMap=new Map(pages().map(page=>[page.id,page]))
     const matches=node=>node.kind==='folder'?(node.name.toLocaleLowerCase().includes(query)||children(node.id).some(matches)):title(node.id).toLocaleLowerCase().includes(query)
     function branch(id,depth){for(const node of children(id)){
       if(query&&!matches(node))continue
@@ -42,7 +42,10 @@ export function createTree({api,pages,current,title,openPage,createPage,preferen
   const make=(name,label,run)=>{const button=document.createElement('button');button.append(icon(name),document.createTextNode(label));button.onclick=()=>{menu.hidden=true;Promise.resolve().then(run).catch(report)};menu.prepend(button);return button}
   const rename=make('edit','フォルダ名を変更',()=>{const name=prompt('フォルダ名',contextNode?.name||'');if(name?.trim())return update({operation:'rename',id:contextNode.id,name:name.trim()})})
   const color=make('font','フォルダの色を変更',()=>{const value=prompt('色（例: #7952dc、空欄で既定色）',contextNode?.color||'');if(value!==null)return update({operation:'color',id:contextNode.id,color:value})})
+  const remove=make('trash','ファイルを削除',()=>deletePage(contextNode))
   make('file','ファイル作成',()=>createPage(parent));make('folder','フォルダ作成',folder)
-  sidebar.addEventListener('contextmenu',event=>{if(event.target.closest('input'))return;contextNode=state.nodes.find(item=>item.id===event.target.closest('.tree-row')?.dataset.id);parent=contextNode?.kind==='folder'?contextNode.id:contextNode?.parent??null;rename.hidden=contextNode?.kind!=='folder';color.hidden=rename.hidden})
-  return {refresh,render,get parent(){return parent},move,async place(id,target=parent){await refresh();if(target)await move(id,target,children(target).filter(item=>item.id!==id).length,false)}}
+  sidebar.addEventListener('contextmenu',event=>{if(event.target.closest('input'))return;contextNode=state.nodes.find(item=>item.id===event.target.closest('.tree-row')?.dataset.id);contextNode=contextNode||pages().find(item=>item.id===event.target.closest('.tree-row')?.dataset.id);if(contextNode&&!contextNode.kind)contextNode={...contextNode,kind:'page'};remove.hidden=!contextNode;remove.replaceChildren(icon('trash'),document.createTextNode(contextNode?.kind==='folder'?'フォルダを削除':'ファイルを削除'));parent=contextNode?.kind==='folder'?contextNode.id:contextNode?.parent??null;rename.hidden=contextNode?.kind!=='folder';color.hidden=rename.hidden})
+  function path(id){const result=[];let node=state.nodes.find(n=>n.id===id);while(node?.parent){node=state.nodes.find(n=>n.id===node.parent);if(node)result.unshift(node.name)}return result}
+  function descendants(id){const result=[id];for(let i=0;i<result.length;i++)result.push(...children(result[i]).map(n=>n.id));return result}
+  return {refresh,render,path,descendants,pageParent:id=>state.nodes.find(n=>n.id===id)?.parent??null,get parent(){return parent},move,async place(id,target=parent){await refresh();if(target)await move(id,target,children(target).filter(item=>item.id!==id).length,false)}}
 }

@@ -43,6 +43,7 @@ export async function showSettings({read,save,api,preview,exported}){
  field(0,'launchAnimation','起動アニメーションを表示する','checkbox')
  panels[0].append(el('p','常駐と起動アニメーションは次回の起動から反映します。構成ファイルで無効になっている場合は、そちらを優先します。'))
  field(0,'autoUpdate','アップデートを自動確認する','checkbox')
+ field(0,'recentPageCount','最近開いたページの件数','number',[0,50,1])
  field(0,'restoreTabs','前回のタブを復元する','checkbox')
  field(0,'saveIdle','入力が止まってから保存（ミリ秒）','number',[500,10000,500])
  field(0,'saveInterval','編集中の保存間隔（ミリ秒）','number',[5000,60000,1000])
@@ -63,10 +64,11 @@ export async function showSettings({read,save,api,preview,exported}){
  field(1,'textSize','本文の文字サイズ（px）','number',[12,24,1])
  field(1,'codeSize','コードの文字サイズ（px）','number',[10,24,1])
  panels[1].append(el('p','外観はすぐにプレビューできます。キャンセルすると元に戻ります。Windowsで動きを減らす設定が有効な場合は、そちらを優先します。'))
- const check=el('button','アップデートを確認');check.className='settings-primary update-check';check.onclick=async()=>{check.disabled=true;try{const result=await api('settings',{action:'check-update'});status.textContent=result.message}catch(error){status.textContent=error.message}finally{check.disabled=false}}
+ const updateStatus=el('p');updateStatus.className='update-status';updateStatus.setAttribute('role','status')
+ const check=el('button','アップデートを確認');check.className='settings-primary update-check';check.onclick=async()=>{check.disabled=true;try{const result=await api('settings',{action:'check-update'});updateStatus.textContent=result.message}catch(error){updateStatus.textContent=error.message}finally{check.disabled=false}}
  const logo=el('img');logo.src='potion.png';logo.width=64;logo.height=64;logo.alt='Potion'
  panels[2].classList.add('settings-about');panels[2].append(logo,el('h3','Potion'),el('p','バージョン '+info.version))
- panels[2].append(check)
+ panels[2].append(check,updateStatus)
  defaults.onclick=()=>{for(const [key,field] of fields)if(field.index===selected)draft[key]=info.defaults[key];refresh();status.textContent='このタブを既定値に戻しました。「保存」で確定します。'}
  cancel.onclick=()=>dialog.close()
  submit.onclick=async()=>{if([...fields.values()].some(({input})=>!input.reportValidity()))return;busy=true;submit.disabled=cancel.disabled=defaults.disabled=true;try{await save(values());accepted=true;dialog.close()}catch(error){status.textContent='保存できませんでした。'+error.message}finally{busy=false;submit.disabled=cancel.disabled=defaults.disabled=false}}

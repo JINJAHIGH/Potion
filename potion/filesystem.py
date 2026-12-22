@@ -20,6 +20,12 @@ try {
             $item = Get-Item -LiteralPath $path -Force
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'link' }
         }
+    } elseif ($request.mode -eq 'names') {
+        if (Test-Path -LiteralPath $request.path -PathType Container) {
+            foreach ($path in [IO.Directory]::EnumerateFiles($request.path, $request.filter)) {
+                $result += @{name=[IO.Path]::GetFileName($path)}
+            }
+        }
     } elseif ($request.mode -eq 'list') {
         if (Test-Path -LiteralPath $request.path -PathType Container) {
             foreach ($item in @(Get-ChildItem -LiteralPath $request.path -Filter $request.filter -File -Force)) {
@@ -81,3 +87,7 @@ def ensure_directories(paths):
 
 def list_files(folder, pattern):
     return _request({"mode": "list", "path": str(folder), "filter": pattern})
+
+
+def list_names(folder, pattern):
+    return _request({"mode": "names", "path": str(folder), "filter": pattern})

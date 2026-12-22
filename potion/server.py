@@ -168,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = "index.html" if self.path == "/" else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
-        if name not in {"index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
+        if name not in {"toc.js", "diagrams.js", "diagram-editor.js", "mermaid.js", "index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
             self.send(404, {"error": "見つかりません。"})
             return
         path = WEB_ROOT / name
@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             from .importing import convert_request
             return convert_request(body)
         if self.path == '/api/tree':
-            pages=store.list()
+            pages=store.names()
             if 'action' in body: return self.server.tree.update(body.get('revision'),body['action'],pages)
             return self.server.tree.read(pages)
         if self.path == '/api/preferences':
@@ -260,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     raise ImportFailure('更新先を確認できませんでした。接続先とアクセス権をご確認ください。') from None
                 self.server.update_version = latest
-                return {'message': '新しいバージョン ' + latest + ' が利用できます。終了後にランチャーから起動してください。' if latest else '利用できる新しいバージョンはありません。'}
+                return {'message': '新しいバージョン ' + latest + ' が利用できます。終了後にランチャーから起動してください。' if latest else '既に最新の状態です'}
             values = body.get('values')
             if not isinstance(values, dict) or set(values) - (SETTINGS.keys() | {'sidebarPinned'}):
                 raise ValueError('Potionの個人設定を選んでください。')
@@ -275,7 +275,15 @@ class Handler(BaseHTTPRequestHandler):
                 return store.write_export(path, json.dumps({'potionSettings': 1, 'values': values}, ensure_ascii=False, indent=2))
             raise ValueError('設定の操作が不明です。')
         if self.path == "/api/list":
-            return {"pages": store.list(), "recovery": store.recoveries(), "version": __version__, "root": str(store.root)}
+            return {"pages": store.names() if body.get("brief") else store.list(), "recovery": [] if body.get("brief") else store.recoveries(), "version": __version__, "root": str(store.root)}
+        if self.path == '/api/page-summary':
+            return store.summary(body['id'])
+        if self.path == '/api/recoveries':
+            return {'recovery': store.recoveries()}
+        if self.path == '/api/delete-plan':
+            return self.server.tree.delete_plan(body['id'])
+        if self.path == '/api/delete':
+            return self.server.tree.delete(body['id'], body['revision'], body['pages'])
         if self.path == "/api/image-reference":
             return self.server.images.choose()
         if self.path == "/api/read":

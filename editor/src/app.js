@@ -4,15 +4,15 @@ import {Autosave,saveTransport} from './autosave.js'
 import {initSidebar} from './sidebar.js'
 import {showImport} from './transfer.js'
 import {createTree} from './tree.js'
-import {icon,iconButton,setupIcons} from './icons.js'
+import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 
 const byId=id=>document.getElementById(id)
-setupIcons()
+setupIcons();setupFormatTooltips()
 const token=location.hash.slice(1)||sessionStorage.getItem('potion-token')
 if(token) sessionStorage.setItem('potion-token',token)
 history.replaceState(null,'','/')
 const client=crypto.randomUUID(), tabs=new Map()
-let sidebar,creationTail=Promise.resolve()
+let sidebar,creationTail=Promise.resolve(),openSequence=0,deleting=false
 let lastExport=null
 let tree,current=null,pages=[],root='',active=true,closing=false,restoring=true,importBusy=0,navigation=Promise.resolve()
 let preferences={recentEmoji:[],sidebarPinned:true,sidebarWidth:236,tabs:[],activeTab:'',dark:false}, preferencesReady=true
@@ -40,10 +40,10 @@ function updateState(tab) {
   if(tab.error) notice(tab.error.message+' 編集内容は残っています。再試行するか、別ページに保護してください。',true)
 }
 const autosave=new Autosave(id=>Note.snapshotFor(id),saveTransport(token,client),updateState)
-function hasUnsaved() { return [...tabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0 }
+function hasUnsaved() { return [...tabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0||!!document.querySelector('.diagram-dialog[data-dirty="true"]') }
 
 function applySettings(value) {
-  applyAppearance(value);sidebar?.apply(value)
+  applyAppearance(value);sidebar?.apply(value);renderRecent()
   autosave.idle=value.saveIdle||1500;autosave.interval=value.saveInterval||10000
   for(const tab of tabs.values())autosave.schedule(tab)
 }
@@ -61,7 +61,14 @@ async function flushPreferences() {
   return preferenceTail
 }
 function rememberTabs() { if(!restoring)queuePreferences({tabs:[...tabs.keys()],activeTab:current||''}) }
-function titleFor(id) { return Note.tabInfo(id).title||pages.find(p=>p.id===id)?.title||'無題' }
+function titleFor(id) {
+  const raw=key=>Note.tabInfo(key).title||pages.find(p=>p.id===key)?.title||'無題'
+  if(raw(id)!=='無題')return raw(id)
+  const used=new Set(pages.map(p=>raw(p.id)));let n=1
+  for(const page of pages.filter(p=>raw(p.id)==='無題')){while(used.has('無題'+n))n++;if(page.id===id)return '無題'+n;used.add('無題'+n++)}
+  while(used.has('無題'+n))n++;return '無題'+n
+}
+Note.displayTitle=()=>current?titleFor(current):null
 Note.pageMetadata=()=>tabs.get(current)?.metadata||{}
 function renderTabs() {
   const list=byId('tabs'); list.replaceChildren()
@@ -82,10 +89,22 @@ function renderTabs() {
   }
   byId('paper').setAttribute('aria-labelledby',current?'tab-'+current:'')
 }
-function renderPages() { tree?.render() }
+function rememberPage(id){queuePreferences({recentPages:[id,...(preferences.recentPages||[]).filter(key=>key!==id)].slice(0,50)});renderRecent()}
+function renderRecent(){
+  const list=byId('recent-pages');list.replaceChildren();const count=preferences.recentPageCount??5
+  byId('recent-label').hidden=!count;list.hidden=!count
+  for(const id of (preferences.recentPages||[]).filter(id=>pages.some(p=>p.id===id)).slice(0,count)){
+    const button=document.createElement('button');button.className='page-row';button.dataset.id=id;button.append(icon('clock'),document.createTextNode(titleFor(id)));button.onclick=()=>requestOpen(id);list.append(button)
+  }
+}
+Note.folderPath=()=>tree?.path(current)||[]
+function renderPages() { tree?.render();renderRecent();Note.refreshOutline() }
 async function refreshPages() {
-  const info=await api('list');pages=[...info.pages,...pages.filter(p=>tabs.has(p.id)&&!info.pages.some(item=>item.id===p.id))];root=info.root
+  const info=await api('list',{brief:true});pages=[...info.pages,...pages.filter(p=>tabs.has(p.id)&&!info.pages.some(item=>item.id===p.id))];root=info.root
   byId('version').textContent=info.version;if(tree)await tree.refresh();renderPages()
+  renderRecoveries(info)
+}
+function renderRecoveries(info){
   const recovery=byId('recovery');recovery.replaceChildren()
   for(const item of info.recovery||[]) {
     const button=document.createElement('button');button.className='recovery-row';button.textContent='保護データを復元 · '+item.title;button.disabled=!!item.invalid
@@ -95,40 +114,58 @@ async function refreshPages() {
 }
 function checkCapacity() { if(tabs.size>=12) throw Error('タブは12枚までです。保存してタブを閉じてから開いてください。') }
 function navigate(action,propagate=false) {
-  if(closing||restoring) return
+  if(closing||restoring||deleting) return
   navigation=navigation.catch(()=>{}).then(()=>{
     if(importBusy || window.noteEditor.view.composing) throw Error('画像の取込や文字の変換を終えてから切り替えてください。')
     return action()
   }).catch(error=>{report(error);if(propagate)throw error})
   return navigation
 }
+function requestOpen(id){
+  if(closing||restoring||deleting)return
+  if(importBusy||window.noteEditor.view.composing){report(Error('取込や文字の変換を終えてから切り替えてください。'));return}
+  const task=openPage(id).catch(report)
+  navigation=Promise.all([navigation.catch(()=>{}),task]).then(()=>{})
+  return task
+}
 function activate(id) {
+  openSequence++
   if(!tabs.has(id)||current===id) return
   const previous=tabs.get(current)
   if(previous) autosave.save(previous).catch(()=>{})
   Note.openTab(id);current=id
   renderPages();updateState(tabs.get(id));notice('')
   if(tabs.get(id).error) updateState(tabs.get(id))
-  rememberTabs();byId('workspace').classList.remove('sidebar-open')
+  rememberPage(id);rememberTabs();byId('workspace').classList.remove('sidebar-open')
 }
-async function openPage(id) {
-  if(tabs.has(id)){activate(id);return}
+async function openPage(id,background=false) {
+  const ticket=background?openSequence:++openSequence
+  if(tabs.has(id)){if(!background)activate(id);return}
   checkCapacity()
   const page=await api('read',{id})
+  if(!background&&ticket!==openSequence)return
+  if(tabs.has(id)){if(!background)activate(id);return}
+  checkCapacity()
   const previous=tabs.get(current);if(previous) autosave.save(previous).catch(()=>{})
+  const previousId=current
   Note.openTab(id,page)
   tabs.set(id,{id,revision:page.revision,metadata:page.metadata||{},change:0,committed:0,dirtySince:0,error:null,pending:null,saving:false})
-  current=id;renderPages();updateState(tabs.get(id));notice('');rememberTabs()
+  if(background&&previousId){Note.openTab(previousId);renderTabs();rememberTabs();return}
+  current=id;rememberPage(id);renderPages();updateState(tabs.get(id));notice('');rememberTabs()
   byId('workspace').classList.remove('sidebar-open')
   if(preferences.animations!==false&&!matchMedia('(prefers-reduced-motion: reduce)').matches) byId('paper').animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:160,easing:'ease-out'})
 }
-async function newPage(parent=tree?.parent) {
+async function newPage(parent=tree?.parent,snapshot=null) {
+  openSequence++
   checkCapacity()
   const id=crypto.randomUUID().replaceAll('-',''),previous=tabs.get(current)
   if(previous)autosave.save(previous).catch(()=>{})
-  Note.openTab(id,{document:{type:'doc',content:[{type:'pageTitle'},{type:'paragraph'}]},assets:{},revision:null})
+  const used=new Set(pages.map(p=>titleFor(p.id)));let suffix=1;while(used.has('無題'+suffix))suffix++
+  const document=snapshot?structuredClone(snapshot.document):{type:'doc',content:[{type:'pageTitle',content:[{type:'text',text:'無題'+suffix}]},{type:'paragraph'}]}
+  if(snapshot){const title=document.content[0];const base=title.content?.map(n=>n.text||'').join('')||'無題';let name=base+' のコピー',n=2;while(used.has(name))name=base+' のコピー '+n++;title.content=[{type:'text',text:name}]}
+  Note.openTab(id,{document,assets:snapshot?.assets||{},previews:snapshot?.previews||{},revision:null})
   const tab={id,revision:null,metadata:{},change:1,committed:0,dirtySince:Date.now(),error:null,pending:null,saving:false}
-  tabs.set(id,tab);current=id;pages.push({id,title:'無題',parent});renderPages();updateState(tab);rememberTabs();window.noteEditor.commands.focus('start')
+  tabs.set(id,tab);current=id;pages.push({id,title:titleFor(id),parent});rememberPage(id);renderPages();updateState(tab);rememberTabs();window.noteEditor.commands.focus('start')
   tab.afterSave=()=>{
     if(tab.placing||tab.placed)return
     tab.placing=true
@@ -149,7 +186,7 @@ addEventListener('potion-change',()=>{
   autosave.changed(tab)
   const page=pages.find(p=>p.id===current);if(page){const oldIcon=page.icon;page.title=titleFor(current);page.icon=Note.tabInfo(current).icon;if(oldIcon!==page.icon)renderPages()}
   // 入力ごとの全文比較・画像のJSON化・一覧全体の作り直しは行わない。
-  const row=byId('pages').querySelector(`[data-id="${current}"] .tree-label`);if(row)row.textContent=titleFor(current)
+  renderRecent();const row=byId('pages').querySelector(`[data-id="${current}"] .tree-label`);if(row)row.textContent=titleFor(current)
 })
 document.addEventListener('compositionend',()=>{const tab=tabs.get(current);if(tab)autosave.schedule(tab)})
 Note.importImage=async uri=>{importBusy++;try{return await api('image',{uri})}finally{importBusy--}}
@@ -169,7 +206,7 @@ function importPage(mode='markdown') {
       const page=await api('create',{document,assets:{}});await tree.place(page.id,parent);await refreshPages();await openPage(page.id)},true)
   }})
 }
-async function duplicatePage(){checkCapacity();const value=Note.snapshotFor(current),page=await api('create',value);await tree.place(page.id);await refreshPages();await openPage(page.id)}
+async function duplicatePage(){return newPage(tree?.pageParent(current),Note.duplicateSnapshotFor(current))}
 async function protect() {
   const original=tabs.get(current);checkCapacity()
   if(original.pending)try{await original.pending}catch{}
@@ -245,10 +282,11 @@ async function heartbeat() {
     if(result.exit && exitRequest!==result.exit){
       exitRequest=result.exit
       try {
+        if(document.querySelector('.diagram-dialog[data-dirty="true"]'))throw Error('編集中の図を確定するかキャンセルしてから終了してください。')
         if(importBusy||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
         closing=true;await navigation;window.noteEditor.setEditable(false,false)
         for(const tab of tabs.values())await autosave.flush(tab)
-        await flushPreferences();await api('exit-ready',{request:exitRequest})
+        await creationTail;await flushPreferences();await api('exit-ready',{request:exitRequest})
         byId('status').textContent='終了しました';notice('保存して終了しました。このウィンドウは閉じてかまいません。')
         active=false;window.close()
       } catch(error){
@@ -261,19 +299,58 @@ async function heartbeat() {
 }
 addEventListener('pageshow',()=>{active=true;heartbeat()});setInterval(heartbeat,3000)
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')heartbeat()})
+async function deletePage(node){
+  deleting=true
+  try{
+  const affected=tree.descendants(node.id)
+  for(const id of affected)if(tabs.has(id))await autosave.flush(tabs.get(id))
+  await creationTail
+  const plan=await api('delete-plan',{id:node.id})
+  const name=node.kind==='folder'?node.name:titleFor(node.id)
+  if(!confirm(`「${name}」${node.kind==='folder'?'フォルダ':'ページ'}を本当に削除しますか？`))return
+  if(node.kind==='folder'&&Object.keys(plan.pages).length&&!confirm(`「${name}」配下のページ${Object.keys(plan.pages).length}件もまとめて削除しますか？\nキャンセルすると削除を中止します。`))return
+  const affectedTabs=[...tabs.values()].filter(tab=>plan.nodes.includes(tab.id))
+  Note.setTabsEditable(affectedTabs.map(t=>t.id),false)
+  try{
+  for(const tab of affectedTabs)await autosave.flush(tab)
+  // 確認後の追加編集はrevisionの再確認で保護する。
+  const result=await api('delete',plan)
+  for(const id of result.deleted)if(id!==current&&tabs.has(id)){autosave.forget(tabs.get(id));tabs.delete(id);Note.closeTab(id)}
+  const survivors=[...tabs.keys()].filter(id=>!result.deleted.includes(id))
+  if(result.deleted.includes(current)){
+    if(survivors.length)activate(survivors[0]);else await newPage(null)
+  }
+  for(const id of result.deleted){const tab=tabs.get(id);if(tab){autosave.forget(tab);tabs.delete(id);Note.closeTab(id)}}
+  pages=pages.filter(p=>!result.deleted.includes(p.id))
+  queuePreferences({recentPages:(preferences.recentPages||[]).filter(id=>!result.deleted.includes(id))})
+  rememberTabs();renderTabs();await refreshPages()
+  }finally{Note.setTabsEditable(affectedTabs.map(t=>t.id),true)}
+  }finally{deleting=false}
+}
 async function start(){
   window.noteEditor.setEditable(false)
   let settingsError
+  const listing=api('list',{brief:true})
   try{preferences=await api('preferences')}catch(error){preferencesReady=false;settingsError=error}
   sidebar=initSidebar(preferences,queuePreferences)
   applySettings(preferences)
-  tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>navigate(()=>openPage(id)),createPage:parent=>navigate(()=>newPage(parent)),preferences,savePreferences:queuePreferences,report})
-  await refreshPages()
-  const restore=(preferences.restoreTabs===false?[]:preferences.tabs).filter(id=>pages.some(p=>p.id===id&&!p.invalid)),selected=preferences.activeTab
-  for(const id of restore)await openPage(id)
-  if(tabs.has(selected))activate(selected)
-  if(!tabs.size){const first=pages.find(p=>!p.invalid);if(first)await openPage(first.id);else await newPage()}
-  restoring=false;rememberTabs();updateState(tabs.get(current))
+  tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>requestOpen(id),createPage:parent=>navigate(()=>newPage(parent)),deletePage:node=>navigate(()=>deletePage(node)),preferences,savePreferences:queuePreferences,report})
+  const info=await listing;pages=info.pages;root=info.root;byId('version').textContent=info.version;renderPages()
+  const startupSequence=openSequence;restoring=false
+  await tree.refresh();renderPages()
+  const restore=(preferences.restoreTabs===false?[]:preferences.tabs||[]).filter(id=>pages.some(p=>p.id===id&&!p.invalid)),selected=preferences.activeTab
+  restoring=false
+  const initial=restore.includes(selected)?selected:restore[0]||pages.find(p=>!p.invalid)?.id
+  // 一覧を表示した直後から、クリックされたページを通常の読込みキューへ入れる。
+  if(openSequence===startupSequence)await navigate(()=>initial?openPage(initial):newPage());else await navigation
+  rememberTabs();if(current)updateState(tabs.get(current))
   if(settingsError)notice('画面設定は読み込めませんでした。元の設定ファイルは残しています。')
+  for(const id of restore)if(!tabs.has(id)&&tabs.size<12){await navigation;try{await openPage(id,true)}catch(error){report(error)}}
+  for(const page of [...pages]){
+    if(!active)break
+    await navigation
+    try{const summary=await api('page-summary',{id:page.id});const existing=pages.find(p=>p.id===page.id);if(existing&&!tabs.has(page.id))Object.assign(existing,summary);renderPages()}catch{}
+  }
+  api('recoveries').then(renderRecoveries).catch(report)
 }
 start().catch(error=>{byId('status').textContent='開けません';report(error)})

@@ -74,11 +74,11 @@ def main():
    js("noteEditor.commands.redo()")
    assert 'Undo試験' in driver.find_element(By.ID,'editor').text
    wait.until(lambda d:d.find_element(By.ID,'status').text=='保存済み')
-   # 複数行の先頭行とハンドルの中心を、実際の文字の矩形で比較。
+   # 複数行のブロックとハンドルの中心を、実際の文字の矩形で比較。
    js("noteEditor.commands.insertContentAt(noteEditor.state.doc.content.size,{type:'paragraph',content:[{type:'text',text:'複数行の位置確認 '.repeat(30)}]})")
    paragraph=next(e for e in driver.find_elements(By.CSS_SELECTOR,'.tiptap p') if '複数行の位置確認' in e.text)
    ActionChains(driver).move_to_element(paragraph).perform()
-   positions=js("const p=arguments[0],walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);const text=walker.nextNode();const range=document.createRange();range.setStart(text,0);range.setEnd(text,1);const a=range.getBoundingClientRect(),b=document.getElementById('drag-block').getBoundingClientRect();return [a.top+a.height/2,b.top+b.height/2,b.height]",paragraph)
+   positions=js("const p=arguments[0],walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);const text=walker.nextNode();const range=document.createRange();range.setStart(text,0);range.setEnd(text,1);const a=p.getBoundingClientRect(),b=document.getElementById('drag-block').getBoundingClientRect();return [a.top+a.height/2,b.top+b.height/2,b.height]",paragraph)
    assert abs(positions[0]-positions[1])<6,positions
    assert 12<=positions[2]<=24,positions
    wait.until(lambda d:d.find_element(By.ID,'status').text=='保存済み')

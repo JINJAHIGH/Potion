@@ -30,7 +30,7 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
         self.env['POTION_TEST_PROGRAMS'] = str(self.root / 'programs')
         self.env['POTION_TEST_TOOLS'] = str(ROOT / 'scripts/build_tools.ps1')
 
-    def run_ps(self, body):
+    def run_ps(self, body, encoding='utf-8'):
         shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
         return subprocess.run(
             [str(shell), '-NoProfile', '-NonInteractive', '-Command',
@@ -38,7 +38,60 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
              "$ErrorActionPreference='Stop'; "
              "$env:ProgramFiles=$env:POTION_TEST_PROGRAMS; "
              ". $env:POTION_TEST_TOOLS; " + body],
-            env=self.env, capture_output=True, encoding='utf-8', timeout=20)
+            env=self.env, capture_output=True, encoding=encoding, timeout=20)
+
+    def test_log_append_when_another_handle_denies_reads(self):
+        self.env['POTION_TEST_LOG'] = str(self.root / 'build.log')
+        self.env['POTION_TEST_TEXT'] = '固定依存を確認しました。'
+        (self.root / 'build.log').write_text('既存の行\n', encoding='utf-8')
+        result = self.run_ps(
+            "$ログ=$env:POTION_TEST_LOG; "
+            "$handle=[IO.File]::Open($ログ,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::Write); "
+            "try { Write-BuildMessage $env:POTION_TEST_TEXT } finally { $handle.Dispose() }")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), self.env['POTION_TEST_TEXT'])
+        self.assertEqual((self.root / 'build.log').read_text(encoding='utf-8-sig').splitlines(),
+                         ['既存の行', self.env['POTION_TEST_TEXT']])
+
+    def test_log_failure_preserves_message_and_uses_local_fallback(self):
+        blocked = self.root / 'unwritable.log'
+        blocked.mkdir()
+        self.env['POTION_TEST_LOG'] = str(blocked)
+        self.env['POTION_TEST_TEXT'] = '元のビルドエラーを表示'
+        result = self.run_ps("$ログ=$env:POTION_TEST_LOG; Write-BuildMessage $env:POTION_TEST_TEXT; Write-BuildMessage 'second'")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.env['POTION_TEST_TEXT'], result.stdout)
+        logs = list((self.root / 'local/Potion/build-logs').glob('*.log'))
+        self.assertEqual(len(logs), 1)
+        self.assertIn(self.env['POTION_TEST_TEXT'], logs[0].read_text(encoding='utf-8-sig'))
+        self.assertIn('second', logs[0].read_text(encoding='utf-8-sig'))
+
+    def test_all_log_locations_fail_without_hiding_original_error(self):
+        blocked = self.root / 'unwritable.log'
+        blocked.mkdir()
+        local = self.root / 'not-a-folder'
+        local.write_text('fixture', encoding='utf-8')
+        self.env.update(POTION_TEST_LOG=str(blocked), LOCALAPPDATA=str(local))
+        result = self.run_ps("$ログ=$env:POTION_TEST_LOG; Write-BuildMessage 'original failure'; Write-BuildMessage 'still visible'; exit 7")
+        self.assertEqual(result.returncode, 7)
+        self.assertIn('original failure', result.stdout)
+        self.assertIn('still visible', result.stdout)
+        self.assertEqual(result.stderr, '')
+
+    def test_log_directory_creation_failure_uses_local_fallback(self):
+        blocked = self.root / 'not-a-folder'
+        blocked.write_text('fixture', encoding='utf-8')
+        self.env['POTION_TEST_LOG'] = str(blocked / 'logs')
+        result = self.run_ps("Initialize-BuildLog $env:POTION_TEST_LOG; Write-BuildMessage 'continued'")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        logs = list((self.root / 'local/Potion/build-logs').glob('*.log'))
+        self.assertEqual(len(logs), 1)
+        self.assertIn('continued', logs[0].read_text(encoding='utf-8-sig'))
+
+    def test_encoding_initialization_preserves_host_code_page(self):
+        result = self.run_ps("[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(932); Initialize-BuildEncoding; [Console]::OutputEncoding.CodePage")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '932')
 
     def test_japanese_output_and_log_from_legacy_console(self):
         self.env['POTION_TEST_PYTHON'] = sys.executable
@@ -51,7 +104,7 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
             "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(932); "
             "Initialize-BuildEncoding; $ログ=$env:POTION_TEST_LOG; "
             "$text=& $env:POTION_TEST_PYTHON $env:POTION_TEST_SOURCE; "
-            "Write-BuildMessage $text")
+            "Write-BuildMessage $text", encoding='cp932')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), self.env['POTION_TEST_TEXT'])
         self.assertEqual((self.root / 'build.log').read_text(encoding='utf-8-sig').strip(),

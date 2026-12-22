@@ -18,8 +18,7 @@ if(Test-Path -LiteralPath $Python -PathType Leaf) {
 $env:POTION_PYTHON=$Python
 if(-not $Yes -and (Read-Host "Potion $Mode ビルドを実行しますか？ [y/N]") -notmatch '^[yY]$') { exit 130 }
 $ログ先=Join-Path $ルート 'build/logs'
-[void][IO.Directory]::CreateDirectory($ログ先)
-$ログ=Join-Path $ログ先 ('build_'+(Get-Date -Format 'yyyyMMdd_HHmmss')+'.log')
+Initialize-BuildLog $ログ先
 function 工程を実行([string]$説明,[int]$率,[string]$実行,[string[]]$引数) {
     Write-BuildMessage "`n$説明" Cyan
     Write-Progress -Activity 'Potion ビルド' -Status $説明 -PercentComplete $率

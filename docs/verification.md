@@ -125,3 +125,18 @@ Node.jsをPATHから除いたWindows PowerShell 5.1のビルド工程で、画�
 設定タブはAnimate UI風の移動する選択背景と内容切替に変更した。矢印・Home・Endキー、非表示パネルの操作抑止、アニメーション無効設定を試験し、情報の4要素が中央に揃うことを座標測定と静止後のスクリーンショットで確認した。
 
 旧EXEは利用者の明示的な指示に基づき、dist/Potion.exeの絶対パスを確認して強制終了した。新EXEをbuild/native-0.1.12の試験用保存先へ通常起動し、プロセス・起動ログ・Edgeウィンドウ、アクセシビリティ情報による版表示・保存済み表示・初期ページファイルの作成を確認した。画面画像の取得に失敗し、クリックと保存キー入力もGetCursorPosのアクセス拒否（0x80070005）で失敗した。したがって配布EXEの実画面での手入力→保存→通常終了→再起動による復元は未検証。試験用の新EXEは起動したまま残した。隔離Edgeでの自動試験と区別する。
+
+
+## 0.1.13のビルドログ修正
+
+Windows PowerShell 5.1で、別のFileStreamが読取りを許可しないログを開いた状態を作り、旧Write-BuildMessageがAdd-Contentの「Stream was not readable」「GetContentWriterArgumentError」で停止することを再現した。会社の共有サーバーや管理ソフトで同じ競合が起きたと断定するものではない。[PowerShellの同症状の報告](https://github.com/PowerShell/PowerShell/issues/27947)も参照した。
+
+ログ追記はFileAccess.WriteのFileStreamへUTF-8で書く方式へ変更。既存の行を保持して追記できることを再現試験で確認した。保存先が使えない場合はLOCALAPPDATA/Potion/build-logsへ切り替える。ログ用フォルダー作成失敗、追記失敗、Local側も失敗する場合を試験し、最後の場合も元のエラーメッセージと終了コード7が保持されることを確認した。切替え前のログを移動・削除しない。
+
+コンソール全体のOutputEncodingは変更せず、Pythonの標準出力を継承したコードページへ合わせる。CP932を保持したまま日本語出力を読み、UTF-8ログへ保存できることを試験した。コードページで表せない文字はbackslashreplaceでエスケープする。会社PCでの文字二重表示そのものは再現できておらず、解消を確認済みとはしない。
+
+会社PCのPython 3.13.11、実共有フォルダー・VDIでのビルドは未検証。CMDのUNC警告はbat本文のpushdより前に出るため、今回の修正でその警告を消したとはしていない。日本語・空白を含むローカルパスでbatの移動先と終了コードを確認した。
+
+ローカルのPython 3.12.10 / Windows 11 / Windows PowerShell 5.1で、Python55件と隔離Edge試験が成功した。ログ関連の9件には今回追加の5件が含まれる。Node.jsをPATHから外して実行した。画面試験は自動入力によるもので、実IMEの確認ではない。
+
+開発用ビルドの全工程とEXE内の変換試験が成功し、dist/Potion.exeとPotion-0.1.13.zipを作成した。--versionはPotion 0.1.13。EXEは76,691,372 bytes、SHA256は63CC04291AB30838C8945F40C8C15DBF06C0BE82F4CFF7C1F9061DC41600C87E。試験用のbuild/native-0.1.13を指定して通常起動し、起動ログ・新しいEdgeウィンドウ・アクセシビリティ情報の0.1.13／保存済み／本文編集欄を確認した。実画面からの手入力・通常終了・再起動による復元は今回は実施していない。起動確認用のEXEは開いたまま残している。

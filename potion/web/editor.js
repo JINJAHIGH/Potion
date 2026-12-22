@@ -38,7 +38,7 @@ let editor, assets = {}, generation = 0, revision = 0, savedJSON = '', loading =
 let hovered = null, dragBlock = null, dropTarget = null, menuItems = [], menuIndex = 0, menuMode = '', menuQuery = '', slashRange = null, dismissedSlash = null
 let imagePosition = null, toastTimer, currentPath = '', warning = ''
 let activeTab = null
-const tabEditors = new Map()
+const tabEditors = new Map(), retiredTabs=new Set()
 const blank = () => ({ type: 'doc', content: [{ type: 'pageTitle' }, { type: 'paragraph' }] })
 
 function el(tag, cls, text) { const item = document.createElement(tag); if (cls) item.className = cls; if (text !== undefined) item.textContent = text; return item }
@@ -93,7 +93,7 @@ const NoteCode = CodeBlockLowlight.extend({
     actions.append(button('行番号', '行番号を表示', () => commit({ lines: !current.attrs.lines })), button('折り返し', 'コードを折り返す', () => commit({ wrap: !current.attrs.wrap })), button('コピー', 'コードをコピー', () => { navigator.clipboard.writeText(current.textContent).then(()=>toast('コードをコピーしました')).catch(()=>toast('コピーできません。本文を選択してコピーしてください')) }))
     const preview=el('div','mermaid-preview','ビジュアル編集ボタンから図を作成できます。');preview.contentEditable='false'
     const mode=button('','コードモード',()=>{previewMode=!previewMode;refresh()})
-    const visual=button('','ビジュアル編集',()=>{const original=current.textContent;editDiagram(original,value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])))})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
+    const visual=button('','ビジュアル編集',()=>{let original=current.textContent;editDiagram(original,async value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])));original=value;await window.Note.flushCurrent?.()})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
     mode.className='mermaid-mode';visual.className='mermaid-edit';actions.append(mode,visual)
     bar.append(select, actions); pre.append(code); content.append(numbers, pre); dom.append(bar, content,preview)
     function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.textContent = current.textContent.split('\n').map((_, i) => i + 1).join('\n'); dom.classList.toggle('wrap', !!current.attrs.wrap)
@@ -326,6 +326,8 @@ function pageMenu(section='page') {
     {symbol:'layout',label:'外観とレイアウト',shortcut:'›',run:()=>pageMenu('appearance')},
     {symbol:'import',label:'取り込む',shortcut:'›',run:()=>pageMenu('import')},
     {symbol:'export',label:'書き出す',shortcut:'›',run:()=>pageMenu('export')},
+    {symbol:'file',label:'パスワード保護',run:run('password')},
+    {symbol:'file',label:'PDF出力・印刷',run:run('print')},
     {symbol:'save',label:'保存',shortcut:'Ctrl+S',run:run('save')},
     {symbol:'exit',label:'保存してPotionを終了',run:run('exit')},
   ]
@@ -444,6 +446,7 @@ window.Note = {
   openTab(id, payload) {
     if(activeTab===id) return
     if(payload) editor.schema.nodeFromJSON(payload.document||blank()).check()
+    if(editor && retiredTabs.delete(activeTab)){editor.destroy();editor=null}
     if(editor && activeTab) {
       tabEditors.set(activeTab,{editor,assets,revision,savedJSON,currentPath,warning,scroll:$('scroll').scrollTop})
       editor.unmount(); editor=null
@@ -457,7 +460,7 @@ window.Note = {
       applyPageStyle(); updateStatus(); $('scroll').scrollTop=tab.scroll
     } else { Note.load(payload); tabEditors.set(id,{editor,assets,revision,savedJSON,currentPath,warning,scroll:0}) }
   },
-  closeTab(id) { const tab=tabEditors.get(id); if(tab && id!==activeTab) tab.editor.destroy(); tabEditors.delete(id) },
+  closeTab(id) { const tab=tabEditors.get(id); if(id===activeTab)retiredTabs.add(id);else if(tab)tab.editor.destroy();tabEditors.delete(id) },
   duplicateSnapshotFor(id){const target=id===activeTab?{assets}:tabEditors.get(id);return {...Note.snapshotFor(id),previews:Object.fromEntries(Object.entries(target.assets).filter(([key])=>key.startsWith('potion-file:')))}},
   snapshotFor(id) {
     const target=id===activeTab?{editor,assets}:tabEditors.get(id)

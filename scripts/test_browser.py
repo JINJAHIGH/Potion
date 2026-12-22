@@ -108,8 +108,8 @@ def main():
    assert driver.find_elements(By.CSS_SELECTOR,child_selector)
    ActionChains(driver).context_click(driver.find_element(By.CSS_SELECTOR,folder_selector)).perform()
    driver.find_element(By.XPATH,"//button[contains(.,'フォルダの色を変更')]").click()
-   driver.switch_to.alert.send_keys('#008866');driver.switch_to.alert.accept()
-   wait.until(lambda d:'#008866' in str(server.tree.read(store.list())))
+   driver.find_element(By.CSS_SELECTOR,'.color-dialog [aria-label="緑"]').click()
+   wait.until(lambda d:'#4a996b' in str(server.tree.read(store.list())))
    print('次の検証へ',flush=True)
    # ホバーで開かず、余白ダブルクリックで固定する。
    driver.find_element(By.ID,'sidebar-pin').click()

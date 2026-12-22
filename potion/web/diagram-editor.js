@@ -18,17 +18,19 @@ export function editDiagram(source,commit){
   const snapshot=()=>JSON.stringify(model)
   function checkpoint(){history.push(snapshot());if(history.length>80)history.shift();future=[];dirty=true;dialog.dataset.dirty='true'}
   const cancel=make('キャンセル',()=>{if(!dirty||confirm('図の変更を破棄しますか？'))dialog.close()})
-  const update=make('更新',()=>layout()),accept=make('確定',async()=>{
+  const update=make('表示更新',()=>layout()),accept=make('確定',async()=>{
     if(busy)return;setBusy(true)
     try{const value=diagramCode(model);await renderDiagram(value);await commit(value);dirty=false;dialog.close()}catch(error){status.textContent='確定できません: '+error.message}finally{setBusy(false)}
   });accept.className='settings-primary'
   const undo=make('元に戻す',()=>{if(history.length){future.push(snapshot());model=JSON.parse(history.pop());dirty=true;dialog.dataset.dirty='true';selected=null;draw()}},'undo')
   const redo=make('やり直す',()=>{if(future.length){history.push(snapshot());model=JSON.parse(future.pop());dirty=true;dialog.dataset.dirty='true';selected=null;draw()}},'redo')
-  actions.append(undo,redo,cancel,update,accept);header.append(heading,actions)
+  const save=make('保存',async()=>{if(busy)return;setBusy(true);try{const value=diagramCode(model);await renderDiagram(value);await commit(value);dirty=false;dialog.dataset.dirty='false';status.textContent='ページに保存しました。'}catch(error){status.textContent='保存できません: '+error.message}finally{setBusy(false)}})
+  actions.append(undo,redo,cancel,update,save,accept);header.append(heading,actions)
   const direction=el('select');direction.setAttribute('aria-label','図の方向');for(const [value,label] of [['TD','上から下'],['LR','左から右'],['BT','下から上'],['RL','右から左']]){const opt=el('option','',label);opt.value=value;direction.append(opt)}direction.value=model.direction;direction.onchange=()=>{checkpoint();model.direction=direction.value;sync()}
   palette.append(el('strong','','部品'),el('p','','クリックで追加、または図へドラッグ'),direction)
+  const shapeGrid=el('div','diagram-shape-grid');palette.append(shapeGrid)
   for(const [kind,[label]] of Object.entries(shapes)){
-    const button=make(label,()=>addNode(kind,100+(model.nodes.length%4)*180,80+Math.floor(model.nodes.length/4)*120));button.draggable=true;button.dataset.shape=kind;button.ondragstart=e=>e.dataTransfer.setData('application/x-potion-shape',kind);palette.append(button)
+    const button=make(label,()=>addNode(kind,100+(model.nodes.length%4)*180,80+Math.floor(model.nodes.length/4)*120));button.draggable=true;button.dataset.shape=kind;button.ondragstart=e=>e.dataTransfer.setData('application/x-potion-shape',kind);button.className='diagram-shape-button';const sample=el('span','diagram-node',kind==='label'?'テキスト':label);sample.dataset.shape=kind;button.replaceChildren(sample,el('small','',label));shapeGrid.append(button)
   }
   const connect=make('線でつなぐ',()=>{connecting=!connecting;connectFrom=null;connect.setAttribute('aria-pressed',String(connecting));status.textContent=connecting?'接続元、接続先の順にブロックを押してください。':''})
   const edgeKind=el('select');edgeKind.setAttribute('aria-label','線の種類');for(const [value,label] of [['-->','矢印'],['---','線'],['-.->','点線矢印'],['==>','太い矢印'],['<-->','双方向']]){const option=el('option','',label);option.value=value;edgeKind.append(option)}
@@ -51,8 +53,10 @@ export function editDiagram(source,commit){
   function drawWires(){
     wires.replaceChildren();const defs=svg('defs'),marker=svg('marker',{id:'diagram-arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'});marker.append(svg('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:'currentColor'}));defs.append(marker);wires.append(defs)
     for(const edge of model.edges){const from=model.nodes.find(n=>n.id===edge.from),to=model.nodes.find(n=>n.id===edge.to);if(!from||!to)continue
-      const x1=from.x+75,y1=from.y+36,x2=to.x+75,y2=to.y+36,dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy)||1
-      const attrs={x1:x1+dx/length*45,y1:y1+dy/length*35,x2:x2-dx/length*55,y2:y2-dy/length*40,stroke:'currentColor','stroke-width':edge.kind==='==>'?4:2,'data-id':edge.id}
+      const fw=['circle','double'].includes(from.shape)?100:150,tw=['circle','double'].includes(to.shape)?100:150
+      const x1=from.x+fw/2,y1=from.y+36,x2=to.x+tw/2,y2=to.y+36,dx=x2-x1,dy=y2-y1
+      const start=Math.min((fw/2+6)/(Math.abs(dx)||.001),42/(Math.abs(dy)||.001)),end=Math.min((tw/2+9)/(Math.abs(dx)||.001),45/(Math.abs(dy)||.001))
+      const attrs={x1:x1+dx*start,y1:y1+dy*start,x2:x2-dx*end,y2:y2-dy*end,stroke:'currentColor','stroke-width':edge.kind==='==>'?4:2,'data-id':edge.id}
       if(edge.kind!=='---')attrs['marker-end']='url(#diagram-arrow)';if(edge.kind==='<-->')attrs['marker-start']='url(#diagram-arrow)';if(edge.kind==='-.->')attrs['stroke-dasharray']='6 5'
       const line=svg('line',attrs);line.style.pointerEvents='stroke';line.style.cursor='pointer';line.onclick=()=>{selected={type:'edge',id:edge.id};inspect()};wires.append(line)
       if(edge.label){const text=svg('text',{x:(x1+x2)/2,y:(y1+y2)/2-8,'text-anchor':'middle',fill:'currentColor'});text.textContent=edge.label;text.style.pointerEvents='all';text.onclick=line.onclick;wires.append(text)}
@@ -61,7 +65,7 @@ export function editDiagram(source,commit){
   function draw(){
     for(const item of canvas.querySelectorAll('.diagram-node'))item.remove()
     for(const node of model.nodes){const item=make(node.label,()=>{if(connecting)connectNode(node.id);else{selected={type:'node',id:node.id};inspect()}});item.className='diagram-node';item.dataset.id=node.id;item.dataset.shape=node.shape;item.style.left=node.x+'px';item.style.top=node.y+'px';item.title=node.id+' · '+node.label
-      item.onpointerdown=e=>{if(connecting||busy||e.button!==0)return;const start={x:e.clientX,y:e.clientY,nx:node.x,ny:node.y};let moved=false;item.setPointerCapture(e.pointerId)
+      item.onpointerdown=e=>{if(connecting||busy||e.button!==0)return;e.preventDefault();selected={type:"node",id:node.id};inspect();const start={x:e.clientX,y:e.clientY,nx:node.x,ny:node.y};let moved=false;item.setPointerCapture(e.pointerId)
         item.onpointermove=event=>{if(!moved&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>3){checkpoint();moved=true}if(!moved)return;node.x=Math.max(5,Math.min(1640,start.nx+(event.clientX-start.x)/zoom));node.y=Math.max(5,Math.min(1100,start.ny+(event.clientY-start.y)/zoom));item.style.left=node.x+'px';item.style.top=node.y+'px';drawWires()}
         const done=()=>{item.onpointermove=item.onpointerup=item.onpointercancel=null;if(moved)sync()};item.onpointerup=item.onpointercancel=done
       };item.onkeydown=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();checkpoint();node.x=Math.max(5,Math.min(1640,node.x+(e.key==='ArrowRight'?10:e.key==='ArrowLeft'?-10:0)));node.y=Math.max(5,Math.min(1100,node.y+(e.key==='ArrowDown'?10:e.key==='ArrowUp'?-10:0)));item.style.left=node.x+'px';item.style.top=node.y+'px';drawWires();sync()}}
@@ -73,7 +77,7 @@ export function editDiagram(source,commit){
     const collection=selected?.type==='edge'?model.edges:model.nodes,item=collection.find(n=>n.id===selected?.id)
     for(const button of canvas.querySelectorAll('.diagram-node'))button.classList.toggle('selected',selected?.type==='node'&&button.dataset.id===selected.id)
     if(!item){inspector.append(el('p','','部品や線を選ぶと、文字・形・接続先を変更できます。'));return}
-    const label=el('input');label.value=item.label;label.setAttribute('aria-label','ラベル');label.onchange=()=>{checkpoint();item.label=label.value;draw()};inspector.append(el('label','','ラベル'),label)
+    const label=el('input');label.value=item.label;label.setAttribute('aria-label','ラベル');label.oninput=()=>{checkpoint();item.label=label.value;const node=canvas.querySelector(`[data-id="${item.id}"]`);if(selected.type==='node'&&node)node.textContent=item.label;drawWires();sync()};inspector.append(el('label','','ラベル'),label)
     function selectField(title,key,choices){const input=el('select');input.setAttribute('aria-label',title);for(const [value,text] of choices){const option=el('option','',text);option.value=value;input.append(option)}input.value=item[key];input.onchange=()=>{checkpoint();item[key]=input.value;draw()};inspector.append(el('label','',title),input)}
     if(selected.type==='node'){
       inspector.append(el('p','',item.id));selectField('形','shape',Object.entries(shapes).map(([key,[label]])=>[key,label]))
@@ -82,14 +86,14 @@ export function editDiagram(source,commit){
     inspector.append(make('削除',()=>{checkpoint();if(selected.type==='node'){model.nodes=model.nodes.filter(n=>n!==item);model.edges=model.edges.filter(e=>e.from!==item.id&&e.to!==item.id)}else model.edges=model.edges.filter(e=>e!==item);selected=null;draw()},'trash'))
   }
   async function renderPreview(){try{preview.innerHTML=await renderDiagram(diagramCode(model));status.textContent='描画しました。'}catch(error){preview.textContent=error.message;status.textContent='コードを確認してください。'}}
-  async function layout(){
+  async function layout(initial=false){
     if(busy)return;setBusy(true);status.textContent='配置を更新しています…'
     try{
       const rendered=await renderDiagram(diagramCode(model));preview.innerHTML=rendered
       // Mermaidが算出したSVG上の位置を、手動配置のキャンバスへ戻す。
       const wasHidden=preview.hidden;preview.hidden=false
       const root=preview.querySelector('svg'),origin=root?.getScreenCTM(),inverse=origin?.inverse();let found=0
-      checkpoint()
+      if(!initial)checkpoint()
       for(const node of model.nodes){const candidates=[...preview.querySelectorAll('[id], [data-id]')];const element=candidates.find(e=>e.getAttribute('data-id')===node.id||e.id===node.id||e.id.startsWith('flowchart-'+node.id+'-')||e.id.endsWith('-node-'+node.id));if(!element?.getBBox||!inverse)continue;const box=element.getBBox(),matrix=element.getScreenCTM();if(!matrix)continue;const point=new DOMPoint(box.x+box.width/2,box.y+box.height/2).matrixTransform(matrix).matrixTransform(inverse);node.x=Math.max(5,point.x+40);node.y=Math.max(5,point.y+40);found++}
       if(found){const maxX=Math.max(...model.nodes.map(n=>n.x)),maxY=Math.max(...model.nodes.map(n=>n.y)),factor=Math.min(1,1500/maxX,1000/maxY);for(const n of model.nodes){n.x*=factor;n.y*=factor}}
       preview.hidden=wasHidden;draw();status.textContent=found?'Mermaidの描画位置に再配置しました。':'描画結果を表示しました。';if(!found){preview.hidden=false;viewport.hidden=true}
@@ -97,5 +101,5 @@ export function editDiagram(source,commit){
   }
   dialog.onkeydown=e=>{e.stopPropagation();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.target.closest('input,textarea')){e.preventDefault();(e.shiftKey?redo:undo).click()}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();accept.click()}}
   dialog.oncancel=e=>{if(busy||dirty&&!confirm('図の変更を破棄しますか？'))e.preventDefault()};dialog.onclose=()=>dialog.remove()
-  draw();dialog.showModal();if(!model.flow){codePanel.open=true;renderPreview()}
+  draw();dialog.showModal();if(model.flow)layout(true);if(!model.flow){codePanel.open=true;renderPreview()}
 }

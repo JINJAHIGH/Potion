@@ -67,5 +67,6 @@ export function parseDiagram(source){
     }
     if(!matched)leftovers.push(line)
   }
-  model.nodes=[...nodes.values()];model.custom=leftovers.join('\n');return model
+  model.nodes=[...nodes.values()]
+  model.custom=leftovers.filter(line=>{const match=/^\s*style\s+(\w+)\s+fill:transparent,stroke:transparent\s*$/.exec(line);if(!match)return true;const node=nodes.get(match[1]);if(!node)return true;node.shape='label';return false}).join('\n');return model
 }

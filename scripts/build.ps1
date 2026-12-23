@@ -33,6 +33,7 @@ try {
     }
     if($ルート.StartsWith('\\')) { throw '共有フォルダー上のビルドはビルド実行_開発用.batまたはビルド実行_リリース用.batから開始してください。一時ドライブを利用してUNCパスでのCMD実行を避けます。' }
     工程を実行 'Python環境の確認' 1 $Python @('scripts/check_dependencies.py','--environment-only')
+    工程を実行 '必須資材の確認' 1 $Python @('scripts/check_build_sources.py')
     $依存確認=@('scripts/check_dependencies.py')
     if($BrowserTests){$依存確認+='--browser-tests'}
     $依存済み=(Invoke-BuildProcess $Python $依存確認) -eq 0

@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).absolute().parents[1]
 sys.path.insert(0, str(ROOT))
 from build_runtime import build_environment, verify_runtime_sources
+from check_build_sources import verify_sources
 from potion import __version__
 from potion.config import load_config, config_text
 from potion.filesystem import inspect_path, ensure_directories, list_files
@@ -24,6 +25,7 @@ def main():
     parser.add_argument('--full-tests', action='store_true')
     parser.add_argument('--clean', action='store_true')
     args = parser.parse_args()
+    verify_sources(ROOT)
     config = load_config()
     if args.mode == 'Release': check_release(config)
     build, dist = ROOT / 'build', ROOT / 'dist'

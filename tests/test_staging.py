@@ -36,9 +36,11 @@ class StagingTests(unittest.TestCase):
                  patch.object(build, 'list_files', return_value=[]), \
                  patch.object(build, 'write_launcher', side_effect=launcher), \
                  patch.object(build, 'verify_runtime_sources'), \
+                 patch.object(build, 'verify_sources') as verify_sources, \
                  patch.object(build.subprocess, 'run', return_value=SimpleNamespace(stdout='Potion 0.1.2\n')), \
                  patch.object(sys, 'argv', ['build', '--stage-only']):
                 build.main()
+                verify_sources.assert_called_once_with(root)
             self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
             self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.1\n')
             self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')

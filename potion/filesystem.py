@@ -1,5 +1,9 @@
-"""VDI向けの存在確認。Pythonのexists/statには依存しない。"""
+"""共有先はPython、ローカル先はVDI向けPowerShellで操作する。"""
 
+import ctypes
+import fnmatch
+import stat
+import tempfile
 import json
 import os
 import subprocess
@@ -90,8 +94,30 @@ def _request(payload):
         raise FileCheckError("PowerShellでファイルを操作できません。保存先とPowerShellの利用可否を管理担当者にご確認ください。") from exc
 
 
+def is_shared(path):
+    """UNCと割当済みネットワークドライブだけを共有先とする。"""
+    anchor = Path(path).absolute().anchor
+    get_type = ctypes.windll.kernel32.GetDriveTypeW
+    get_type.argtypes = [ctypes.c_wchar_p]
+    get_type.restype = ctypes.c_uint
+    return get_type(anchor) == 4
+
+
+def _inspect(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return dict(exists=False, file=False, length=0, reparse=False)
+    return dict(exists=True, file=stat.S_ISREG(info.st_mode),
+                length=info.st_size if stat.S_ISREG(info.st_mode) else 0,
+                reparse=bool(getattr(info, 'st_file_attributes', 0) & 1024))
+
+
 def inspect_paths(paths):
-    return _request({"mode": "inspect", "paths": [str(path) for path in paths]})
+    paths = list(paths)
+    shared = [is_shared(path) for path in paths]
+    local = iter(_request({"mode": "inspect", "paths": [str(p) for p, remote in zip(paths, shared) if not remote]}) if not all(shared) else [])
+    return [_inspect(p) if remote else next(local) for p, remote in zip(paths, shared)]
 
 
 def inspect_path(path):
@@ -99,30 +125,81 @@ def inspect_path(path):
 
 
 def ensure_directories(paths):
-    _request({"mode": "ensure", "paths": [str(path) for path in paths]})
+    local = []
+    for path in paths:
+        if is_shared(path):
+            Path(path).mkdir(parents=True, exist_ok=True)
+            if _inspect(path)['reparse']:
+                raise FileCheckError('リンク先のフォルダーは使用できません。')
+        else:
+            local.append(str(path))
+    if local:
+        _request({"mode": "ensure", "paths": local})
 
 
 def list_files(folder, pattern):
+    if is_shared(folder):
+        try:
+            with os.scandir(folder) as entries:
+                result = []
+                for entry in entries:
+                    if fnmatch.fnmatch(entry.name, pattern):
+                        info = _inspect(entry.path)
+                        if info['file']:
+                            result.append(dict(name=entry.name, **info))
+                return result
+        except FileNotFoundError:
+            return []
     return _request({"mode": "list", "path": str(folder), "filter": pattern})
 
 
 def list_names(folder, pattern):
+    if is_shared(folder):
+        return [{"name": item["name"]} for item in list_files(folder, pattern)]
     return _request({"mode": "names", "path": str(folder), "filter": pattern})
 
 
 def write_file(path, data):
+    if is_shared(path):
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=Path(path).parent, prefix='.potion-', suffix='.tmp', delete=False) as stream:
+                temporary = stream.name
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if temporary:
+                Path(temporary).unlink(missing_ok=True)
+        return
     import base64
     _request({'mode': 'write', 'path': str(path), 'data': base64.b64encode(data).decode('ascii')})
 
 
 def move_file(path, target):
+    if is_shared(path) and is_shared(target):
+        os.rename(path, target)
+        return
     _request({'mode': 'move', 'path': str(path), 'target': str(target)})
 
 
 def remove_file(path):
+    if is_shared(path):
+        Path(path).unlink(missing_ok=True)
+        return
     _request({'mode': 'remove', 'path': str(path)})
 
 
 def read_file(path):
+    if is_shared(path):
+        info = _inspect(path)
+        if not info['file'] or info['reparse'] or info['length'] > 50331648:
+            raise FileCheckError('読み込めないファイルです。')
+        with Path(path).open('rb') as stream:
+            data = stream.read(50331649)
+        if len(data) > 50331648:
+            raise FileCheckError('ファイルが大きすぎます。')
+        return data
     import base64
     return base64.b64decode(_request({'mode':'read', 'path':str(path)})[0]['data'], validate=True)

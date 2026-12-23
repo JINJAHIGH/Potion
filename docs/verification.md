@@ -208,3 +208,13 @@ Windows 11 x64、Python 3.12.10、Microsoft Edge 159.0.4402.72。個人のノー
 
 
 配布EXEを `--data-dir build/smoke17`（専用試験先、通常のEdgeアプリ起動）で実行し、ウィンドウ一覧に「配布EXE 0.1.17 確認 — Potion」が現れることを確認しました。実画面の取得はcomputer-useと代替のCUA接続の両方で `could not capture accessibility state for browser window` が発生しました。そのため、このEXEの実画面での追記・保存・通常終了・再起動後の復元、標準印刷ダイアログの目視確認は未実施です。ソースを使う隔離Edge試験・配布EXE内の変換試験と区別します。
+
+## 0.1.18（2026-12-23）
+
+共有先とWindowsが判定するUNC・ネットワークドライブの存在確認、一覧、読込み、保存、移動、削除をPythonへ変更。ローカル・判定不能な先は従来のPowerShellを維持する。共有先保存は同一フォルダー内の一時ファイルをflush/fsync後に置換する。競合検査・バックアップ・復旧処理は維持。実共有先での通信断や同時更新を完全に防ぐ保証はない。
+
+- Windows / Python 3.12.10で、全件試験76件成功（188.506秒）。その後追加した判定・読込境界を含む専用試験7件も成功（0.122秒）。共有経路は一時ローカル領域と判定の模擬で試験し、PowerShellが呼ばれないこと、保存復元・競合・置換失敗時の原本維持・一時ファイル掃除・移動時の上書き拒否を確認。
+- `-FullTests -BrowserTests` ビルドはPython試験成功後、Edgeのセッション作成時に `SessionNotCreatedException: Chrome instance exited` で失敗。画面試験は成功扱いにしない。
+- 続けて通常の開発用ビルドが成功（59.4秒）。EXE・ランチャー・ZIPを生成し、ルートから `dist/Potion.exe --version` が `Potion 0.1.18` と確認。このビルド内では全件試験・EXE変換試験・画面試験を省略（全件試験は上記で別途実施）。
+- `dist/Potion.exe --data-dir build/smoke18` で通常のEdgeアプリを起動。事前作成した試験文書の「配布EXE 0.1.18 確認 — Potion」ウィンドウを確認。computer-useの画面取得は再取得を含む2回とも `could not capture accessibility state for browser window` で失敗。実画面で編集→保存→終了→再起動→復元は未検証。
+- 会社VDI・実共有フォルダー（UNC/割当ドライブ）・実通信断・実IME・実共有先の速度改善は未検証。

@@ -25,10 +25,10 @@ def main():
    driver=webdriver.Edge(options=options);wait=WebDriverWait(driver,30)
    driver.get(server.origin+'/#'+server.token)
    js=driver.execute_script
-   wait.until(lambda d:d.find_element(By.ID,'status').text=='保存済み')
+   wait.until(lambda d:d.find_element(By.ID,'status').text=='未入力')
    assert not driver.find_elements(By.ID,'storage')
    assert 'MY WORKSPACE' not in driver.find_element(By.TAG_NAME,'body').text
-   assert 'Power ver ●OTION' in driver.find_element(By.TAG_NAME,'body').text
+   assert driver.find_element(By.ID,'version').text.startswith('0.1.')
    js("noteEditor.commands.insertContent('日本語テスト');")
    wait.until(lambda d:d.find_element(By.ID,'status').text=='保存済み')
    driver.refresh();wait.until(lambda d:'日本語テスト' in d.find_element(By.ID,'editor').text)
@@ -89,6 +89,7 @@ def main():
    def fail(*args,**kwargs):raise OSError('模擬保存失敗')
    store.save=fail
    driver.find_element(By.ID,'new-tab').click()
+   js("noteEditor.commands.insertContent('初回入力の保存失敗')")
    wait.until(lambda d:d.find_element(By.ID,'status').text=='保存できていません')
    js("noteEditor.commands.insertContent('失敗後も保持する本文')")
    store.save=original

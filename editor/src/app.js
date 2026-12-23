@@ -1,3 +1,4 @@
+import {tabWindows} from './tab-windows.js'
 import './editor.js'
 import {showSettings,applyAppearance} from './settings.js'
 import {Autosave,saveTransport} from './autosave.js'
@@ -7,12 +8,14 @@ import {createTree} from './tree.js'
 import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 
 const byId=id=>document.getElementById(id)
+const launchParams=new URLSearchParams(location.search),launch={id:launchParams.get('page'),source:launchParams.get('source'),nonce:launchParams.get('transfer')}
+const detachedWindow=!!launch.nonce
 setupIcons();setupFormatTooltips()
 const token=location.hash.slice(1)||sessionStorage.getItem('potion-token')
 if(token) sessionStorage.setItem('potion-token',token)
 history.replaceState(null,'','/')
 const client=crypto.randomUUID(), tabs=new Map(),closingTabs=new Map()
-let sidebar,creationTail=Promise.resolve(),openSequence=0,deleting=false
+let windows;let sidebar,creationTail=Promise.resolve(),openSequence=0,deleting=false
 let lastExport=null,fileBusy=0,deletingIds=new Set()
 let tree,current=null,pages=[],root='',active=true,closing=false,restoring=true,importBusy=0,navigation=Promise.resolve()
 let preferences={recentEmoji:[],sidebarPinned:true,sidebarWidth:236,tabs:[],activeTab:'',dark:false}, preferencesReady=true
@@ -33,19 +36,24 @@ function notice(text,error=false) {
 }
 function report(error) { notice(error.message,true) }
 function updateState(tab) {
+  if(tab.error&&!tab.revision){pages=pages.filter(p=>p.id!==tab.id);renderPages()}
   renderTabs();renderUpdated()
   if(tab.id!==current) return
-  const text=tab.error?'保存できていません':tab.saving?'保存中…':autosave.dirty(tab)?'未保存の変更':'保存済み'
+  const text=tab.transient?'未入力':tab.error?'保存できていません':tab.saving?'保存中…':autosave.dirty(tab)?'未保存の変更':'保存済み'
   byId('status').textContent=restoring?'読み込み中…':text
   if(tab.error) notice(tab.error.message+' 編集内容は残っています。再試行するか、別ページに保護してください。',true)
 }
+let mutationTail=Promise.resolve(),deleteTail=Promise.resolve()
+const titleCache=new Map()
+function enqueueMutation(action){const task=mutationTail.catch(()=>{}).then(action);mutationTail=task.catch(()=>{});return task}
 const workerSend=saveTransport(token,client)
-const send=value=>(tabs.get(value.id)||closingTabs.get(value.id))?.protected?foreground(()=>api('save',value),'暗号化して保存しています'):workerSend(value)
+const send=value=>enqueueMutation(()=>(tabs.get(value.id)||closingTabs.get(value.id))?.protected?api('save',value):workerSend(value))
 send.forget=workerSend.forget
 const autosave=new Autosave(id=>Note.snapshotFor(id),send,updateState)
-function hasUnsaved() { return [...tabs.values(),...closingTabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0||fileBusy>0||tree?.busy||!!document.querySelector('.diagram-dialog[data-dirty="true"]') }
+function hasUnsaved() { return [...tabs.values(),...closingTabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0||fileBusy>0||tree?.busy||windows?.busy||!!document.querySelector('.diagram-dialog[data-dirty="true"]') }
 
 function applySettings(value) {
+  autosave.enabled=value.autoSave!==false;byId('auto-save').checked=autosave.enabled
   applyAppearance(value);sidebar?.apply(value);renderRecent()
   autosave.idle=value.saveIdle||1500;autosave.interval=value.saveInterval||10000
   for(const tab of tabs.values())autosave.schedule(tab)
@@ -63,9 +71,9 @@ async function flushPreferences() {
   preferenceTail=preferenceTail.catch(()=>{}).then(()=>api('preferences',{patch}))
   return preferenceTail
 }
-function rememberTabs() { if(!restoring)queuePreferences({tabs:[...tabs.values()].filter(t=>!t.loading).map(t=>t.id),activeTab:current||''}) }
+function rememberTabs() { if(!restoring&&!detachedWindow)queuePreferences({tabs:[...tabs.values()].filter(t=>!t.loading&&t.revision&&!t.deleting).map(t=>t.id),activeTab:current||''}) }
 function titleFor(id) {
-  const raw=key=>Note.tabInfo(key).title||pages.find(p=>p.id===key)?.title||'無題'
+  const raw=key=>Note.tabInfo(key).title||titleCache.get(key)?.title||pages.find(p=>p.id===key)?.title||'無題'
   if(raw(id)!=='無題')return raw(id)
   const used=new Set(pages.map(p=>raw(p.id)));let n=1
   for(const page of pages.filter(p=>raw(p.id)==='無題')){while(used.has('無題'+n))n++;if(page.id===id)return '無題'+n;used.add('無題'+n++)}
@@ -102,7 +110,7 @@ for(const [button,key] of [['recent-label','recentCollapsed'],['pages-label','pa
 function renderTabs() {
   const list=byId('tabs'); list.replaceChildren()
   const count=[...tabs.values()].filter(t=>!t.deleting).length
-  list.style.gridTemplateColumns=`repeat(${Math.max(1,Math.floor(list.clientWidth/160),Math.ceil(count/5))},minmax(160px,1fr))`
+  list.style.gridTemplateColumns=`repeat(${Math.max(1,Math.floor((list.clientWidth+3)/163),Math.ceil(count/5))},minmax(0,1fr))`
   for(const tab of tabs.values()) {
     if(tab.deleting)continue
     const item=document.createElement('div'); item.className='document-tab'; item.dataset.id=tab.id
@@ -117,7 +125,7 @@ function renderTabs() {
     state.title=tab.error?'保存に失敗':tab.saving?'保存中':autosave.dirty(tab)?'未保存の変更':''
     const close=document.createElement('button'); close.className='tab-close'; close.append(icon('close'));close.setAttribute('aria-label',titleFor(tab.id)+'のタブを閉じる')
     close.onclick=()=>requestClose(tab.id); item.onauxclick=e=>{if(e.button===1){e.preventDefault();requestClose(tab.id)}}
-    item.append(button,state,close);list.append(item)
+    item.classList.toggle('tab-moving',!!tab.moving);windows?.bind(item,tab.id);item.append(button,state,close);list.append(item)
   }
   byId('paper').setAttribute('aria-labelledby',current?'tab-'+current:'')
 }
@@ -148,9 +156,9 @@ function renderRecoveries(info){
     recovery.append(button)
   }
 }
-function checkCapacity() { const columns=Math.max(1,Math.floor(byId('tabs').clientWidth/160));if([...tabs.values()].filter(t=>!t.deleting).length>=Math.min(100,columns*5)) throw Error('タブは5行までです。タブを閉じてから開いてください。') }
+function checkCapacity() { const columns=Math.max(1,Math.floor((byId('tabs').clientWidth+3)/163));if([...tabs.values()].filter(t=>!t.deleting).length>=Math.min(100,columns*5)) throw Error('タブは5行までです。タブを閉じてから開いてください。') }
 function navigate(action,propagate=false) {
-  if(closing||restoring||deleting) return
+  if(closing||restoring) return
   navigation=navigation.catch(()=>{}).then(()=>{
     if(importBusy || window.noteEditor.view.composing) throw Error('画像の取込や文字の変換を終えてから切り替えてください。')
     return action()
@@ -159,17 +167,30 @@ function navigate(action,propagate=false) {
 }
 function requestOpen(id){
   if(deletingIds.has(id))return
-  if(closing||restoring||deleting)return
+  if(closing||restoring)return
   if(importBusy||window.noteEditor.view.composing){report(Error('取込や文字の変換を終えてから切り替えてください。'));return}
   const task=openPage(id).catch(report)
   navigation=Promise.all([navigation.catch(()=>{}),task]).then(()=>{})
   return task
 }
+function isEmptyPage(tab){
+  if(!tab||tab.loading||tab.deleting)return false
+  const doc=Note.snapshotFor(tab.id).document
+  const meaningful=node=>!!node.text?.trim()||['image','horizontalRule','tableOfContents','table'].includes(node.type)||(node.content||[]).some(meaningful)
+  return !doc.attrs?.icon&&!meaningful(doc)
+}
+function leavePage(tab){
+  if(tab.deleting)return
+  titleCache.set(tab.id,Note.tabInfo(tab.id))
+  if(isEmptyPage(tab))queueMicrotask(()=>deletePage({id:tab.id,kind:'page'},true).catch(report))
+  else if(autosave.enabled)autosave.save(tab).catch(()=>{})
+}
+byId('auto-save').onchange=()=>{autosave.enabled=byId('auto-save').checked;queuePreferences({autoSave:autosave.enabled});for(const tab of tabs.values())autosave.schedule(tab)}
 function activate(id) {
   openSequence++
-  if(!tabs.has(id)||current===id) return
+  if(!tabs.has(id)||tabs.get(id).deleting||current===id) return
   const previous=tabs.get(current)
-  if(previous&&!previous.loading) autosave.save(previous).catch(()=>{})
+  if(previous&&!previous.loading)leavePage(previous)
   if(!tabs.get(id).loading)Note.openTab(id);current=id;loadingState()
   renderPages();updateState(tabs.get(id));notice('')
   if(tabs.get(id).error) updateState(tabs.get(id))
@@ -204,6 +225,7 @@ async function openPage(id,background=false) {
   if(closingTabs.has(id)){tabs.set(id,closingTabs.get(id));closingTabs.delete(id);activate(id);return}
   if(tabs.has(id)){if(!background)activate(id);return}
   checkCapacity();const previous=current
+  if(!background&&tabs.get(previous)&&!tabs.get(previous).loading)leavePage(tabs.get(previous))
   const tab={id,loading:true,change:0,committed:0,error:null,metadata:{}}
   tabs.set(id,tab);if(!background){current=id;openSequence++;loadingState()}renderTabs()
   try{
@@ -224,35 +246,38 @@ async function newPage(parent=tree?.parent,snapshot=null,copy=true) {
   openSequence++
   checkCapacity()
   const id=crypto.randomUUID().replaceAll('-',''),previous=tabs.get(current)
-  if(previous&&!previous.loading)autosave.save(previous).catch(()=>{})
+  if(previous&&!previous.loading)leavePage(previous)
   const used=new Set(pages.map(p=>titleFor(p.id)));let suffix=1;while(used.has('無題'+suffix))suffix++
-  const document=snapshot?structuredClone(snapshot.document):{type:'doc',content:[{type:'pageTitle',content:[{type:'text',text:'無題'+suffix}]},{type:'paragraph'}]}
+  const document=snapshot?structuredClone(snapshot.document):{type:'doc',content:[{type:'pageTitle'},{type:'paragraph'}]}
   if(snapshot&&copy){const title=document.content[0];const base=title.content?.map(n=>n.text||'').join('')||'無題';let name=base+' のコピー',n=2;while(used.has(name))name=base+' のコピー '+n++;title.content=[{type:'text',text:name}]}
   Note.openTab(id,{document,assets:snapshot?.assets||{},previews:snapshot?.previews||{},revision:null})
-  const tab={id,revision:null,metadata:{},change:1,committed:0,dirtySince:Date.now(),error:null,pending:null,saving:false}
+  const tab={id,revision:null,metadata:{},change:snapshot?1:0,committed:0,transient:!snapshot,dirtySince:snapshot?Date.now():0,error:null,pending:null,saving:false}
   tabs.set(id,tab);current=id;loadingState();pages.push({id,title:titleFor(id),parent});rememberPage(id);renderPages();updateState(tab);rememberTabs();window.noteEditor.commands.focus('start')
-  tab.afterSave=()=>{
+  tab.afterSave=async()=>{
+    rememberTabs();await flushPreferences()
     if(!pages.some(p=>p.id===id))pages.push({id,title:titleFor(id),parent})
     if(tab.placing||tab.placed)return
     tab.placing=true
     creationTail=creationTail.catch(()=>{}).then(async()=>{await tree?.place(id,parent);tab.placed=true;await refreshPages()}).catch(report).finally(()=>{tab.placing=false})
   }
-  autosave.save(tab).catch(error=>{pages=pages.filter(p=>p.id!==id);renderPages();report(Error('作成できなかったため一覧を戻しました。入力内容は未保存のタブに残しています。'+error.message))})
+  if(snapshot)autosave.save(tab).catch(error=>{pages=pages.filter(p=>p.id!==id);renderPages();report(Error('作成できなかったため一覧を戻しました。入力内容は未保存のタブに残しています。'+error.message))})
 }
 function requestClose(id){
-  if(closing||restoring||fileBusy||importBusy||window.noteEditor.view.composing)return
+  if(closing||restoring||importBusy||window.noteEditor.view.composing)return
   closeTab(id).catch(report)
 }
 async function closeTab(id) {
-  const tab=tabs.get(id);if(!tab)return
+  const tab=tabs.get(id);if(!tab||tab.deleting||tab.moving)return
+  if(isEmptyPage(tab)){return deletePage({id,kind:'page'},true)}
+  titleCache.set(id,Note.tabInfo(id))
   if(tab.protected){
     Note.setTabsEditable([id],false)
     try{await foreground(async()=>{await autosave.flush(tab);await api('lock',{id})},'保護ページを保存して閉じています')}
     catch(error){Note.setTabsEditable([id],true);throw error}
   }
-  if(tab.loading){tabs.delete(id);if(current===id){current=null;const next=[...tabs.keys()][0];if(next)activate(next);else await newPage()}loadingState();renderTabs();return}
+  if(tab.loading){tabs.delete(id);if(current===id){current=null;const next=[...tabs.values()].find(t=>!t.deleting)?.id;if(next)activate(next);else await newPage()}loadingState();renderTabs();return}
   tabs.delete(id);closingTabs.set(id,tab)
-  if(current===id){current=null;const next=[...tabs.keys()][0];if(next)activate(next);else await newPage()}
+  if(current===id){current=null;const next=[...tabs.values()].find(t=>!t.deleting)?.id;if(next)activate(next);else await newPage()}
   rememberTabs();renderTabs();renderPages()
   autosave.flush(tab).then(()=>{
     if(closingTabs.get(id)!==tab)return
@@ -264,7 +289,7 @@ async function closeTab(id) {
 }
 addEventListener('potion-change',()=>{
   const tab=tabs.get(current);if(!tab||tab.loading||!active)return
-  autosave.changed(tab)
+  tab.transient=false;autosave.changed(tab);titleCache.set(tab.id,Note.tabInfo(tab.id))
   const page=pages.find(p=>p.id===current);if(page){const oldIcon=page.icon;page.title=titleFor(current);page.icon=Note.tabInfo(current).icon;if(oldIcon!==page.icon)renderPages()}
   // 入力ごとの全文比較・画像のJSON化・一覧全体の作り直しは行わない。
   renderRecent();const row=byId('pages').querySelector(`[data-id="${current}"] .tree-label`);if(row)row.textContent=titleFor(current)
@@ -364,11 +389,11 @@ async function heartbeat() {
     if(result.exit && exitRequest!==result.exit){
       exitRequest=result.exit
       try {
-        if(document.querySelector('.diagram-dialog[data-dirty="true"]'))throw Error('編集中の図を確定するかキャンセルしてから終了してください。')
-        if(fileBusy||importBusy||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
+        if(document.querySelector('.diagram-dialog[data-dirty="true"]'))throw Error('図の編集ポップアップを閉じてから終了してください。')
+        if(fileBusy||importBusy||windows?.busy||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
         closing=true;await navigation;window.noteEditor.setEditable(false,false)
         for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading)await autosave.flush(tab)
-        await creationTail;await tree.settled();await flushPreferences();await api('exit-ready',{request:exitRequest})
+        await deleteTail;await mutationTail;await creationTail;await tree.settled();await flushPreferences();await api('exit-ready',{request:exitRequest})
         byId('status').textContent='終了しました';notice('保存して終了しました。このウィンドウは閉じてかまいません。')
         active=false;window.close()
       } catch(error){
@@ -381,28 +406,31 @@ async function heartbeat() {
 }
 addEventListener('pageshow',()=>{active=true;heartbeat()});setInterval(heartbeat,3000)
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')heartbeat()})
-async function deletePage(node){
-  if(deletingIds.size)throw Error('削除処理の完了を待ってから操作してください。')
+async function deletePage(node,automatic=false){
+  if(deletingIds.has(node.id))return
+  if(tree.descendants(node.id).some(id=>tabs.get(id)?.moving))throw Error('タブの移動が完了してから削除してください。')
   const affected=tree.descendants(node.id),name=node.kind==='folder'?node.name:titleFor(node.id)
-  if(!confirm(`「${name}」を削除しますか？${node.kind==='folder'?'配下のページも削除されます。':''}`))return
+  if(!automatic&&!confirm(`「${name}」を削除しますか？${node.kind==='folder'?'配下のページも削除されます。':''}`))return
   const previous=current,affectedTabs=[...tabs.values()].filter(t=>affected.includes(t.id))
-  for(const tab of affectedTabs)if(tab.protected)await autosave.flush(tab)
-  deletingIds=new Set(affected)
+  for(const id of affected)deletingIds.add(id)
   for(const tab of affectedTabs)tab.deleting=true
   Note.setTabsEditable(affectedTabs.map(t=>t.id),false);tree.hide(affected);fileBusy++
   if(affected.includes(current)){current=null;const next=[...tabs.values()].find(t=>!t.deleting);if(next)activate(next.id);else await newPage(null)}
   renderTabs();renderRecent()
   const run=async()=>{
+    let deleted=false
     try{
-      for(const tab of affectedTabs)if(!tab.loading)await autosave.flush(tab)
+      for(const tab of affectedTabs)if(!tab.loading&&!tab.transient)await autosave.flush(tab)
       await creationTail;await tree.settled()
-      const plan=await api('delete-plan',{id:node.id});if(plan.nodes.some(id=>!affected.includes(id)))throw Error('削除対象が変更されました。もう一度確認してください。');const result=await api('delete',plan)
+      const unsaved=affectedTabs.length===1&&affectedTabs[0].transient&&!affectedTabs[0].revision
+      const result=unsaved?{deleted:affected}:await enqueueMutation(async()=>{const plan=await api('delete-plan',{id:node.id});if(plan.nodes.some(id=>!affected.includes(id)))throw Error('削除対象が変更されました。もう一度確認してください。');return api('delete',plan)})
+      deleted=true
       for(const id of result.deleted){const tab=tabs.get(id);if(tab){autosave.forget(tab);tabs.delete(id);Note.closeTab(id)}}
-      pages=pages.filter(p=>!result.deleted.includes(p.id));queuePreferences({recentPages:(preferences.recentPages||[]).filter(id=>!result.deleted.includes(id))})
+      for(const id of result.deleted)titleCache.delete(id);pages=pages.filter(p=>!result.deleted.includes(p.id));queuePreferences({recentPages:(preferences.recentPages||[]).filter(id=>!result.deleted.includes(id))})
       await refreshPages();rememberTabs()
-    }catch(error){for(const tab of affectedTabs)tab.deleting=false;Note.setTabsEditable(affectedTabs.map(t=>t.id),true);if(tabs.has(previous))activate(previous);report(Error('削除できなかったため表示を戻しました。'+error.message))}
-    finally{deletingIds.clear();tree.show();fileBusy--;renderTabs();renderPages()}
-  };run()
+    }catch(error){if(deleted){report(Error('削除は完了しましたが一覧を更新できません。'+error.message));return}for(const tab of affectedTabs)tab.deleting=false;Note.setTabsEditable(affectedTabs.map(t=>t.id),true);if(tabs.has(previous))activate(previous);report(Error('削除できなかったため表示を戻しました。'+error.message))}
+    finally{for(const id of affected)deletingIds.delete(id);tree.show(affected);fileBusy--;renderTabs();renderPages()}
+  };deleteTail=deleteTail.catch(()=>{}).then(run)
 }
 async function start(){
   window.noteEditor.setEditable(false)
@@ -415,11 +443,13 @@ async function start(){
   const info=await listing;pages=info.pages;root=info.root;byId('version').textContent=info.version;renderPages()
   const startupSequence=openSequence;restoring=false
   await tree.refresh();renderPages()
-  const restore=(preferences.restoreTabs===false?[]:preferences.tabs||[]).filter(id=>pages.some(p=>p.id===id&&!p.invalid)),selected=preferences.activeTab
+  const restore=(detachedWindow||preferences.restoreTabs===false?[]:preferences.tabs||[]).filter(id=>pages.some(p=>p.id===id&&!p.invalid)),selected=preferences.activeTab
   restoring=false
   const initial=restore.includes(selected)?selected:restore[0]||pages.find(p=>!p.invalid)?.id
   // 一覧を表示した直後から、クリックされたページを通常の読込みキューへ入れる。
-  if(openSequence===startupSequence)await navigate(()=>initial?openPage(initial):newPage());else await navigation
+  windows=tabWindows({client,token,launch,tabs,current:()=>current,flush:tab=>autosave.flush(tab),empty:isEmptyPage,open:id=>openPage(id),create:()=>newPage(null),close:id=>closeTab(id),freeze:(id,locked)=>Note.setTabsEditable([id],!locked),report,notice,render:renderTabs})
+  if(detachedWindow){await newPage(null);windows.start()}
+  else if(openSequence===startupSequence)await navigate(()=>initial?openPage(initial):newPage());else await navigation
   rememberTabs();if(current)updateState(tabs.get(current))
   if(settingsError)notice('画面設定は読み込めませんでした。元の設定ファイルは残しています。')
   for(const id of restore)if(!tabs.has(id)&&tabs.size<100){await navigation;try{await openPage(id,true)}catch(error){report(error)}}

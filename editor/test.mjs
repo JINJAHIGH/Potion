@@ -20,7 +20,7 @@ try {
   await page.route('**/*',route=>{if(!route.request().url().startsWith('http://127.0.0.1:') && !route.request().url().startsWith('data:')) {external.push(route.request().url());route.abort()} else route.continue()})
   await page.goto(session.url)
   const waitSaved = () => page.waitForFunction(()=>document.getElementById('status').textContent==='保存済み')
-  await waitSaved()
+  await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
   console.log('initial page ready')
   await page.locator('.page-title').click()
   await page.keyboard.insertText('検証ノート')

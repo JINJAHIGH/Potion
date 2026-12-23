@@ -1,4 +1,4 @@
-import {v0 as Node} from './vendor.js'
+import {v0 as Node,Plugin} from './vendor.js'
 
 export function outline(editor){
   const result=[]
@@ -8,7 +8,8 @@ export function outline(editor){
 function jump(editor,item){
   const target=editor.view.nodeDOM(item.pos)
   for(let parent=target?.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true
-  editor.commands.focus();editor.commands.setTextSelection(item.pos+1)
+  editor.commands.setTextSelection(item.pos+1)
+  target?.classList.remove('toc-target');requestAnimationFrame(()=>target?.classList.add('toc-target'));setTimeout(()=>target?.classList.remove('toc-target'),1800)
   target?.scrollIntoView({block:'start',behavior:document.body.classList.contains('no-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
 }
 function links(editor,items,mini=false){
@@ -27,7 +28,14 @@ export function refreshOutline(editor){
   bar.hidden=items.length<2;bar.replaceChildren(links(editor,items,true))
 }
 export const TableOfContents=Node.create({
-  name:'tableOfContents',group:'block',atom:true,draggable:true,
+  name:'tableOfContents',group:'block',atom:true,draggable:false,
+  addProseMirrorPlugins(){return [new Plugin({appendTransaction(transactions,oldState,state){
+    if(!transactions.some(tr=>tr.docChanged))return null
+    const found=[];state.doc.descendants((node,pos)=>{if(node.type.name==='tableOfContents')found.push({node,pos})})
+    if(!found.length||found.length===1&&found[0].pos===state.doc.firstChild.nodeSize)return null
+    const tr=state.tr;for(const item of found.slice().reverse())tr.delete(item.pos,item.pos+item.node.nodeSize)
+    tr.insert(tr.doc.firstChild.nodeSize,found[0].node);return tr
+  }})]},
   parseHTML:()=>[{tag:'nav[data-potion-toc]'}],renderHTML:()=>['nav',{'data-potion-toc':''}],
   addNodeView(){return ({editor})=>{
     const dom=document.createElement('nav');dom.className='toc-block';dom.contentEditable='false';dom.setAttribute('aria-label','目次')

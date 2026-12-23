@@ -82,3 +82,6 @@ export {faCheck as v80} from '@fortawesome/free-solid-svg-icons'
 export {Mark} from '@tiptap/core'
 export {faScissors,faPaste,faBold,faItalic,faUnderline,faStrikethrough} from '@fortawesome/free-solid-svg-icons'
 export {faCubes,faHighlighter,faEye} from '@fortawesome/free-solid-svg-icons'
+
+export {Plugin} from '@tiptap/pm/state'
+export {default as markdownSyntax} from 'highlight.js/lib/languages/markdown'

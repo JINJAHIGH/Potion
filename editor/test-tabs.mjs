@@ -14,7 +14,7 @@ try{
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
   await page.goto(session.url)
   const saved=()=>page.waitForFunction(()=>document.getElementById('status').textContent==='保存済み')
-  await saved()
+  await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
   await page.locator('.page-title').click();await page.keyboard.insertText('タブA');await page.keyboard.press('Enter');await page.keyboard.insertText('最初の本文')
   await saved()
   const first=await page.locator('.document-tab').getAttribute('data-id')

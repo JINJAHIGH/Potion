@@ -168,9 +168,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.guard():
             self.send(403, {"error": "この接続は許可されていません。"})
             return
-        name = "index.html" if self.path == "/" else self.path.removeprefix("/")
+        name = "index.html" if self.path == "/" or self.path.startswith("/?") else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
-        if name not in {"toc.js", "diagrams.js", "diagram-editor.js", "mermaid.js", "index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
+        if name not in {"tab-windows.js", "diagram-catalog.js", "toc.js", "diagrams.js", "diagram-editor.js", "mermaid.js", "index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
             self.send(404, {"error": "見つかりません。"})
             return
         path = WEB_ROOT / name

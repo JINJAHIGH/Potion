@@ -2,7 +2,7 @@
 export class Autosave {
   constructor(snapshot, send, notify, {idle=1500, interval=10000}={}) {
     Object.assign(this,{snapshot,send,notify,idle,interval})
-    this.tail=Promise.resolve()
+    this.tail=Promise.resolve();this.enabled=true
   }
   dirty(tab) { return tab.change !== tab.committed }
   changed(tab) {
@@ -13,14 +13,14 @@ export class Autosave {
   }
   schedule(tab) {
     clearTimeout(tab.timer)
-    if(tab.closed || tab.error || !this.dirty(tab)) return
+    if(!this.enabled || tab.transient || tab.deleting || tab.closed || tab.error || !this.dirty(tab)) return
     const delay=Math.max(0,Math.min(this.idle,tab.dirtySince+this.interval-Date.now()))
     tab.timer=setTimeout(()=>this.save(tab).catch(()=>{}),delay)
   }
   save(tab, retry=false) {
     clearTimeout(tab.timer)
     if(tab.pending) return tab.pending
-    if(tab.closed || !this.dirty(tab) || (tab.error && !retry)) return Promise.resolve()
+    if(tab.transient || tab.closed || !this.dirty(tab) || (tab.error && !retry)) return Promise.resolve()
     const run=async()=>{
       if(tab.closed || !this.dirty(tab)) return
       const value=this.snapshot(tab.id)
@@ -29,7 +29,7 @@ export class Autosave {
       tab.saving=true; this.notify(tab)
       const result=await this.send({...value,id:tab.id,revision:tab.revision})
       tab.revision=result.revision; tab.metadata=result.metadata||tab.metadata;tab.committed=change; tab.error=null
-      tab.afterSave?.()
+      await tab.afterSave?.()
       tab.dirtySince=this.dirty(tab)?Date.now():0
     }
     const task=this.tail.catch(()=>{}).then(run)

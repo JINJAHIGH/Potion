@@ -8,7 +8,7 @@ let browser
 try {
   const [data]=await once(child.stdout,'data'),session=JSON.parse(data)
   browser=await chromium.launch({channel:'msedge',headless:true});const page=await browser.newPage()
-  await page.goto(session.url);await page.waitForFunction(()=>document.getElementById('status').textContent==='保存済み')
+  await page.goto(session.url);await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
   await page.locator('#add-icon').click();await page.locator('.emoji-grid button').first().waitFor()
   const count=await page.locator('.emoji-grid button').count()
   console.log('Emoji buttons mounted:',count)

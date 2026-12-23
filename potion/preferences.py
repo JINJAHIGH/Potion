@@ -6,7 +6,7 @@ from .filesystem import inspect_path, read_file
 from .storage import atomic_write
 
 DEFAULTS = {'recentCollapsed':False, 'pagesCollapsed':False, 'recentPages': [], 'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
-SETTINGS = {'recentPageCount': 5, 'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
+SETTINGS = {'autoSave': True, 'recentPageCount': 5, 'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
             'openExport': 'none', 'theme': 'light', 'accent': '#7952dc',
             'animations': True, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
             'textFont': 'sans', 'season': 'none'}
@@ -17,7 +17,7 @@ def validate(values):
     if not isinstance(values, dict) or set(values) - DEFAULTS.keys():
         raise ValueError('画面設定の形式が不明です。元の設定ファイルを残しています。')
     for key, value in values.items():
-        if key in ('restoreTabs', 'animations', 'closeToTray', 'launchAnimation', 'autoUpdate') and type(value) is not bool:
+        if key in ('autoSave', 'restoreTabs', 'animations', 'closeToTray', 'launchAnimation', 'autoUpdate') and type(value) is not bool:
             raise ValueError('設定の値が不正です。')
         ranges = {'recentPageCount': (0, 50), 'saveIdle': (500, 10000), 'saveInterval': (5000, 60000), 'textSize': (12, 24), 'codeSize': (10, 24)}
         if key in ranges and (type(value) is not int or not ranges[key][0] <= value <= ranges[key][1]):

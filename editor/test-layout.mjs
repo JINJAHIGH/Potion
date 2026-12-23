@@ -8,7 +8,7 @@ let browser,page
 try{
  const [data]=await once(child.stdout,'data'),session=JSON.parse(data)
  browser=await chromium.launch({channel:'msedge',headless:true});const context=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width:1280,height:900}});page=await context.newPage();page.setDefaultTimeout(15000)
- const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(session.url);const saved=()=>page.waitForFunction(()=>document.querySelector('#status').textContent==='保存済み');await saved()
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(session.url);const saved=()=>page.waitForFunction(()=>document.querySelector('#status').textContent==='保存済み');await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
  await page.locator('.tiptap p').click();await page.keyboard.insertText('文字');await page.keyboard.press('Control+a');await page.keyboard.press('Control+b');await page.keyboard.press('Control+c')
  const clip=await page.evaluate(async()=>{const [item]=await navigator.clipboard.read();return {text:await (await item.getType('text/plain')).text(),html:await (await item.getType('text/html')).text()}});assert.match(clip.html,/<strong>/);assert.match(clip.text,/\*\*/)
  await page.locator('#image-file').setInputFiles(path.join(root,'assets/potion-purple-48.png'));await page.locator('.image-block img').waitFor();await saved()

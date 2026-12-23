@@ -1,7 +1,7 @@
 import {renderDiagram} from './diagrams.js'
 import {editDiagram} from './diagram-editor.js'
 import {TableOfContents,refreshOutline} from './toc.js'
-import {Mark} from './vendor.js'
+import {Mark,markdownSyntax} from './vendor.js'
 import {clipboardContent,copyContent,copyEvent} from './clipboard.js'
 import {Column,Columns,insertColumns} from './columns.js'
 import {icon as faIcon} from './icons.js'
@@ -32,8 +32,9 @@ const TextColor=Mark.create({name:'textColor',addAttributes(){return {color:{def
 const Highlight=Mark.create({name:'highlight',parseHTML(){return [{tag:'mark'}]},renderHTML(){return ['mark',{style:'background-color:#fff2a8;color:#29231b'},0]}})
 const $ = id => document.getElementById(id)
 const mermaidSyntax=()=>({name:'Mermaid',keywords:{keyword:'graph flowchart subgraph end direction sequenceDiagram participant actor loop alt else opt par and rect classDiagram class stateDiagram state erDiagram gantt pie journey gitGraph mindmap timeline style classDef linkStyle',literal:'TD TB BT LR RL'},contains:[{scope:'comment',begin:/%%/,end:/$/},{scope:'string',begin:/"/,end:/"/},{scope:'operator',begin:/-->|---|==>|-\.->|<-->/},{scope:'number',begin:/\b\d+\b/}]})
-const lowlight = createLowlight({ mermaid:mermaidSyntax, javascript, js: javascript, python, sql, vb: vbnet, json, xml, powershell })
-const languages = { mermaid:'Mermaid', javascript: 'JavaScript', js: 'JavaScript', text: 'プレーンテキスト', vb: 'VBA', sql: 'SQL Server', python: 'Python', json: 'JSON', xml: 'XML', powershell: 'PowerShell' }
+const vbaSyntax=()=>({name:'VBA',case_insensitive:true,keywords:{keyword:'Option Explicit Base Compare Private Public Friend Global Static Dim ReDim Preserve As New Set Let Get Property Sub Function End Exit ByVal ByRef Optional ParamArray If Then Else ElseIf Select Case For Each To Step Next Do While Until Loop With Wend GoTo GoSub Return On Error Resume Call Const Enum Type Declare PtrSafe Lib Alias Implements Nothing Me Not And Or Xor Eqv Imp Mod Is Like Stop Debug Print Open Close Input Output Append Binary Random Read Write Lock Unlock Seek Put Erase RaiseEvent WithEvents Boolean Byte Integer Long LongLong LongPtr Single Double Currency Decimal Date String Object Variant',literal:'True False Empty Null'},contains:[{scope:'comment',begin:/['’]|\bRem\b/,end:/$/},{scope:'string',begin:/"/,end:/"/,contains:[{begin:/""/}]},{scope:'number',begin:/\b(?:&H[0-9a-f]+|\d+(?:\.\d+)?)\b/i}]})
+const lowlight = createLowlight({ markdown:markdownSyntax, mermaid:mermaidSyntax, javascript, js: javascript, python, sql, vb: vbaSyntax, json, xml, powershell })
+const languages = { markdown:'Markdown', mermaid:'Mermaid', javascript: 'JavaScript', js: 'JavaScript', text: 'プレーンテキスト', vb: 'VBA', sql: 'SQL Server', python: 'Python', json: 'JSON', xml: 'XML', powershell: 'PowerShell' }
 let editor, assets = {}, generation = 0, revision = 0, savedJSON = '', loading = false
 let hovered = null, dragBlock = null, dropTarget = null, menuItems = [], menuIndex = 0, menuMode = '', menuQuery = '', slashRange = null, dismissedSlash = null
 let imagePosition = null, toastTimer, currentPath = '', warning = ''
@@ -83,6 +84,7 @@ const NoteImage = Image.extend({
 
 const NoteCode = CodeBlockLowlight.extend({
   addAttributes() { return { ...this.parent?.(), lines: { default: false }, wrap: { default: false } } },
+  addKeyboardShortcuts(){return {...this.parent?.(),'Mod-a':()=>{const {$from}=this.editor.state.selection;if($from.parent.type.name!=='codeBlock')return false;return this.editor.commands.setTextSelection({from:$from.start(),to:$from.end()})}}},
   addNodeView() { return ({ node, getPos, editor: ed }) => {
     let current = node, previewMode=true,rendered='',renderTicket=0,alive=true
     const dom = el('div', 'code-block'), bar = el('div', 'code-bar'), select = el('select'), actions = el('div', 'code-actions'), content = el('div', 'code-content'), numbers = el('div', 'line-numbers'), pre = el('pre'), code = el('code')
@@ -93,16 +95,24 @@ const NoteCode = CodeBlockLowlight.extend({
     actions.append(button('行番号', '行番号を表示', () => commit({ lines: !current.attrs.lines })), button('折り返し', 'コードを折り返す', () => commit({ wrap: !current.attrs.wrap })), button('コピー', 'コードをコピー', () => { navigator.clipboard.writeText(current.textContent).then(()=>toast('コードをコピーしました')).catch(()=>toast('コピーできません。本文を選択してコピーしてください')) }))
     const preview=el('div','mermaid-preview','ビジュアル編集ボタンから図を作成できます。');preview.contentEditable='false'
     const mode=button('','コードモード',()=>{previewMode=!previewMode;refresh()})
-    const visual=button('','ビジュアル編集',()=>{let original=current.textContent;editDiagram(original,async value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])));original=value;await window.Note.flushCurrent?.()})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
+    const visual=button('','ビジュアル編集',()=>{let original=current.textContent;editDiagram(original,async value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])));original=value})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
     mode.className='mermaid-mode';visual.className='mermaid-edit';actions.append(mode,visual)
+    const zoomTools=el('span','preview-zoom');let zoom=1
+    const setZoom=delta=>{zoom=Math.max(.25,Math.min(4,zoom+delta));preview.style.zoom=zoom;zoomLabel.textContent=Math.round(zoom*100)+'%'}
+    const zoomLabel=el('span','','100%');zoomTools.append(button('−','縮小',()=>setZoom(-.25)),zoomLabel,button('+','拡大',()=>setZoom(.25)),button('100%','倍率を戻す',()=>{zoom=1;setZoom(0)}));actions.append(zoomTools)
     bar.append(select, actions); pre.append(code); content.append(numbers, pre); dom.append(bar, content,preview)
-    function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.textContent = current.textContent.split('\n').map((_, i) => i + 1).join('\n'); dom.classList.toggle('wrap', !!current.attrs.wrap)
-      const diagram=current.attrs.language==='mermaid';mode.hidden=visual.hidden=!diagram;content.hidden=diagram&&previewMode;preview.hidden=!diagram||!previewMode
+    function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.replaceChildren(...current.textContent.split('\n').map((line,i)=>{const n=el('div','',i+1);n.dataset.line=line;return n}));dom.dataset.language=current.attrs.language; dom.classList.toggle('wrap', !!current.attrs.wrap)
+      const diagram=current.attrs.language==='mermaid',markdown=current.attrs.language==='markdown',canPreview=diagram||markdown;mode.hidden=!canPreview;visual.hidden=!diagram;content.hidden=canPreview&&previewMode;preview.hidden=!canPreview||!previewMode
+      actions.children[0].hidden=actions.children[1].hidden=canPreview&&previewMode;zoomTools.hidden=!diagram||!previewMode
+      if(markdown&&previewMode){preview.innerHTML=markdownParser.render(current.textContent);for(const a of preview.querySelectorAll('a'))a.removeAttribute('href')}
+      if(!diagram)renderTicket++
       mode.replaceChildren(faIcon(previewMode?'code':'preview'));mode.title=previewMode?'コードモード':'プレビューモード';mode.setAttribute('aria-label',mode.title)
       if(diagram&&previewMode&&rendered!==current.textContent){rendered=current.textContent;const ticket=++renderTicket;preview.classList.remove('diagram-error');preview.textContent='図を描画しています…';renderDiagram(rendered).then(svg=>{if(alive&&ticket===renderTicket)preview.innerHTML=svg}).catch(error=>{if(alive&&ticket===renderTicket){preview.textContent='図を表示できません。コードモードで確認してください。 '+error.message;preview.classList.add('diagram-error')}})}
     }
+    const alignLines=()=>{if(!current.attrs.lines||!current.attrs.wrap)return;const sample=document.createElement('div');sample.style.cssText='position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;';sample.style.width=pre.clientWidth+'px';sample.style.font=getComputedStyle(pre).font;dom.append(sample);for(const item of numbers.children){sample.textContent=item.dataset.line||' ';item.style.height=sample.getBoundingClientRect().height+'px'}sample.remove()}
+    const observer=new ResizeObserver(alignLines);observer.observe(pre)
     refresh()
-    return { dom, contentDOM: code, destroy(){alive=false;renderTicket++}, update(next) { if (next.type !== node.type) return false; current = next; refresh(); return true }, stopEvent: event => bar.contains(event.target)||preview.contains(event.target), ignoreMutation: mutation => mutation.type !== 'selection' && !code.contains(mutation.target) }
+    return { dom, contentDOM: code, destroy(){observer.disconnect();alive=false;renderTicket++}, update(next) { if (next.type !== node.type) return false; current = next; refresh();requestAnimationFrame(alignLines); return true }, stopEvent: event => bar.contains(event.target)||preview.contains(event.target), ignoreMutation: mutation => mutation.type !== 'selection' && !code.contains(mutation.target) }
   } },
 }).configure({ lowlight, defaultLanguage: 'text', enableTabIndentation: true })
 
@@ -151,7 +161,7 @@ function chooseBlock(kind) {
   else if (kind === 'number') editor.chain().focus().toggleOrderedList().run()
   else if (kind === 'task') editor.chain().focus().toggleTaskList().run()
   else if (kind === 'quote') editor.chain().focus().toggleBlockquote().run()
-  else if (kind === 'toc') editor.chain().focus().insertContent({type:'tableOfContents'}).run()
+  else if (kind === 'toc') {if(!editor.state.doc.content.content.some(n=>n.type.name==='tableOfContents'))editor.chain().focus().insertContentAt(editor.state.doc.firstChild.nodeSize,{type:'tableOfContents'}).run()}
   else if (kind === 'code') editor.chain().focus().setCodeBlock({ language: 'text' }).run()
   else if (kind === 'divider') editor.chain().focus().setHorizontalRule().run()
   else if (kind === 'table') editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
@@ -248,8 +258,7 @@ function blockMenu() {
   renderMenu([
     ...(canConvert ? [{ icon: '↳', label: 'ブロックタイプの変換', run: () => { editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(hovered.pos + 1)))); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.top + 28, true) } }] : []),
     { icon: '⧉', label: '複製', shortcut: 'Ctrl+D', run: () => { const { pos, node } = hovered; editor.chain().focus().insertContentAt(pos + node.nodeSize, node.toJSON()).run(); closeMenu() } },
-    { icon: '↑', label: '上へ移動', run: () => moveBlock(-1) },
-    { icon: '↓', label: '下へ移動', run: () => moveBlock(1) },
+    ...(hovered.node.type.name==='tableOfContents'?[]:[{ icon: '↑', label: '上へ移動', run: () => moveBlock(-1) },{ icon: '↓', label: '下へ移動', run: () => moveBlock(1) }]),
     { icon: '⌫', label: '削除', shortcut: 'Del', run: () => { const { pos, node } = hovered; editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run(); closeMenu() } },
   ], 'ブロックの操作', rect.left - 48, rect.top + 28, { compact: true })
 }
@@ -260,7 +269,7 @@ let dragPreview=null,dragFrame=0
 function clearDrag() {cancelAnimationFrame(dragFrame);dragPreview?.remove();dragPreview=null;dragBlock?.dom.classList.remove('drag-source');dragBlock=dropTarget=null;$('drop-line').hidden=true;$('handles').hidden=true}
 function movePreview(x,y){cancelAnimationFrame(dragFrame);dragFrame=requestAnimationFrame(()=>{if(dragPreview)dragPreview.style.transform=`translate(${x+16}px,${y+12}px)`})}
 $('drag-block').ondragstart = event => {
-  if(!hovered || editor.view.composing){event.preventDefault();return}
+  if(!hovered || hovered.node.type.name==='tableOfContents' || editor.view.composing){event.preventDefault();return}
   dragBlock={...hovered};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-potion-block',String(hovered.pos));event.dataTransfer.setData('text/plain',hovered.node.textContent)
   dragPreview=el('div','drag-preview');const copy=hovered.dom.cloneNode(true)
   for(const node of [copy,...copy.querySelectorAll('*')]){node.removeAttribute('id');node.removeAttribute('contenteditable');node.removeAttribute('tabindex')}

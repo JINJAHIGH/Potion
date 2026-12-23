@@ -9,7 +9,7 @@ try{
   const [data]=await once(child.stdout,'data'),session=JSON.parse(data.toString())
   browser=await chromium.launch({channel:'msedge',headless:true});page=await browser.newPage({reducedMotion:'reduce'})
   const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(session.url)
-  await page.waitForFunction(()=>document.getElementById('status').textContent==='保存済み')
+  await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
   const api=(name,data={})=>page.evaluate(async({name,data})=>(await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json','X-Potion-Token':sessionStorage.getItem('potion-token')},body:JSON.stringify({...data,client:'startup-test'})})).json(),{name,data})
   const original=(await api('list')).pages[0].id
   const second=await api('create',{document:{type:'doc',content:[{type:'pageTitle',content:[{type:'text',text:'優先ページ'}]},{type:'paragraph',content:[{type:'text',text:'クリックして優先読込み'}]}]},assets:{}})

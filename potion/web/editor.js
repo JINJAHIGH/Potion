@@ -98,7 +98,7 @@ const NoteCode = CodeBlockLowlight.extend({
     const visual=button('','ビジュアル編集',()=>{let original=current.textContent;editDiagram(original,async value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])));original=value})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
     mode.className='mermaid-mode';visual.className='mermaid-edit';actions.append(mode,visual)
     const zoomTools=el('span','preview-zoom');let zoom=1
-    const setZoom=delta=>{zoom=Math.max(.25,Math.min(4,zoom+delta));preview.style.zoom=zoom;zoomLabel.textContent=Math.round(zoom*100)+'%'}
+    const setZoom=delta=>{zoom=Math.max(.25,Math.min(4,zoom+delta));const root=preview.querySelector('svg');if(root){const box=root.viewBox.baseVal;root.style.maxWidth='none';root.style.width=box.width*zoom+'px';root.style.height=box.height*zoom+'px'}zoomLabel.textContent=Math.round(zoom*100)+'%'}
     const zoomLabel=el('span','','100%');zoomTools.append(button('−','縮小',()=>setZoom(-.25)),zoomLabel,button('+','拡大',()=>setZoom(.25)),button('100%','倍率を戻す',()=>{zoom=1;setZoom(0)}));actions.append(zoomTools)
     bar.append(select, actions); pre.append(code); content.append(numbers, pre); dom.append(bar, content,preview)
     function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.replaceChildren(...current.textContent.split('\n').map((line,i)=>{const n=el('div','',i+1);n.dataset.line=line;return n}));dom.dataset.language=current.attrs.language; dom.classList.toggle('wrap', !!current.attrs.wrap)
@@ -107,9 +107,16 @@ const NoteCode = CodeBlockLowlight.extend({
       if(markdown&&previewMode){preview.innerHTML=markdownParser.render(current.textContent);for(const a of preview.querySelectorAll('a'))a.removeAttribute('href')}
       if(!diagram)renderTicket++
       mode.replaceChildren(faIcon(previewMode?'code':'preview'));mode.title=previewMode?'コードモード':'プレビューモード';mode.setAttribute('aria-label',mode.title)
-      if(diagram&&previewMode&&rendered!==current.textContent){rendered=current.textContent;const ticket=++renderTicket;preview.classList.remove('diagram-error');preview.textContent='図を描画しています…';renderDiagram(rendered).then(svg=>{if(alive&&ticket===renderTicket)preview.innerHTML=svg}).catch(error=>{if(alive&&ticket===renderTicket){preview.textContent='図を表示できません。コードモードで確認してください。 '+error.message;preview.classList.add('diagram-error')}})}
+      if(diagram&&previewMode&&rendered!==current.textContent){rendered=current.textContent;const ticket=++renderTicket;preview.classList.remove('diagram-error');preview.textContent='図を描画しています…';renderDiagram(rendered).then(svg=>{if(alive&&ticket===renderTicket){preview.innerHTML=svg;setZoom(0)}}).catch(error=>{if(alive&&ticket===renderTicket){preview.textContent='図を表示できません。コードモードで確認してください。 '+error.message;preview.classList.add('diagram-error')}})}
     }
-    const alignLines=()=>{if(!current.attrs.lines||!current.attrs.wrap)return;const sample=document.createElement('div');sample.style.cssText='position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;';sample.style.width=pre.clientWidth+'px';sample.style.font=getComputedStyle(pre).font;dom.append(sample);for(const item of numbers.children){sample.textContent=item.dataset.line||' ';item.style.height=sample.getBoundingClientRect().height+'px'}sample.remove()}
+    const alignLines=()=>{
+      if(!current.attrs.lines||content.hidden)return
+      const style=getComputedStyle(pre);numbers.style.font=style.font
+      const sample=document.createElement('div');sample.style.cssText='position:absolute;visibility:hidden;padding:0;margin:0;overflow-wrap:anywhere;'
+      sample.style.whiteSpace=current.attrs.wrap?'pre-wrap':'pre';sample.style.width=pre.clientWidth+'px';sample.style.font=style.font;sample.style.tabSize=style.tabSize
+      dom.append(sample)
+      for(const item of numbers.children){sample.textContent=item.dataset.line||' ';item.style.height=sample.getBoundingClientRect().height+'px'}sample.remove()
+    }
     const observer=new ResizeObserver(alignLines);observer.observe(pre)
     refresh()
     return { dom, contentDOM: code, destroy(){observer.disconnect();alive=false;renderTicket++}, update(next) { if (next.type !== node.type) return false; current = next; refresh();requestAnimationFrame(alignLines); return true }, stopEvent: event => bar.contains(event.target)||preview.contains(event.target), ignoreMutation: mutation => mutation.type !== 'selection' && !code.contains(mutation.target) }

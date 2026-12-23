@@ -186,3 +186,10 @@ body.no-motion .diagram-toggle:before{transition:none}body.no-motion .toc-target
 #end-space{min-height:85vh}
 
 #tabs{overflow-x:hidden;overflow-y:auto;scrollbar-gutter:auto}.document-tab{max-width:none;cursor:grab}.document-tab.tab-moving{opacity:.55;cursor:progress}.document-tab.tab-dragging{opacity:.5}#tab-bar.tab-drop-target{outline:2px solid var(--blue);outline-offset:-2px;background:var(--selected)}#tab-window-menu{z-index:100}#tab-window-menu button{padding:8px 12px}
+/* コードの空白処理はProseMirrorの既定スタイルより優先する。 */
+.tiptap .code-content pre,.tiptap .code-content pre code{white-space:pre;overflow-wrap:normal}
+.tiptap .code-block.wrap pre,.tiptap .code-block.wrap pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.tiptap .line-numbers>div{flex:none;min-height:0}
+#sidebar-pin{margin-left:auto;font-weight:400}
+.diagram-shape-preview{display:block;width:100%;height:64px;object-fit:contain;pointer-events:none}.diagram-layout-preview>svg{max-width:none;flex:none}
+.diagram-part-preview{display:block;width:100%;height:80px;object-fit:contain;pointer-events:none}.diagram-part small{display:block}

@@ -86,13 +86,24 @@ async function foreground(action,text){
   const dialog=document.createElement('dialog');dialog.className='settings-dialog';dialog.textContent=text;dialog.oncancel=e=>e.preventDefault();document.body.append(dialog);dialog.showModal();fileBusy++
   try{return await action()}finally{fileBusy--;dialog.close();dialog.remove()}
 }
-async function setPassword(){
-  const tab=tabs.get(current);if(!tab||tab.loading)return
+async function setPassword(id=current){
+  const tab=tabs.get(id);if(!tab||tab.loading)return
   if(tab.protected){notice('このページはパスワードで保護されています。');return}
   const password=await passwordDialog(true);if(password===null)return
   Note.setTabsEditable([tab.id],false);fileBusy++
   try{await autosave.flush(tab);const result=await foreground(()=>api('protect',{id:tab.id,revision:tab.revision,password}),'ページを暗号化しています');Object.assign(tab,result);workerSend.forget(tab.id);await refreshPages();renderTabs();notice('🔒 パスワードで保護しました。')}
   finally{fileBusy--;Note.setTabsEditable([tab.id],true)}
+}
+async function pageProtection(id,action){
+  await openPage(id)
+  const tab=tabs.get(id);if(!tab||tab.loading||tab.moving||tab.deleting)return
+  if(action==='protect')return setPassword(id)
+  if(action==='unlock'){notice('保護を解除して開きました。閉じると再びロックされます。');return}
+  if(!tab.protected)return
+  if(!confirm('このページのパスワード保護を削除しますか？以後はパスワードなしで開けます。既存の保護コピーは暗号化されたまま残します。'))return
+  Note.setTabsEditable([id],false);fileBusy++
+  try{await autosave.flush(tab);Object.assign(tab,await api('unprotect',{id,revision:tab.revision}));workerSend.forget(id);await refreshPages();notice('ページのパスワード保護を削除しました。')}
+  finally{fileBusy--;Note.setTabsEditable([id],true)}
 }
 function renderUpdated(){
   const title=byId('editor').querySelector('.page-title');let label=byId('updated-at')
@@ -215,13 +226,14 @@ function passwordDialog(confirmPassword=false){return new Promise(resolve=>{
   dialog.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();ok.click()}}
   dialog.onclose=()=>{inputs.forEach(i=>i.value='');dialog.remove();resolve(result)};document.body.append(dialog);dialog.showModal();inputs[0].focus()
 })}
-async function readPage(id){
-  try{return await api('read',{id})}catch(error){
+async function readPage(id,automatic=false){
+  try{return await api('read',{id,skipProtected:automatic})}catch(error){
     if(!error.passwordRequired)throw error
+    if(automatic)return null
     while(true){const password=await passwordDialog();if(password===null)throw Error('ページを開く操作をキャンセルしました。');try{return await foreground(async()=>{await api('unlock',{id,password});return api('read',{id})},'ページを復号しています')}catch(error){if(!error.passwordRequired)throw error;report(error)}}
   }
 }
-async function openPage(id,background=false) {
+async function openPage(id,background=false,automatic=false) {
   if(closingTabs.has(id)){tabs.set(id,closingTabs.get(id));closingTabs.delete(id);activate(id);return}
   if(tabs.has(id)){if(!background)activate(id);return}
   checkCapacity();const previous=current
@@ -229,7 +241,8 @@ async function openPage(id,background=false) {
   const tab={id,loading:true,change:0,committed:0,error:null,metadata:{}}
   tabs.set(id,tab);if(!background){current=id;openSequence++;loadingState()}renderTabs()
   try{
-    const page=await readPage(id)
+    const page=await readPage(id,automatic)
+    if(!page){tabs.delete(id);if(current===id)current=null;const summary=pages.find(p=>p.id===id);if(summary)Object.assign(summary,{protected:true,title:'保護されたページ'});renderPages();return false}
     if(tabs.get(id)!==tab)return
     Object.assign(tab,{loading:false,revision:page.revision,protected:page.protected,metadata:page.metadata||{},dirtySince:0,pending:null,saving:false})
     const selected=current
@@ -237,6 +250,7 @@ async function openPage(id,background=false) {
     if(selected!==id&&tabs.has(selected)&&!tabs.get(selected).loading)Note.openTab(selected)
     if(current===id){rememberPage(id);notice('');updateState(tab)}
     renderPages();rememberTabs()
+    return true
   }catch(error){
     if(tabs.get(id)===tab){tabs.delete(id);if(current===id){current=null;const next=tabs.has(previous)?previous:[...tabs.keys()][0];if(next)activate(next)}}
     throw error
@@ -266,8 +280,23 @@ function requestClose(id){
   if(closing||restoring||importBusy||window.noteEditor.view.composing)return
   closeTab(id).catch(report)
 }
-async function closeTab(id) {
+async function closeTab(id,transferred=false) {
   const tab=tabs.get(id);if(!tab||tab.deleting||tab.moving)return
+  if(transferred){
+    Note.setTabsEditable([id],false)
+    try{if(!tab.transient)await autosave.flush(tab);if(tab.protected)await api('lock',{id})}
+    catch(error){Note.setTabsEditable([id],true);throw error}
+    titleCache.set(id,Note.tabInfo(id));tabs.delete(id);autosave.forget(tab);Note.closeTab(id)
+    if(tab.transient)pages=pages.filter(p=>p.id!==id)
+    if(current===id){current=null;const next=[...tabs.values()].find(t=>!t.deleting)?.id;if(next)activate(next)}
+    rememberTabs();renderTabs();renderPages()
+    if(!tabs.size){
+      for(const pending of [...closingTabs.values()])await autosave.flush(pending)
+      await deleteTail;await mutationTail;await creationTail;await tree.settled();await flushPreferences()
+      if(!tabs.size&&!hasUnsaved()){window.close();notice('タブを移動しました。このウィンドウは閉じられます。')}
+    }
+    return
+  }
   if(isEmptyPage(tab)){return deletePage({id,kind:'page'},true)}
   titleCache.set(id,Note.tabInfo(id))
   if(tab.protected){
@@ -439,7 +468,7 @@ async function start(){
   try{preferences=await api('preferences')}catch(error){preferencesReady=false;settingsError=error}
   sidebar=initSidebar(preferences,queuePreferences)
   applySettings(preferences)
-  tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>requestOpen(id),createPage:parent=>navigate(()=>newPage(parent)),deletePage:node=>navigate(()=>deletePage(node)),preferences,savePreferences:queuePreferences,report})
+  tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>requestOpen(id),protection:(id,action)=>navigate(()=>pageProtection(id,action)),createPage:parent=>navigate(()=>newPage(parent)),deletePage:node=>navigate(()=>deletePage(node)),preferences,savePreferences:queuePreferences,report})
   const info=await listing;pages=info.pages;root=info.root;byId('version').textContent=info.version;renderPages()
   const startupSequence=openSequence;restoring=false
   await tree.refresh();renderPages()
@@ -447,12 +476,16 @@ async function start(){
   restoring=false
   const initial=restore.includes(selected)?selected:restore[0]||pages.find(p=>!p.invalid)?.id
   // 一覧を表示した直後から、クリックされたページを通常の読込みキューへ入れる。
-  windows=tabWindows({client,token,launch,tabs,current:()=>current,flush:tab=>autosave.flush(tab),empty:isEmptyPage,open:id=>openPage(id),create:()=>newPage(null),close:id=>closeTab(id),freeze:(id,locked)=>Note.setTabsEditable([id],!locked),report,notice,render:renderTabs})
+  windows=tabWindows({client,token,launch,tabs,current:()=>current,flush:tab=>autosave.flush(tab),empty:isEmptyPage,open:id=>openPage(id),create:()=>newPage(null),close:id=>closeTab(id,true),freeze:(id,locked)=>Note.setTabsEditable([id],!locked),report,notice,render:renderTabs})
   if(detachedWindow){await newPage(null);windows.start()}
-  else if(openSequence===startupSequence)await navigate(()=>initial?openPage(initial):newPage());else await navigation
+  else if(openSequence===startupSequence)await navigate(async()=>{
+    const candidates=[...new Set([initial,...restore,...pages.filter(p=>!p.invalid&&!p.protected).map(p=>p.id)])].filter(Boolean)
+    for(const id of candidates){if(await openPage(id,false,true))break}
+    if(!current)await newPage()
+  });else await navigation
   rememberTabs();if(current)updateState(tabs.get(current))
   if(settingsError)notice('画面設定は読み込めませんでした。元の設定ファイルは残しています。')
-  for(const id of restore)if(!tabs.has(id)&&tabs.size<100){await navigation;try{await openPage(id,true)}catch(error){report(error)}}
+  for(const id of restore)if(!tabs.has(id)&&tabs.size<100&&!pages.find(p=>p.id===id)?.protected){await navigation;try{await openPage(id,true,true)}catch(error){report(error)}}
   for(const page of [...pages]){
     if(!active)break
     await navigation

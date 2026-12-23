@@ -239,3 +239,28 @@ Mermaidの範囲：DocBase記載の12図種を含む26見本、フローチャ�
 最終ビルド：`powershell -NoProfile -File scripts/build.ps1 -Mode Development -Yes` が59.1秒で成功。EXE・ランチャー・ZIPを生成し、ルートで `dist/Potion.exe --version` が `Potion 0.1.20` と確認。このビルドコマンド内の全件試験・Edge試験・EXE変換試験は省略し、上記のソース側試験と区別する。
 
 配布EXEを `--data-dir build/smoke20` で通常起動し、事前作成した専用試験文書の「配布EXE 0.1.20 確認 — Potion」ウィンドウを確認。画面取得は `could not capture accessibility state for browser window` で失敗した。0.1.19時にもcomputer-useと代替CUAの双方で同じエラーが出ている。配布EXE自体の実画面での編集→保存→通常終了→再起動→復元は未検証。試験用Potionだけを絶対パスで確認して終了し、無関係なEdgeプロセスは終了しない。
+
+## 0.1.22（2026-12-23）
+
+保護ページの自動読込み回避、右クリックの保護操作、移動後の空ウィンドウ終了、コード行番号、Mermaid部品画像・倍率、サイドバー折りたたみボタン、ビルド資材の事前検査を変更。
+
+確認済み（Windows / Python 3.12.10 / Node.js 26.7.0 / 隔離したEdge、一時保管庫）：
+
+- `python scripts/test_unit.py`: Python82件成功（193.502秒）。初回の資材検査とStageOnly模擬の干渉を修正後、全件を再実行した。
+
+- `editor/test-protection21.mjs`: 保護ページが前回選択されていた場合、背景タブの場合、保護ページしかない場合の起動でパスワード入力を求めない。明示的な保護解除・パスワード入力・保護削除・再保護・再読込も成功。
+- `tests/test_protection.py`: 自動読込み・概要取得では認証済みページでも復号を呼ばない。保護削除には認証とリビジョン一致が必要で、書込み失敗時は正本を維持し、成功時も既存の暗号化バックアップを保持する。
+- `editor/test-revision21.mjs`: 200行の長文・日本語・タブ文字で、折り返しなし／あり、14px／24pxの本文と末尾行番号の高さが一致。文書内Mermaid、ダイアログの編集・プレビューの実寸が倍率操作で変化。42図形の画像読込みと100部品の追加例描画が成功。build/diagram21.pngでも図形・色・ラベルを確認した。
+- `editor/test-windows20.mjs`: タブ移動後に0枚となった移動元ポップアップが閉じる。別タブがある移動元は残り、保存に失敗した移動元は本文と編集可能状態を保持する。実ポップアップとDataTransferイベント・実APIによる試験であり、OS間の実マウスドラッグではない。
+- `python scripts/test_browser.py`、`editor/test-tabs.mjs`: 保存復元・保存遅延・失敗再試行・競合救出・終了時保存、タブのUndo/Redo・連続入力・復元・サイドバーなどの回帰試験が成功。
+- 必須資材の検査は、LICENSEの欠落・LICENSE.txtへの改名・空ファイルを拒否し、正しい配置を案内する。StageOnlyの試験は外部処理の模擬境界を新しい検査へ合わせ、配布先を変更しないことを確認。会社の実共有フォルダー上でのビルドは未検証。
+
+`powershell -NoProfile -File scripts/build.ps1 -Mode Development -Yes` は68.1秒で成功。EXE・ランチャー・ZIPを作成し、ルートで `dist/Potion.exe --version` が `Potion 0.1.21` と確認。このビルド内では全件試験・Edge試験・EXE変換試験を省略し、上記の別実行したソース試験と区別する。
+
+`dist/Potion.exe --data-dir build/smoke21` を通常起動し、専用試験文書の「配布EXE 0.1.21 確認 — Potion」ウィンドウを確認。CUAでの画面取得は今回も `could not capture accessibility state for browser window` で失敗。配布EXEの実画面での編集・保存・通常終了・復元は未検証。試験用Potionの絶対パスを確認して終了し、Edgeは強制終了していない。
+
+0.1.21作成後、通常ブラウザタブで自動終了が拒否されるケースを追加試験した。タブ0枚・編集不可の状態で終了案内を残す。この案内を移動完了通知が上書きしない修正を加え、最終版を0.1.22とした。切り離したポップアップの自動終了と、通常ブラウザタブでの終了制限時の案内を区別して確認した。
+
+最終0.1.22の同じ開発用ビルドは62.4秒で成功。ルートでの `dist/Potion.exe --version` は `Potion 0.1.22`。`--data-dir build/smoke22` で通常起動し、「配布EXE 0.1.22 確認 — Potion」のウィンドウを確認した。画面取得は同じCUAエラーで失敗。試験用Potionのみ終了した。最終差分（空ウィンドウの終了案内維持）について `editor/test-windows20.mjs` を再実行し、移動成功・失敗・空ポップアップ終了・ブラウザ終了制限時の表示がすべて成功した。
+
+会社VDI・実共有保管庫・実IME・実スリープ、配布EXEの通常ウィンドウでの自動終了は未検証。全件試験・画面試験は個人ノートを使用していない。

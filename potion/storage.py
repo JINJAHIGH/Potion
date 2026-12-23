@@ -181,7 +181,7 @@ class Store:
         path = self.pages / (key + ".potion.json")
         return path
 
-    def read(self, key, info=None):
+    def read(self, key, info=None, skip_protected=False):
         with self.lock:
             path = self.path(key)
             info = info or inspect_path(path)
@@ -190,6 +190,8 @@ class Store:
             if info["length"] > MAX_DOCUMENT * 2:
                 raise ValueError("ページが24MBを超えています。")
             raw = read_file(path)
+            if skip_protected and protection.locked(json.loads(raw)):
+                raise protection.PasswordRequired('保護ページは自動読込みしません。')
             payload = protection.decode(raw, key)
             if not isinstance(payload, dict) or payload.get("format") != "potion" or payload.get("version") not in (1,2):
                 raise ValueError("未知の保存形式です。元のファイルは変更しません。")
@@ -209,7 +211,7 @@ class Store:
 
     def summary(self, key):
         try:
-            page = self.read(key)
+            page = self.read(key, skip_protected=True)
             value = {'title':'保護されたページ', 'protected':True} if page.get('protected') else {"title": title_of(page['document']), "icon": page['document'].get('attrs', {}).get('icon', '')}
         except protection.PasswordRequired:
             value = {'title':'保護されたページ', 'protected':True}
@@ -301,6 +303,27 @@ class Store:
             protection.credentials.get()[key] = credential
             self.summaries[key] = {'title':'保護されたページ','protected':True}
             return {'revision':fingerprint(raw), 'protected':True}
+
+    def unprotect(self, key, revision):
+        """認証済みのページだけ保護を外す。既存の保護コピーは変更しない。"""
+        with self.lock:
+            page = self.read(key)
+            if page['revision'] != revision:
+                raise ConflictError('保護を削除する前にページが変更されました。')
+            if not page.get('protected'):
+                return {'revision': revision, 'protected': False}
+            path = self.path(key)
+            original = read_file(path)
+            if fingerprint(original) != revision:
+                raise ConflictError('保護を削除する前にページが変更されました。')
+            raw = protection.unseal(json.loads(original), protection.credentials.get()[key])
+            atomic_write(path.with_suffix('.json.bak'), original)
+            if read_file(path) != original:
+                raise ConflictError('保護の削除中にページが変更されました。')
+            atomic_write(path, raw)
+            protection.credentials.get().pop(key, None)
+            self.summaries.pop(key, None)
+            return {'revision': fingerprint(raw), 'protected': False}
 
     def create(self, document=None, assets=None):
         key = uuid4().hex

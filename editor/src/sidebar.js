@@ -12,6 +12,7 @@ export function initSidebar(preferences, save) {
     toggle.setAttribute('aria-expanded',String(expanded))
     toggle.title=!expanded?'ダブルクリックでページ一覧を展開・固定':!pinned?'ページ一覧を固定':'ページ一覧を折りたたむ'
     iconButton(pin,pinned?'collapse':'pin',pinned?'折りたたむ':'展開を固定')
+    if(pinned){const glyph=pin.querySelector('svg');glyph.setAttribute('viewBox','0 0 24 24');glyph.innerHTML='<path d="m14 5-7 7 7 7 M21 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'}
     pin.setAttribute('aria-label',pin.title);grip.hidden=!pinned
   }
   function change(mode) {

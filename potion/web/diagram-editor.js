@@ -1,9 +1,34 @@
-import {diagramCatalog,diagramKind} from './diagram-catalog.js'
+import {diagramCatalog,diagramKind,partExample} from './diagram-catalog.js'
 import {icon} from './icons.js'
 import {shapes,parseDiagram,diagramCode,renderDiagram} from './diagrams.js'
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
 const svg=(tag,attrs)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs||{}))n.setAttribute(key,value);return n}
+let thumbnails
+const partImages=new Map()
+function partThumbnail(code){
+  if(!partImages.has(code))partImages.set(code,renderDiagram(code).then(value=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(value)).catch(error=>{partImages.delete(code);throw error}))
+  return partImages.get(code)
+}
+function shapeThumbnails(){
+  return thumbnails ||= (async()=>{
+    const nodes=Object.keys(shapes).map((shape,i)=>({id:'Shape'+i,shape,label:shapes[shape][0]}))
+    const host=el('div');host.style.cssText='position:fixed;left:-20000px;top:0;visibility:hidden;pointer-events:none;'
+    host.innerHTML=await renderDiagram(diagramCode({flow:true,direction:'TD',nodes,edges:[],custom:''}));document.body.append(host)
+    try{
+      const root=host.querySelector('svg'),inverse=root.getScreenCTM().inverse(),result={}
+      for(const node of nodes){
+        const part=[...root.querySelectorAll('g.node')].find(n=>n.getAttribute('data-id')===node.id||n.id.startsWith('flowchart-'+node.id+'-'));if(!part)continue
+        const b=part.getBBox(),matrix=part.getScreenCTM(),points=[[b.x,b.y],[b.x+b.width,b.y+b.height]].map(([x,y])=>new DOMPoint(x,y).matrixTransform(matrix).matrixTransform(inverse))
+        const copy=root.cloneNode(true);for(const n of copy.querySelectorAll('g.node'))if(n.getAttribute('data-id')!==node.id&&!n.id.startsWith('flowchart-'+node.id+'-'))n.remove()
+        copy.setAttribute('viewBox',`${points[0].x-5} ${points[0].y-5} ${points[1].x-points[0].x+10} ${points[1].y-points[0].y+10}`)
+        copy.setAttribute('width','140');copy.setAttribute('height','64');copy.style.maxWidth='none';copy.style.background='transparent'
+        result[node.shape]='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(copy))
+      }
+      return result
+    }finally{host.remove()}
+  })().catch(error=>{thumbnails=null;throw error})
+}
 export function editDiagram(source,commit){
   if(document.querySelector('.diagram-dialog'))return
   let model=parseDiagram(source),selected=null,connectFrom=null,connecting=false,dirty=false,busy=false,zoom=1,history=[],future=[]
@@ -39,14 +64,15 @@ export function editDiagram(source,commit){
 
   const shapeGrid=el('div','diagram-shape-grid');palette.append(shapeGrid)
   for(const [kind,[label]] of Object.entries(shapes)){
-    const button=make(label,()=>addNode(kind,100+(model.nodes.length%4)*280,80+Math.floor(model.nodes.length/4)*180));button.draggable=true;button.dataset.shape=kind;button.ondragstart=e=>e.dataTransfer.setData('application/x-potion-shape',kind);button.className='diagram-shape-button';const sample=el('span','diagram-node',kind==='label'?'テキスト':label);sample.dataset.shape=kind;button.replaceChildren(sample,el('small','',label));shapeGrid.append(button)
+    const button=make(label,()=>addNode(kind,100+(model.nodes.length%4)*280,80+Math.floor(model.nodes.length/4)*180));button.draggable=true;button.dataset.shape=kind;button.ondragstart=e=>e.dataTransfer.setData('application/x-potion-shape',kind);button.className='diagram-shape-button';const sample=el('img','diagram-shape-preview');sample.alt='';sample.draggable=false;button.replaceChildren(sample,el('small','',label));shapeGrid.append(button)
   }
+  shapeThumbnails().then(images=>{if(!dialog.isConnected)return;for(const button of shapeGrid.children){const source=images[button.dataset.shape];if(source)button.querySelector('img').src=source}}).catch(()=>{for(const image of shapeGrid.querySelectorAll('img'))image.hidden=true})
   const connect=make('線でつなぐ',()=>{connecting=!connecting;connectFrom=null;connect.setAttribute('aria-pressed',String(connecting));status.textContent=connecting?'接続元、接続先の順にブロックを押してください。':''})
   const edgeKind=el('select');edgeKind.setAttribute('aria-label','線の種類');for(const [value,label] of [['-->','矢印'],['---','線'],['-.->','点線矢印'],['==>','太い矢印'],['<-->','双方向']]){const option=el('option','',label);option.value=value;edgeKind.append(option)}
   palette.append(el('strong','','接続'),connect,edgeKind)
   const tools=el('div','diagram-canvas-tools'),scale=el('span','','100%')
-  const resize=delta=>{zoom=Math.max(.4,Math.min(1.8,zoom+delta));canvas.style.transform=`scale(${zoom})`;scale.textContent=Math.round(zoom*100)+'%'}
-  tools.append(make('縮小',()=>resize(-.1),'minus'),scale,make('拡大',()=>resize(.1),'plus'),make('全体を表示',()=>{zoom=1;resize(Math.min(viewport.clientWidth/parseFloat(canvas.style.width||'1800'),viewport.clientHeight/parseFloat(canvas.style.height||'1200'))-1)}))
+  const resize=delta=>{zoom=Math.max(.1,Math.min(4,zoom+delta));canvas.style.zoom=zoom;const root=preview.querySelector('svg');if(root){const box=root.viewBox.baseVal;root.style.maxWidth='none';root.style.width=box.width*zoom+'px';root.style.height=box.height*zoom+'px'}scale.textContent=Math.round(zoom*100)+'%'}
+  tools.append(make('縮小',()=>resize(-.1),'minus'),scale,make('拡大',()=>resize(.1),'plus'),make('全体を表示',()=>{const area=previewMode?preview:viewport,box=previewMode?preview.querySelector('svg')?.viewBox.baseVal:{width:parseFloat(canvas.style.width||'1800'),height:parseFloat(canvas.style.height||'1200')};if(box?.width&&box?.height){zoom=Math.min((area.clientWidth-40)/box.width,(area.clientHeight-40)/box.height);resize(0)}}))
   let previewMode=false
   const toggle=el('div','diagram-toggle');toggle.setAttribute('role','tablist');toggle.setAttribute('aria-label','図の表示')
   const editMode=make('編集',()=>setMode(false)),previewModeButton=make('プレビュー',()=>setMode(true))
@@ -59,14 +85,20 @@ export function editDiagram(source,commit){
   custom.onchange=()=>{checkpoint();model.custom=custom.value;sync()}
   const cards=el('div','diagram-statement-list');center.insertBefore(cards,preview)
   const parts=el('div','diagram-parts');palette.append(parts)
+  const partObserver=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries)if(isIntersecting){
+      partObserver.unobserve(target)
+      partThumbnail(target.dataset.example).then(src=>{if(target.isConnected)target.src=src}).catch(()=>{target.hidden=true})
+    }
+  },{root:palette})
   function uniquePart(code){
     const existing=diagramCode(model),declared=[...code.matchAll(/(?:participant|actor|class|state|requirement|functionalRequirement|performanceRequirement|interfaceRequirement|physicalRequirement|designConstraint|element|group|service|junction)\s+(\w+)|(?:Person(?:_Ext)?|System(?:Db|Queue)?(?:_Ext)?|Container(?:Db)?|Component|Deployment_Node|System_Boundary)\((\w+)/g)].map(m=>m[1]||m[2])
     for(const id of new Set(declared)){if(!new RegExp('\\b'+id+'\\b').test(existing))continue;let n=2;while(new RegExp('\\b'+id+n+'\\b').test(existing))n++;code=code.replace(new RegExp('\\b'+id+'\\b','g'),id+n)}return code
   }
   function renderCards(){
-    cards.replaceChildren();parts.replaceChildren()
+    cards.replaceChildren();partObserver.disconnect();parts.replaceChildren()
     const kind=diagramKind(diagramCode(model));kindSelect.value=kind?.[0]||'flowchart'
-    for(const [label,code] of kind?.[3]||[]){const b=make(label,()=>{checkpoint();model.custom+=(model.custom?'\n':'')+uniquePart(code);sync();renderCards()});b.className='diagram-part';parts.append(b)}
+    for(const [label,code] of kind?.[3]||[]){const b=make(label,()=>{checkpoint();model.custom+=(model.custom?'\n':'')+uniquePart(code);sync();renderCards()});b.className='diagram-part';const sample=el('img','diagram-part-preview');sample.alt='';sample.draggable=false;sample.dataset.example=partExample(kind,code);b.replaceChildren(sample,el('small','',label));b.title=label+'を追加した描画例';parts.append(b);partObserver.observe(sample)}
     // 各行を独立した編集カードにし、既存の未知構文や入れ子も順序通り保持する。
     const lines=model.custom.split('\n')
     lines.forEach((line,index)=>{
@@ -139,7 +171,7 @@ export function editDiagram(source,commit){
     }else{selectField('接続元','from',model.nodes.map(n=>[n.id,n.label]));selectField('接続先','to',model.nodes.map(n=>[n.id,n.label]));selectField('線の種類','kind',[['-->','矢印'],['---','線'],['-.->','点線'],['==>','太線'],['<-->','双方向']])}
     inspector.append(make('削除',()=>{checkpoint();if(selected.type==='node'){model.nodes=model.nodes.filter(n=>n!==item);model.edges=model.edges.filter(e=>e.from!==item.id&&e.to!==item.id)}else model.edges=model.edges.filter(e=>e!==item);selected=null;draw()},'trash'))
   }
-  async function renderPreview(){try{preview.innerHTML=await renderDiagram(diagramCode(model));status.textContent='描画しました。'}catch(error){preview.textContent=error.message;status.textContent='コードを確認してください。'}}
+  async function renderPreview(){try{preview.innerHTML=await renderDiagram(diagramCode(model));resize(0);status.textContent='描画しました。'}catch(error){preview.textContent=error.message;status.textContent='コードを確認してください。'}}
   async function layout(initial=false){
     if(busy)return;setBusy(true);status.textContent='配置を更新しています…'
     try{
@@ -154,6 +186,6 @@ export function editDiagram(source,commit){
     }catch(error){status.textContent='更新できません: '+error.message}finally{setBusy(false)}
   }
   dialog.onkeydown=e=>{e.stopPropagation();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();(e.shiftKey?redo:undo).click()}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();close.click()}}
-  dialog.oncancel=e=>{e.preventDefault();closeEditor()};dialog.onclose=()=>dialog.remove()
+  dialog.oncancel=e=>{e.preventDefault();closeEditor()};dialog.onclose=()=>{partObserver.disconnect();dialog.remove()}
   draw();renderCards();dialog.showModal();sync()
 }

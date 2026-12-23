@@ -47,3 +47,21 @@ class ProtectionTests(unittest.TestCase):
    with self.assertRaises(protection.PasswordRequired):self.store.draft('other',{'id':key,'document':self.doc,'assets':{}})
   finally:protection.credentials.reset(token)
   self.assertEqual(self.store.read(key)['revision'],result['revision'])
+ def test_automatic_read_skips_even_unlocked_pages(self):
+  key=self.page['id'];self.protect()
+  with patch('potion.protection.unseal',side_effect=AssertionError('自動読込みで復号しない')):
+   self.assertTrue(self.store.summary(key)['protected'])
+   with self.assertRaises(protection.PasswordRequired):self.store.read(key,skip_protected=True)
+ def test_remove_protection_requires_unlock_and_preserves_backup(self):
+  key=self.page['id'];result=self.protect();original=self.store.path(key).read_bytes()
+  protection.credentials.get().clear()
+  with self.assertRaises(protection.PasswordRequired):self.store.unprotect(key,result['revision'])
+  self.store.unlock(key,'テストのパスワード')
+  with self.assertRaises(ConflictError):self.store.unprotect(key,'wrong')
+  with patch('potion.storage.atomic_write',side_effect=OSError('failure')):
+   with self.assertRaises(OSError):self.store.unprotect(key,result['revision'])
+  self.assertEqual(self.store.path(key).read_bytes(),original)
+  plain=self.store.unprotect(key,result['revision'])
+  self.assertFalse(plain['protected']);self.assertNotIn(key,protection.credentials.get())
+  self.assertEqual(self.store.read(key)['document'],self.doc)
+  self.assertEqual(self.store.path(key).with_suffix('.json.bak').read_bytes(),original)

@@ -300,11 +300,13 @@ class Handler(BaseHTTPRequestHandler):
             return store.unlock(body['id'], body['password'], body.get('recovery', False))
         if self.path == '/api/protect':
             return store.protect(body['id'], body['revision'], body['password'])
+        if self.path == '/api/unprotect':
+            return store.unprotect(body['id'], body['revision'])
         if self.path == '/api/lock':
             protection.credentials.get().pop(body['id'], None)
             return {'ok':True}
         if self.path == "/api/read":
-            page=store.read(body["id"])
+            page=store.read(body["id"], skip_protected=body.get('skipProtected') is True)
             return {**page,"previews":self.server.images.previews(page["document"])}
         if self.path == "/api/create":
             return store.create(body.get("document"), body.get("assets"))

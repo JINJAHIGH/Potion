@@ -1,5 +1,5 @@
 import {icon} from './icons.js'
-export function createTree({api,pages,current,title,openPage,createPage,deletePage,preferences,savePreferences,report}){
+export function createTree({api,pages,current,title,openPage,protection,createPage,deletePage,preferences,savePreferences,report}){
   const nav=document.getElementById('pages'),sidebar=document.getElementById('sidebar'),menu=document.getElementById('sidebar-menu')
   let state={nodes:[],revision:null},parent=null,dragged=null,contextNode=null
   const collapsed=new Set(preferences.collapsedFolders||[])
@@ -76,9 +76,17 @@ export function createTree({api,pages,current,title,openPage,createPage,deletePa
     const close=document.createElement('button');close.textContent='キャンセル';close.onclick=()=>dialog.close();dialog.append(close);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal()
   })
   const remove=make('trash','ファイルを削除',()=>deletePage(contextNode))
+  const protect=make('file','パスワードで保護',()=>protection(contextNode.id,'protect'))
+  const unlock=make('file','保護を解除',()=>protection(contextNode.id,'unlock'))
+  const unprotect=make('file','保護を削除',()=>protection(contextNode.id,'unprotect'))
   make('file','ファイル作成',()=>createPage(parent));make('folder','フォルダ作成',folder)
   sidebar.addEventListener('contextmenu',event=>{if(event.target.closest('input'))return;contextNode=state.nodes.find(item=>item.id===event.target.closest('.tree-row')?.dataset.id);contextNode=contextNode||pages().find(item=>item.id===event.target.closest('.tree-row')?.dataset.id);if(contextNode&&!contextNode.kind)contextNode={...contextNode,kind:'page'};remove.hidden=!contextNode;remove.replaceChildren(icon('trash'),document.createTextNode(contextNode?.kind==='folder'?'フォルダを削除':'ファイルを削除'));parent=contextNode?.kind==='folder'?contextNode.id:contextNode?.parent??null;rename.hidden=contextNode?.kind!=='folder';color.hidden=rename.hidden})
   document.addEventListener('keydown',event=>{if(!menu.hidden&&!remove.hidden&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&event.key.toLowerCase()==='d'&&!event.target.closest('input,textarea')){event.preventDefault();event.stopPropagation();remove.click()}},true)
+  sidebar.addEventListener('contextmenu',event=>{
+    const page=contextNode?.kind==='page',locked=pages().find(p=>p.id===contextNode?.id)?.protected
+    protect.hidden=!page||!!locked;unlock.hidden=unprotect.hidden=!page||!locked
+    menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-menu.getBoundingClientRect().height-8))+'px'
+  })
   function path(id){const result=[];let node=state.nodes.find(n=>n.id===id);while(node?.parent){node=state.nodes.find(n=>n.id===node.parent);if(node)result.unshift(node.name)}return result}
   function descendants(id){const result=[id];for(let i=0;i<result.length;i++)result.push(...children(result[i]).map(n=>n.id));return result}
   return {refresh,render,path,descendants,get busy(){return pending.length>0},settled:()=>tail.catch(()=>{}),hide:ids=>{for(const id of ids)removed.add(id);render()},show:ids=>{for(const id of ids)removed.delete(id);render()},pageParent:id=>state.nodes.find(n=>n.id===id)?.parent??null,get parent(){return parent},move,async place(id,target=parent){await refresh();if(target)await move(id,target,children(target).filter(item=>item.id!==id).length,false)}}

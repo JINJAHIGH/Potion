@@ -31,7 +31,7 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
       }else if(data.type==='accepted'&&item.target===data.target){
         // 読込が完了した移動先だけが、元のタブを閉じる権利を持つ。
         if(tabs.get(item.id)?.change!==item.change){release(item);report(Error('移動中に元の内容が変わったため、元のタブも残しました。'));return}
-        release(item);try{await close(item.id);notice('別のウィンドウへ移動しました。')}catch(error){report(error)}
+        release(item);try{await close(item.id);if(tabs.size)notice('別のウィンドウへ移動しました。')}catch(error){report(error)}
       }else if(data.type==='rejected'&&item.target===data.target){release(item);report(Error(data.error||'移動先で開けないため元のタブを残しました。'))}
       return
     }

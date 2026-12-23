@@ -40,3 +40,11 @@ export const diagramCatalog=[
  ['treemap-beta','ツリーマップ','treemap-beta\n"分類A"\n  "項目1": 30\n  "項目2": 70', [['分類','"分類B"'],['項目','  "新しい項目": 20']]],
 ]
 export function diagramKind(source){const first=source.trim().split(/\s/)[0];return diagramCatalog.find(item=>item[0]===first)||diagramCatalog.find(item=>item[0].replace('-beta','')===first)||(first==='graph'?diagramCatalog[0]:null)}
+export function partExample(kind,code){
+ let context=kind[2]
+ if(kind[0]==='gitGraph'&&/^(checkout|merge) feature/.test(code))context+='\nbranch feature\ncheckout feature\ncommit\ncheckout main'
+ if(kind[0]==='gantt'&&/^section /.test(code))code+='\n作業 :sample, 2026-01-01, 2d'
+ if(kind[0]==='journey'&&/^section /.test(code))code+='\n行動: 4: 利用者'
+ if(kind[0]==='treemap-beta'&&/^"分類/.test(code))code+='\n  "項目": 20'
+ return context+'\n'+code
+}

@@ -10,19 +10,19 @@ const server=spawn(process.env.POTION_PYTHON||'python',[path.resolve('../scripts
 let browser
 try{
   const [data]=await once(server.stdout,'data')
-  const {url,root}=JSON.parse(data)
+  let {url,root}=JSON.parse(data)
   browser=await chromium.launch({channel:'msedge',headless:true})
   const errors=[]
-  const open=async()=>{
+  const open=async(initial='未入力')=>{
     const view=await browser.newPage({reducedMotion:'reduce'})
     view.on('pageerror',e=>errors.push(e.message))
     await view.goto(url)
-    await view.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
+    await view.waitForFunction(status=>document.getElementById('status').textContent===status,initial)
     await view.evaluate(()=>{window.close=()=>window.testClosed=true})
     await view.locator('#auto-save').uncheck()
     return view
   }
-  const page=await open()
+  let page=await open()
   const edit=async(view,value)=>{
     await view.locator('.page-title').click()
     await view.keyboard.insertText(value)
@@ -89,6 +89,28 @@ try{
   assert.match(await readFile(path.join(root,'pages',files[0]),'utf8'),/別画面に残す原稿/)
   assert.deepEqual(errors,[])
   console.log('PASS: force restart skips edits in the initiating window only')
+  await page.close();await other.close()
+  const restarted=once(server.stdout,'data')
+  server.stdin.write('restart\n')
+  const [session]=await restarted
+  url=JSON.parse(session).url
+  page=await open('保存済み')
+  await edit(page,'追加分')
+  await page.route('**/api/exit-ready',route=>route.abort(),{times:1})
+  await menu();await force('exit')
+  await page.locator('#notice-force').waitFor()
+  assert.ok(await page.evaluate(()=>window.noteEditor.isEditable&&!window.testClosed))
+  assert.match(await page.locator('.page-title').textContent(),/追加分/)
+  // 破棄の許可は前回限り。通常の終了では保存を試み、失敗したら編集に戻る。
+  await page.route('**/api/save',route=>route.fulfill({status:409,json:{error:'通常終了の保存失敗'}}))
+  await page.locator('#page-menu').click()
+  await page.locator('#menu').getByText('保存してPotionを終了').click()
+  await page.waitForFunction(()=>window.noteEditor.isEditable&&document.getElementById('notice-text').textContent.includes('通常終了の保存失敗'))
+  await page.locator('#notice-force').click();await force('exit')
+  await page.waitForFunction(()=>window.testClosed)
+  assert.doesNotMatch(await readFile(path.join(root,'pages',files[0]),'utf8'),/追加分/)
+  assert.deepEqual(errors,[])
+  console.log('PASS: failed acknowledgment keeps edits, normal exit retries save, confirmed force exit leaves original unchanged')
 }finally{
   await browser?.close()
   server.stdin.end('\n')

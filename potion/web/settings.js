@@ -1,4 +1,4 @@
-const fonts={sans:'"Segoe UI","Yu Gothic UI",Meiryo,sans-serif',meiryo:'Meiryo,sans-serif',serif:'"Yu Mincho",serif',mono:'Consolas,"Yu Gothic UI",monospace'}
+export const fonts={sans:'"Segoe UI","Yu Gothic UI",Meiryo,sans-serif',meiryo:'Meiryo,sans-serif',serif:'Georgia,"Yu Mincho",serif',mono:'Consolas,"MS Gothic",monospace'}
 export function applyAppearance(p){
  document.body.classList.toggle('dark',p.theme==='dark'||(p.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))
  document.body.classList.toggle('no-motion',p.animations===false)

@@ -5,12 +5,22 @@ export function outline(editor){
   editor.state.doc.descendants((node,pos)=>{if(node.type.name==='heading')result.push({pos,level:node.attrs.level,text:node.textContent||'無題の見出し',id:`potion-heading-${result.length+1}`})})
   return result
 }
+let highlight
 function jump(editor,item){
-  const target=editor.view.nodeDOM(item.pos)
-  for(let parent=target?.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true
+  const heading=editor.view.nodeDOM(item.pos)
+  if(!heading?.matches('h1,h2,h3'))return
+  for(let parent=heading.parentElement;parent;parent=parent.parentElement){
+    if(parent.matches('[data-type=details]:not(.is-open)'))parent.querySelector(':scope > button')?.click()
+  }
   editor.commands.setTextSelection(item.pos+1)
-  target?.classList.remove('toc-target');requestAnimationFrame(()=>target?.classList.add('toc-target'));setTimeout(()=>target?.classList.remove('toc-target'),1800)
-  target?.scrollIntoView({block:'start',behavior:document.body.classList.contains('no-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+  const target=editor.view.nodeDOM(item.pos)
+  const reduced=document.body.classList.contains('no-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView({block:'start',behavior:reduced?'instant':'smooth'})
+  // 編集中の見出しの属性を直接変更するとProseMirrorの再描画で消えてしまう。
+  highlight?.cancel()
+  const cue={backgroundColor:'color-mix(in srgb, var(--blue) 23%, transparent)',boxShadow:'-4px 0 var(--blue)'}
+  highlight=target.animate(reduced?[cue,cue]:[cue,{...cue,offset:.72},{backgroundColor:'transparent',boxShadow:'-4px 0 transparent'}],2200)
+  highlight.onfinish=event=>{if(event.target===highlight)highlight=null}
 }
 function links(editor,items,mini=false){
   const list=document.createElement('ul')
@@ -21,7 +31,6 @@ function links(editor,items,mini=false){
 export function refreshOutline(editor){
   if(!editor||editor.isDestroyed||!editor.view.dom.isConnected)return
   const items=outline(editor)
-  for(const item of items){const element=editor.view.nodeDOM(item.pos);if(element)element.id=item.id}
   for(const block of editor.view.dom.querySelectorAll('.toc-block'))block.replaceChildren(links(editor,items))
   let bar=document.getElementById('outline-bar')
   if(!bar){bar=document.createElement('nav');bar.id='outline-bar';bar.setAttribute('aria-label','ページの目次');document.getElementById('main-pane').append(bar)}

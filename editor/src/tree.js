@@ -34,7 +34,12 @@ export function createTree({api,pages,current,title,openPage,protection,createPa
   const children=id=>[...state.nodes,...pages().filter(p=>!state.nodes.some(n=>n.id===p.id)).map(p=>({id:p.id,kind:'page',parent:p.parent??null}))].filter(node=>node.parent===id&&!removed.has(node.id))
   function toggle(id){collapsed.has(id)?collapsed.delete(id):collapsed.add(id);savePreferences({collapsedFolders:[...collapsed]});render()}
   async function folder(){const name=prompt('フォルダ名','新しいフォルダ');if(!name?.trim())return;const action={operation:'folder',name:name.trim(),parent};const task=update(action);parent=action.id;collapsed.delete(parent);render();try{await task}catch(error){parent=null;throw error}}
-  async function move(id,targetParent,index,reveal=true){if(targetParent&&reveal){collapsed.delete(targetParent);savePreferences({collapsedFolders:[...collapsed]})}await update({operation:'move',id,parent:targetParent,index})}
+  async function move(id,targetParent,index,reveal=true){
+    if(targetParent&&reveal){collapsed.delete(targetParent);savePreferences({collapsedFolders:[...collapsed]})}
+    // 新規ページの登録直後、再取得より先にドラッグされた場合も位置を反映する。
+    if(!state.nodes.some(node=>node.id===id))await refresh()
+    await update({operation:'move',id,parent:targetParent,index})
+  }
   function render(){
     window.Note.refreshOutline?.();nav.replaceChildren();const query=document.getElementById('search').value.trim().toLocaleLowerCase(),pageMap=new Map(pages().map(page=>[page.id,page]))
     const matches=node=>node.kind==='folder'?(node.name.toLocaleLowerCase().includes(query)||children(node.id).some(matches)):title(node.id).toLocaleLowerCase().includes(query)

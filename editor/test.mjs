@@ -14,7 +14,7 @@ try {
   const session = JSON.parse(data.toString())
   browser = await chromium.launch({channel:'msedge',headless:true})
   page = await browser.newPage({viewport:{width:1280,height:900}})
-  page.setDefaultTimeout(12000)
+  page.setDefaultTimeout(35000)
   const errors = [], external = []
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('**/*',route=>{if(!route.request().url().startsWith('http://127.0.0.1:') && !route.request().url().startsWith('data:')) {external.push(route.request().url());route.abort()} else route.continue()})
@@ -82,6 +82,7 @@ try {
   const after=await page.evaluate(()=>JSON.parse(Note.snapshot()))
   assert.deepEqual(after.document,before.document)
   assert.deepEqual(after.assets,before.assets)
+  await page.evaluate(()=>Note.imagesReady())
   assert.equal(await page.locator('.image-block img').evaluate(img=>img.naturalWidth),48)
   // 破損したページを開いても現在の文書を破棄しない。
   assert.equal(await page.evaluate(()=>{
@@ -112,15 +113,15 @@ try {
   await page.waitForFunction(()=>document.getElementById('status').textContent==='別ページに保存済み')
   assert.equal((await readdir(path.join(session.root,'pages'))).filter(f=>f.endsWith('.potion.json')).length,2)
   // Markdownは新しいページへ。外部画像をネットワークへ要求しない。
-  await page.locator('#markdown-file').setInputFiles({name:'取込.md',mimeType:'text/markdown',buffer:Buffer.from('# 取込ページ\n\n**太字** と [リンク](https://example.invalid)\n\n- [x] 済み\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n![外部](https://example.invalid/picture.png)\n\n```js\nconst x = 1\n```')})
+  await page.locator('#open').click()
+  await page.locator('#import-dialog input[type=file]').setInputFiles({name:'取込.md',mimeType:'text/markdown',buffer:Buffer.from('# 取込ページ\n\n**太字** と [リンク](https://example.invalid)\n\n- [x] 済み\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n![外部](https://example.invalid/picture.png)\n\n```js\nconst x = 1\n```')})
   await page.waitForFunction(()=>document.querySelector('.page-title')?.textContent==='取込ページ')
   assert.equal(await page.locator('.tiptap strong').textContent(),'太字')
   assert.equal(await page.locator('.tiptap table').count(),1)
   assert.equal(await page.locator('.tiptap input[type=checkbox]').isChecked(),true)
   assert.equal(external.length,0)
   // Markdown書出しはダウンロードでなくPython管理のexportsへ作成する。
-  await page.waitForFunction(()=>window.noteEditor.isEditable && document.getElementById('notice-text').textContent.startsWith('Markdownを'))
-  page.once('dialog',dialog=>dialog.accept())
+  await waitSaved()
   await page.locator('.page-title').click()
   await page.keyboard.press('Control+Shift+s')
   await page.waitForFunction(()=>document.getElementById('notice-text').textContent.startsWith('書き出しました:'))

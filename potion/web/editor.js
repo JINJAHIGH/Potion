@@ -1,6 +1,7 @@
 import {renderDiagram} from './diagrams.js'
 import {editDiagram} from './diagram-editor.js'
 import {TableOfContents,refreshOutline} from './toc.js'
+import {fonts} from './settings.js'
 import {Mark,markdownSyntax} from './vendor.js'
 import {clipboardContent,copyContent,copyEvent} from './clipboard.js'
 import {Column,Columns,insertColumns} from './columns.js'
@@ -50,7 +51,15 @@ function sendAction(action) { closeMenu(); window.dispatchEvent(new CustomEvent(
 function dirtyState() { return JSON.stringify(editor.getJSON()) !== savedJSON }
 function updateStatus() { requestAnimationFrame(()=>refreshOutline(editor)); const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'; $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/'); document.title = title + ' — Potion' }
 function setDocAttr(name, value) { const tr = editor.state.tr.setDocAttribute(name, value); editor.view.dispatch(closeHistory(tr)); applyPageStyle() }
-function applyPageStyle() { const attrs = editor.state.doc.attrs; $('paper').classList.toggle('wide', !!attrs.wide); $('paper').classList.toggle('small', !!attrs.small); $('editor').style.fontFamily = attrs.font === 'serif' ? 'Georgia, "Yu Mincho", serif' : attrs.font === 'mono' ? 'Consolas, "Yu Gothic UI", monospace' : ''; $('emoji').hidden = !attrs.icon; $('emoji').textContent = attrs.icon || ''; $('add-icon').hidden = !!attrs.icon }
+function applyPageStyle() {
+  const attrs = editor.state.doc.attrs, paper = $('paper')
+  paper.classList.toggle('wide', !!attrs.wide)
+  paper.classList.toggle('small', !!attrs.small)
+  // 標準に戻したときは環境設定の本文フォントを引き継ぐ。
+  if (attrs.font === 'serif' || attrs.font === 'mono') paper.style.setProperty('--text-font', fonts[attrs.font])
+  else paper.style.removeProperty('--text-font')
+  $('emoji').hidden = !attrs.icon; $('emoji').textContent = attrs.icon || ''; $('add-icon').hidden = !!attrs.icon
+}
 
 const Root = TiptapNode.create({ name: 'doc', topNode: true, content: 'pageTitle block+', addAttributes() { return { icon: { default: '' }, wide: { default: false }, small: { default: false }, font: { default: 'sans' } } } })
 const PageTitle = TiptapNode.create({
@@ -60,12 +69,21 @@ const PageTitle = TiptapNode.create({
 })
 const RawBlock = TiptapNode.create({ name: 'rawBlock', group: 'block', content: 'text*', marks: '', code: true, defining: true, parseHTML: () => [{ tag: 'pre[data-raw]' }], renderHTML: () => ['pre', { 'data-raw': '', class: 'raw-block' }, 0] })
 
+// 本文とプレースホルダーを描画してから、大きな画像を一度に展開しないようにする。
+const imageJobs = new WeakMap()
+const decoders = [Promise.resolve(), Promise.resolve()]
+function queueImage(dom, decode) {
+  const painted = new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  const job = Promise.all([painted, decoders.shift()]).then(decode)
+  decoders.push(job)
+  imageJobs.set(dom, job)
+}
 const NoteImage = Image.extend({
   addAttributes() { return { ...this.parent?.(), width: { default: 600 }, align: {default:'center'}, reference: {default:''}, alt: { default: '' } } },
   addNodeView() { return ({ node, getPos, editor: ed }) => {
     let current = node
     const dom = el('figure', 'image-block'); dom.contentEditable = 'false'
-    const img = el('img'); img.draggable = false
+    const img = el('img'); img.draggable = false; img.decoding = 'async'
     const handle = el('span', 'resize-handle'); handle.title = 'ドラッグして幅を変更'
     const controls = el('div', 'image-actions')
     const caption = el('input', 'image-caption'); caption.placeholder = 'キャプションを追加'; caption.setAttribute('aria-label', '画像の代替テキスト')
@@ -76,9 +94,56 @@ const NoteImage = Image.extend({
     handle.onpointerdown = event => { event.preventDefault(); const startX = event.clientX, startWidth = dom.getBoundingClientRect().width; handle.setPointerCapture(event.pointerId); handle.onpointermove = move => { dom.style.width = `${Math.max(48, Math.min(dom.parentElement.clientWidth, startWidth + (move.clientX - startX)*(current.attrs.align==='right'?-1:current.attrs.align==='center'?2:1)))}px` }; handle.onpointerup = () => { commit({ width: Math.round(dom.getBoundingClientRect().width) }); handle.onpointermove = handle.onpointerup = null }; handle.onpointercancel = () => { dom.style.width = `${current.attrs.width}px`; handle.onpointermove = handle.onpointerup = null } }
     for(const [align,label] of [['left','左揃え'],['center','中央揃え'],['right','右揃え']])controls.append(button(label,label,()=>commit({align})))
     const missing = el('div', 'image-missing', '参照先の画像を表示できません。ファイルの移動・削除や接続を確認してください。')
-    function refresh() { const uri = assets[current.attrs.src] || (/^data:image\/(png|jpeg);base64,/.test(current.attrs.src || '') ? current.attrs.src : ''); img.hidden = !uri; missing.hidden = !!uri; if (uri) img.src = uri; img.alt = current.attrs.alt || ''; dom.dataset.align=current.attrs.align||'center';dom.style.marginLeft=current.attrs.align==='left'?'0':'auto';dom.style.marginRight=current.attrs.align==='right'?'0':'auto'; dom.style.width = `${current.attrs.width || 600}px`; width.value = current.attrs.width || 600; caption.value = current.attrs.alt || '' }
-    dom.append(img, missing, controls, handle, caption); refresh()
-    return { dom, update(next) { if (next.type !== node.type) return false; current = next; refresh(); return true }, stopEvent: event => event.target !== img && event.target !== dom, ignoreMutation: () => true }
+    const placeholder = el('div', 'image-loading', '読み込み中')
+    let version = 0
+    function loadImage(src) {
+      const ticket = ++version
+      const uri = assets[src] || (/^data:image\/(png|jpeg);base64,/.test(src || '') ? src : '')
+      img.removeAttribute('src')
+      imageJobs.delete(dom)
+      img.hidden = true
+      missing.hidden = !!uri
+      placeholder.hidden = !uri
+      dom.setAttribute('aria-busy', String(!!uri))
+      if (!uri) return
+      queueImage(dom, async () => {
+        if (ticket !== version) return
+        try {
+          img.src = uri
+          await img.decode()
+          if (ticket === version) img.hidden = false
+        } catch {
+          if (ticket === version) missing.hidden = false
+        } finally {
+          if (ticket === version) {
+            placeholder.hidden = true
+            dom.setAttribute('aria-busy', 'false')
+          }
+        }
+      })
+    }
+    function refresh() {
+      const {alt, align, width: pixels} = current.attrs
+      img.alt = caption.value = alt || ''
+      dom.dataset.align = align || 'center'
+      dom.style.marginLeft = align === 'left' ? '0' : 'auto'
+      dom.style.marginRight = align === 'right' ? '0' : 'auto'
+      dom.style.width = (pixels || 600) + 'px'
+      width.value = pixels || 600
+    }
+    dom.append(img, placeholder, missing, controls, handle, caption)
+    refresh(); loadImage(current.attrs.src)
+    return {
+      dom,
+      update(next) {
+        if (next.type !== node.type) return false
+        if (next.attrs.src !== current.attrs.src) loadImage(next.attrs.src)
+        current = next; refresh(); return true
+      },
+      destroy() { version++; img.removeAttribute('src') },
+      stopEvent: event => event.target !== img && event.target !== dom,
+      ignoreMutation: () => true,
+    }
   } },
 }).configure({ allowBase64: true })
 
@@ -92,25 +157,56 @@ const NoteCode = CodeBlockLowlight.extend({
     for (const [id, name] of Object.entries(languages)) { const option = el('option', '', name); option.value = id; select.append(option) }
     const commit = attrs => ed.view.dispatch(closeHistory(ed.state.tr.setNodeMarkup(getPos(), undefined, { ...current.attrs, ...attrs })))
     select.onchange = () => commit({ language: select.value })
-    actions.append(button('行番号', '行番号を表示', () => commit({ lines: !current.attrs.lines })), button('折り返し', 'コードを折り返す', () => commit({ wrap: !current.attrs.wrap })), button('コピー', 'コードをコピー', () => { navigator.clipboard.writeText(current.textContent).then(()=>toast('コードをコピーしました')).catch(()=>toast('コピーできません。本文を選択してコピーしてください')) }))
-    const preview=el('div','mermaid-preview','ビジュアル編集ボタンから図を作成できます。');preview.contentEditable='false'
+    const lineButton=button('行番号', '行番号を表示', () => commit({ lines: !current.attrs.lines }))
+    const wrapButton=button('折り返し', 'コードを折り返す', () => commit({ wrap: !current.attrs.wrap }))
+    actions.append(lineButton, wrapButton, button('コピー', 'コードをコピー', () => { navigator.clipboard.writeText(current.textContent).then(()=>toast('コードをコピーしました')).catch(()=>toast('コピーできません。本文を選択してコピーしてください')) }))
+    const preview=el('div','mermaid-preview');preview.contentEditable='false'
     const mode=button('','コードモード',()=>{previewMode=!previewMode;refresh()})
     const visual=button('','ビジュアル編集',()=>{let original=current.textContent;editDiagram(original,async value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])));original=value})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
     mode.className='mermaid-mode';visual.className='mermaid-edit';actions.append(mode,visual)
     const zoomTools=el('span','preview-zoom');let zoom=1
-    const setZoom=delta=>{zoom=Math.max(.25,Math.min(4,zoom+delta));const root=preview.querySelector('svg');if(root){const box=root.viewBox.baseVal;root.style.maxWidth='none';root.style.width=box.width*zoom+'px';root.style.height=box.height*zoom+'px'}zoomLabel.textContent=Math.round(zoom*100)+'%'}
-    const zoomLabel=el('span','','100%');zoomTools.append(button('−','縮小',()=>setZoom(-.25)),zoomLabel,button('+','拡大',()=>setZoom(.25)),button('100%','倍率を戻す',()=>{zoom=1;setZoom(0)}));actions.append(zoomTools)
+    function setZoom(value){
+      zoom=Math.max(.25,Math.min(4,value))
+      zoomLabel.textContent=Math.round(zoom*100)+'%'
+      dom.style.setProperty('--code-zoom',zoom)
+      const root=preview.querySelector('svg')
+      if(root){
+        const box=root.viewBox.baseVal
+        root.style.maxWidth='none'
+        root.style.width=box.width*zoom+'px';root.style.height=box.height*zoom+'px'
+      }
+      requestAnimationFrame(alignLines)
+    }
+    const zoomLabel=button('100%','倍率を戻す',()=>setZoom(1))
+    zoomTools.append(button('−','縮小',()=>setZoom(zoom-.25)),zoomLabel,button('+','拡大',()=>setZoom(zoom+.25)))
+    actions.prepend(zoomTools)
     bar.append(select, actions); pre.append(code); content.append(numbers, pre); dom.append(bar, content,preview)
     function refresh() { select.value = current.attrs.language || 'text'; numbers.hidden = !current.attrs.lines; numbers.replaceChildren(...current.textContent.split('\n').map((line,i)=>{const n=el('div','',i+1);n.dataset.line=line;return n}));dom.dataset.language=current.attrs.language; dom.classList.toggle('wrap', !!current.attrs.wrap)
       const diagram=current.attrs.language==='mermaid',markdown=current.attrs.language==='markdown',canPreview=diagram||markdown;mode.hidden=!canPreview;visual.hidden=!diagram;content.hidden=canPreview&&previewMode;preview.hidden=!canPreview||!previewMode
-      actions.children[0].hidden=actions.children[1].hidden=canPreview&&previewMode;zoomTools.hidden=!diagram||!previewMode
+      lineButton.hidden=wrapButton.hidden=content.hidden
+      if(!diagram||!current.textContent.trim()){
+        renderTicket++;rendered='';imageJobs.delete(preview);preview.classList.remove('diagram-error')
+        preview.textContent=diagram?'ビジュアル編集ボタンから図を作成できます。':''
+      }
       if(markdown&&previewMode){preview.innerHTML=markdownParser.render(current.textContent);for(const a of preview.querySelectorAll('a'))a.removeAttribute('href')}
-      if(!diagram)renderTicket++
       mode.replaceChildren(faIcon(previewMode?'code':'preview'));mode.title=previewMode?'コードモード':'プレビューモード';mode.setAttribute('aria-label',mode.title)
-      if(diagram&&previewMode&&rendered!==current.textContent){rendered=current.textContent;const ticket=++renderTicket;preview.classList.remove('diagram-error');preview.textContent='図を描画しています…';renderDiagram(rendered).then(svg=>{if(alive&&ticket===renderTicket){preview.innerHTML=svg;setZoom(0)}}).catch(error=>{if(alive&&ticket===renderTicket){preview.textContent='図を表示できません。コードモードで確認してください。 '+error.message;preview.classList.add('diagram-error')}})}
+      if(diagram&&previewMode&&current.textContent.trim()&&rendered!==current.textContent){
+        rendered=current.textContent
+        const ticket=++renderTicket
+        preview.classList.remove('diagram-error')
+        preview.textContent='図を描画しています…'
+        imageJobs.set(preview,renderDiagram(rendered).then(svg=>{
+          if(!alive||ticket!==renderTicket)return
+          preview.innerHTML=svg;setZoom(zoom)
+        }).catch(error=>{
+          if(!alive||ticket!==renderTicket)return
+          preview.textContent='図を表示できません。コードモードで確認してください。 '+error.message
+          preview.classList.add('diagram-error')
+        }))
+      }
     }
     const alignLines=()=>{
-      if(!current.attrs.lines||content.hidden)return
+      if(!alive||!current.attrs.lines||content.hidden)return
       const style=getComputedStyle(pre);numbers.style.font=style.font
       const sample=document.createElement('div');sample.style.cssText='position:absolute;visibility:hidden;padding:0;margin:0;overflow-wrap:anywhere;'
       sample.style.whiteSpace=current.attrs.wrap?'pre-wrap':'pre';sample.style.width=pre.clientWidth+'px';sample.style.font=style.font;sample.style.tabSize=style.tabSize
@@ -331,27 +427,30 @@ function pageMenu(section='page') {
   let items,title='ページ'
   if(section==='appearance'){
     title='外観とレイアウト';items=[back,{symbol:'layout',label:'左右の余白を縮小',shortcut:attrs.wide?'オン':'オフ',run:()=>{setDocAttr('wide',!attrs.wide);pageMenu(section)}},{symbol:'font',label:'文字を小さく',shortcut:attrs.small?'オン':'オフ',run:()=>{setDocAttr('small',!attrs.small);pageMenu(section)}}]
-  }else if(section==='import'||section==='export'){
-    title=section==='import'?'取り込む':'書き出す';items=[back,...[['markdown','Markdown'],['html','HTML'],['text','テキストファイル']].map(([format,label])=>({symbol:'file',label,run:run({type:section,format})}))]
-    if(section==='import')items.push({symbol:'more',label:'その他',shortcut:'›',run:()=>pageMenu('other')})
-  }else if(section==='other'){
-    title='その他を取り込む';items=[{...back,run:()=>pageMenu('import')},{symbol:'folder',label:'ファイル',run:run({type:'import',format:'file'})},{symbol:'globe',label:'ウェブサイト',run:run({type:'import',format:'website'})}]
+  }else if(section==='export'){
+    title='書き出す';items=[back,...[['markdown','Markdown'],['html','HTML'],['text','テキストファイル'],['pdf','PDF']].map(([format,label])=>({symbol:'file',label,run:run({type:section,format})}))]
   }else items=[
     {symbol:'copy',label:'ページのコンテンツをコピー',run:run('copy')},
     {symbol:'copy',label:'複製',run:run('duplicate')},
     {symbol:'layout',label:'外観とレイアウト',shortcut:'›',run:()=>pageMenu('appearance')},
-    {symbol:'import',label:'取り込む',shortcut:'›',run:()=>pageMenu('import')},
+    {symbol:'import',label:'開く',shortcut:'Ctrl+O',run:run('open')},
     {symbol:'export',label:'書き出す',shortcut:'›',run:()=>pageMenu('export')},
     {symbol:'file',label:'パスワード保護',run:run('password')},
-    {symbol:'file',label:'PDF出力・印刷',run:run('print')},
+    {symbol:'file',label:'印刷',run:run('print')},
     {symbol:'save',label:'保存',shortcut:'Ctrl+S',run:run('save')},
     {symbol:'exit',label:'保存してPotionを終了',run:run('exit')},
   ]
+  if(section==='page'&&window.Note.externalFile?.())items=items.filter(item=>item.label!=='パスワード保護')
   renderMenu(items,title,r.right-290,r.bottom+6,{compact:true})
   if(section==='appearance'){
-    const fonts=el('div','font-options')
-    for(const [id,label,family] of [['sans','標準','sans-serif'],['serif','明朝','serif'],['mono','等幅','monospace']]){const item=button('',label,()=>{setDocAttr('font',id);pageMenu(section)});item.style.fontFamily=family;item.append(el('span','','Ag'),el('small','',label));item.setAttribute('aria-pressed',String(attrs.font===id));fonts.append(item)}
-    $('menu').prepend(fonts)
+    const options=el('div','font-options')
+    for(const [id,label] of [['sans','標準'],['serif','明朝'],['mono','等幅']]){
+      const item=button('',label,()=>{setDocAttr('font',id);pageMenu(section)})
+      item.style.fontFamily=id==='sans'?'var(--text-font)':fonts[id]
+      item.append(el('span','','Ag'),el('small','',label))
+      item.setAttribute('aria-pressed',String(attrs.font===id));options.append(item)
+    }
+    $('menu').prepend(options)
   }
   if(section==='page'){const info=window.Note.pageMetadata?.()||{},footer=el('div','page-metadata');footer.textContent=info.updatedAt?'最終更新 · '+(info.updatedBy||'この端末')+'\n'+new Date(info.updatedAt).toLocaleString():'更新情報は次の保存時に記録されます';$('menu').append(footer)}
   place($('menu'),r.right-290,r.bottom+6)
@@ -420,6 +519,7 @@ document.addEventListener('contextmenu',contextMenu)
 document.addEventListener('mousedown', event => { if (!event.target.closest('.popover,#handles,[data-format],#page-menu,#add-icon,#emoji')) closeMenu() })
 document.addEventListener('keydown', event => {
   if (event.isComposing || editor?.view.composing || event.keyCode === 229) return
+  if(event.target.closest?.('dialog[open]'))return
   if (!$('menu').hidden) {
     if (event.key === 'Tab') { closeMenu(); return }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); const { $from } = editor.state.selection; dismissedSlash = `${$from.start()}:${$from.parent.textBetween(0, $from.parentOffset, '\n')}`; closeMenu(); editor.commands.focus(); return }
@@ -455,6 +555,7 @@ function createEditor(content) {
   window.noteEditor = editor
 }
 window.Note = {
+  imagesReady:()=>Promise.all([...editor.view.dom.querySelectorAll('.image-block,.mermaid-preview:not([hidden])')].map(dom=>imageJobs.get(dom))),
   setTabsEditable:(ids,value)=>{for(const id of ids){const target=id===activeTab?editor:tabEditors.get(id)?.editor;target?.setEditable(value,false)}},
   refreshOutline:()=>{updateStatus()},
   copy:(format='markdown',whole=false)=>copyContent(editor,format,whole),

@@ -1,30 +1,151 @@
 import {icon} from './icons.js'
-export function showImport({mode='markdown',convert,commit}) {
+
+const maxBytes=16*1024*1024
+function modeFor(name) {
+  const extension=name.split('.').pop().toLowerCase()
+  return ({md:'markdown',markdown:'markdown',html:'html',htm:'html',txt:'text'})[extension]||'file'
+}
+
+export function filePayload(file) {
+  if(!file||file.size>maxBytes)throw Error('16MB以下のファイルを選んでください。')
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve({name:file.name,mode:modeFor(file.name),data:String(reader.result).split(',')[1]})
+    reader.onerror=()=>reject(Error('ファイルを読み取れません。'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export function showImport({convert,commit}) {
   document.getElementById('import-dialog')?.remove()
-  const dialog=document.createElement('dialog');dialog.id='import-dialog';dialog.className='transfer-dialog'
-  const heading=document.createElement('h2');heading.textContent='取り込む';heading.id='import-title';dialog.setAttribute('aria-labelledby',heading.id)
-  const close=document.createElement('button');close.className='dialog-close';close.append(icon('close'));close.setAttribute('aria-label','取込画面を閉じる');close.onclick=()=>dialog.close()
-  const kinds=document.createElement('div');kinds.className='import-kinds'
-  const hint=document.createElement('p');hint.className='transfer-hint'
-  const drop=document.createElement('button');drop.className='import-drop';drop.type='button';drop.append(icon('upload'),document.createTextNode('ファイルを選択、またはここへドロップ'))
-  const file=document.createElement('input');file.type='file';file.hidden=true
-  const url=document.createElement('input');url.type='url';url.placeholder='https://example.com/article';url.setAttribute('aria-label','取り込むウェブサイトのURL')
-  const fetch=document.createElement('button');fetch.textContent='本文を取得';fetch.className='primary'
-  const status=document.createElement('p');status.setAttribute('role','status')
-  const preview=document.createElement('textarea');preview.readOnly=true;preview.hidden=true;preview.setAttribute('aria-label','取込内容のプレビュー')
-  const add=document.createElement('button');add.className='primary';add.textContent='新しいページに追加';add.hidden=true
-  let result=null,busy=false,generation=0
-  function select(value){mode=value;generation++;result=null;preview.hidden=add.hidden=true;status.textContent='';drop.hidden=file.hidden=mode==='website';file.hidden=true;url.hidden=fetch.hidden=mode!=='website';file.accept=({markdown:'.md,.markdown',html:'.html,.htm',text:'.txt',file:''})[mode]||''
-    hint.textContent=mode==='website'?'指定した公開URLの本文を取得します。画像・スクリプトの追加読込みやログインは行いません。':'16MBまで。元ファイルは変更しません。画像説明・音声文字起こし・外部サービスによる変換は無効です。'
-    for(const button of kinds.children)button.setAttribute('aria-pressed',String(button.dataset.mode===mode))
+  const dialog=document.createElement('dialog')
+  dialog.id='import-dialog';dialog.className='transfer-dialog'
+  dialog.setAttribute('aria-labelledby','import-title')
+  dialog.innerHTML='<button class="dialog-close" aria-label="閉じる"></button><h2 id="import-title">開く</h2>'+
+    '<div class="import-kinds" role="tablist" aria-label="開く場所"></div><p class="transfer-hint"></p>'+
+    '<button class="import-drop">ファイルを選択、またはここへドロップ</button><input type="file" hidden>'+
+    '<input type="url" required placeholder="https://example.com/article" aria-label="ウェブサイトのURL">'+
+    '<button class="primary">開く</button><p role="status"></p>'
+  const find=selector=>dialog.querySelector(selector)
+  const close=find('.dialog-close'),kinds=find('.import-kinds'),hint=find('.transfer-hint')
+  const drop=find('.import-drop'),file=find('input[type=file]'),url=find('input[type=url]'),open=find('.primary'),status=find('[role=status]')
+  close.append(icon('close'));close.onclick=()=>dialog.close()
+  drop.prepend(icon('upload'))
+  function select(mode){
+    status.textContent=''
+    drop.hidden=mode==='website';url.hidden=open.hidden=!drop.hidden
+    hint.textContent=drop.hidden?'公開URLの本文だけを取得し、新しいページで開きます。':
+      'Markdown・HTML・テキスト・Office・PDFなどを自動判定します（16MBまで）。選択すると新しいページを作成します。ドロップした文書は対応形式なら元ファイルに保存できます。'
+    for(const button of kinds.children)button.setAttribute('aria-selected',String(button.dataset.mode===mode))
+    if(drop.hidden)url.focus()
   }
-  async function run(payload){if(busy)return;busy=true;const request=++generation;status.textContent='読み込み中… 編集や自動保存は続けられます。';preview.hidden=add.hidden=true;result=null
-    try{const converted=await convert({...payload,mode});if(request!==generation||!dialog.open)return;result=converted;preview.value=converted.text;preview.hidden=add.hidden=false;status.textContent='内容を確認して追加してください。外部画像は取り込みません。'}catch(error){status.textContent=error.message}finally{busy=false}}
-  async function read(selected){if(!selected)return;if(selected.size>16*1024*1024){status.textContent='16MB以下のファイルを選んでください。';return}const reader=new FileReader();reader.onload=()=>run({name:selected.name,data:String(reader.result).split(',')[1]});reader.onerror=()=>{status.textContent='ファイルを読み取れません。'};reader.readAsDataURL(selected)}
-  for(const [value,label] of [['markdown','Markdown'],['html','HTML'],['text','テキスト'],['file','その他のファイル'],['website','ウェブサイト']]){const button=document.createElement('button');button.dataset.mode=value;button.textContent=label;button.onclick=()=>select(value);kinds.append(button)}
-  drop.onclick=()=>file.click();file.onchange=()=>{read(file.files[0]);file.value=''}
-  drop.ondragover=event=>{event.preventDefault();drop.classList.add('drag-over')};drop.ondragleave=()=>drop.classList.remove('drag-over');drop.ondrop=event=>{event.preventDefault();drop.classList.remove('drag-over');if(event.dataTransfer.files.length!==1){status.textContent='1ファイルずつ取り込んでください。';return}read(event.dataTransfer.files[0])}
-  fetch.onclick=()=>{if(url.reportValidity())run({url:url.value})};url.required=true
-  add.onclick=async()=>{if(!result)return;add.disabled=true;try{await commit(result);dialog.close()}catch(error){status.textContent=error.message}finally{add.disabled=false}}
-  dialog.onkeydown=event=>{if(event.key==='Escape'){event.stopPropagation();dialog.close()}};dialog.onclose=()=>{generation++;dialog.remove()};dialog.append(close,heading,kinds,hint,drop,file,url,fetch,status,preview,add);document.body.append(dialog);select(mode);dialog.show() // 非モーダルで、変換中も本文を編集できる。
+  async function run(payload){
+    if(drop.disabled)return
+    for(const button of [...kinds.children,drop,open])button.disabled=true
+    status.textContent='読み込み中…'
+    try{
+      const result=await convert(await payload)
+      if(!dialog.open||!dialog.isConnected)return
+      await commit(result)
+      dialog.close()
+    }catch(error){status.textContent=error.message}
+    finally{for(const button of [...kinds.children,drop,open])button.disabled=false}
+  }
+  for(const [value,label] of [['file','ファイル'],['website','ウェブサイト']]){
+    const button=document.createElement('button')
+    button.dataset.mode=value;button.textContent=label;button.setAttribute('role','tab')
+    button.onclick=()=>select(value);kinds.append(button)
+  }
+  drop.onclick=()=>file.click()
+  file.onchange=()=>{if(file.files.length)run(Promise.resolve().then(()=>filePayload(file.files[0])).finally(()=>{file.value=''}))}
+  open.onclick=()=>{if(url.reportValidity())run({mode:'website',url:url.value})}
+  dialog.onkeydown=event=>{
+    if(event.key==='Escape'){event.stopPropagation();dialog.close()}
+    if(event.key==='Enter'&&event.target===url&&!event.isComposing)open.click()
+    if(event.target.getAttribute('role')==='tab'&&['ArrowLeft','ArrowRight'].includes(event.key)){
+      event.preventDefault();const next=event.target===kinds.firstChild?kinds.lastChild:kinds.firstChild;next.focus();next.click()
+    }
+  }
+  dialog.onclose=()=>dialog.remove()
+  document.body.append(dialog);select('file');dialog.show()
+}
+
+// 通常のブロック移動・タブ移動・本文への画像挿入は既存の操作に任せる。
+export function acceptFiles(open,report){
+  function matches(event){
+    const data=event.dataTransfer
+    return data?.types.includes('Files')&&!(event.target.closest?.('#editor')&&data.items.length&&
+      [...data.items].every(item=>/^image\/(png|jpeg)$/.test(item.type)))
+  }
+  const clear=()=>document.body.classList.remove('file-drag')
+  addEventListener('dragover',event=>{
+    if(!matches(event)){clear();return}
+    event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='copy'
+    document.body.classList.add('file-drag')
+  },true)
+  addEventListener('dragleave',event=>{if(!event.relatedTarget)clear()},true)
+  addEventListener('dragend',clear)
+  addEventListener('drop',async event=>{
+    clear()
+    if(!matches(event))return
+    event.preventDefault();event.stopPropagation()
+    // Edgeではdropハンドラの同期処理中だけハンドルを取得できる。
+    const items=[...event.dataTransfer.items].filter(item=>item.kind==='file')
+    const requests=items.map(item=>({
+      file:item.getAsFile(),handle:item.getAsFileSystemHandle?.().catch(()=>null)
+    }))
+    document.getElementById('import-dialog')?.close()
+    const errors=[]
+    for(const request of requests){
+      try{
+        const handle=await request.handle
+        if(handle?.kind==='directory'||(!request.file&&!handle))throw Error('フォルダ内のファイルを選んでください。')
+        await open(handle?await handle.getFile():request.file,handle)
+      }catch(error){errors.push(error.message)}
+    }
+    if(errors.length)report(Error(errors.join(' ')))
+  },true)
+}
+
+async function revisionOf(handle){
+  const file=await handle.getFile()
+  if(file.size>maxBytes)throw Error('元ファイルのサイズが変わりました。')
+  const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('')
+}
+
+export async function saveExternal(api,external,value){
+  if(!external.dropped)return api('external-save',value)
+  if(!external.handle){
+    if(!window.showOpenFilePicker)throw Error('元ファイルの書き込み権限を取得できません。「Potionで開く」をお試しください。')
+    const [chosen]=await window.showOpenFilePicker()
+    if(chosen.name!==external.filename||await revisionOf(chosen)!==value.revision)throw Error('元と同じファイルを選んでください。')
+    external.handle=chosen
+  }
+  const handle=external.handle
+  if(await handle.requestPermission({mode:'readwrite'})!=='granted')throw Error('保存には元ファイルへの書き込み許可が必要です。')
+  const result=await api('external-save',value)
+  const revision=await revisionOf(handle)
+  if(revision===result.revision)return result
+  const conflict=Error('元ファイルが外部で変更されました。上書きを中止しました。')
+  if(revision!==value.revision)throw conflict
+  const writer=await handle.createWritable()
+  try{
+    await writer.write(Uint8Array.from(atob(result.data),character=>character.charCodeAt(0)))
+    if(await revisionOf(handle)!==revision)throw conflict
+    await writer.close()
+  }catch(error){await writer.abort().catch(()=>{});throw error}
+  if(await revisionOf(handle)!==result.revision)throw Error('保存結果が一致しません。元ファイルを確認してください。')
+  return result
+}
+
+export function confirmExternal(filename){
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog')
+    dialog.className='settings-dialog file-confirm'
+    dialog.innerHTML='<h2>変更を保存しますか？</h2><p></p><form method="dialog"><button value="discard">保存しない</button><button value="cancel" autofocus>キャンセル</button><button class="primary" value="save">保存</button></form>'
+    dialog.querySelector('p').textContent=filename+' に未保存の変更があります。'
+    dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue||'cancel')}
+    document.body.append(dialog);dialog.showModal()
+  })
 }

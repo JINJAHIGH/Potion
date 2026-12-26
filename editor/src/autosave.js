@@ -5,6 +5,7 @@ export class Autosave {
     this.tail=Promise.resolve();this.enabled=true
   }
   dirty(tab) { return tab.change !== tab.committed }
+  automatic(tab) { return tab?.autoSave ?? this.enabled }
   changed(tab) {
     tab.change++
     tab.dirtySince ||= Date.now()
@@ -13,7 +14,7 @@ export class Autosave {
   }
   schedule(tab) {
     clearTimeout(tab.timer)
-    if(!this.enabled || tab.transient || tab.deleting || tab.closed || tab.error || !this.dirty(tab)) return
+    if(!this.automatic(tab) || tab.transient || tab.deleting || tab.closed || tab.error || !this.dirty(tab)) return
     const delay=Math.max(0,Math.min(this.idle,tab.dirtySince+this.interval-Date.now()))
     tab.timer=setTimeout(()=>this.save(tab).catch(()=>{}),delay)
   }

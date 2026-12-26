@@ -144,7 +144,7 @@ try{
   assert.deepEqual(errors,[])
   console.log('PASS: clipboard events, cross-page move, paste across tabs, reload')
 }catch(error){
-  if(page&&!page.isClosed())await page.screenshot({path:'../build/qa29/failure.png'})
+  if(page&&!page.isClosed())await page.screenshot({path:'../build/selection-failure.png'})
   throw error
 }finally{
   await browser?.close()

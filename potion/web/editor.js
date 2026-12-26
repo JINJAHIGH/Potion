@@ -476,6 +476,7 @@ function pageMenu(section='page') {
     {symbol:'save',label:'保存',shortcut:'Ctrl+S',run:run('save')},
     {symbol:'redo',label:'保存してPotionを再起動',run:run('restart')},
     {symbol:'exit',label:'保存してPotionを終了',run:run('exit')},
+    {symbol:'exit',label:'強制実行…',run:run('force')},
   ]
   if(section==='page'&&window.Note.externalFile?.())items=items.filter(item=>item.label!=='パスワード保護')
   renderMenu(items,title,r.right-290,r.bottom+6,{compact:true})

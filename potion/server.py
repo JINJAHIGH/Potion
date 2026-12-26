@@ -41,12 +41,12 @@ class Lifecycle:
         with self.lock:
             # 二重クリックや別ウィンドウからの再要求で保存確認をやり直さない。
             if self.exit_id:
-                return self.restart == restart
+                return self.exit_id if self.restart == restart else None
             self.exit_id = secrets.token_hex(12)
             self.exit_ready.clear()
             self.exit_cancelled = False
             self.restart = restart
-            return True
+            return self.exit_id
 
     def exit_state(self, client):
         with self.lock:
@@ -381,9 +381,10 @@ class Handler(BaseHTTPRequestHandler):
             self.server.life.acknowledge_exit(body['client'], body['request'], body.get('cancel', False))
             return {"ok": True}
         if self.path in ("/api/exit", "/api/restart"):
-            if not self.server.life.request_exit(restart=self.path == "/api/restart"):
+            request_id = self.server.life.request_exit(restart=self.path == "/api/restart")
+            if not request_id:
                 raise ValueError("すでに終了または再起動の処理中です。")
-            return {"ok": True}
+            return {"ok": True, "exit": request_id}
         if self.path in ("/api/ping", "/api/leave"):
             if self.path == '/api/leave' and body.get('drafts'):
                 if not isinstance(body['drafts'], list) or len(body['drafts']) > 100:

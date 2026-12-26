@@ -33,6 +33,7 @@ function notice(text,error=false) {
   byId('export-actions').hidden=true
   byId('notice').hidden=!text; byId('notice-text').textContent=text
   byId('notice').setAttribute('role',error?'alert':'status')
+  byId('notice-force').hidden=!error
   byId('protect').hidden=!error||!current; byId('retry').hidden=!error||!current
 }
 function report(error) { notice(error.message,true) }
@@ -589,7 +590,7 @@ async function protect() {
   byId('status').textContent='別ページに保存済み';notice('別ページに保存しました。元のタブと、保存中に追加した編集も残しています。')
 }
 addEventListener('potion-action',event=>{
-  const actions={password:()=>setPassword(),print:()=>exportPage('print'),save:async()=>{await autosave.flush(tabs.get(current));notice('')},new:()=>navigate(newPage),open:importPage,saveAs:()=>exportPage(),duplicate:()=>navigate(duplicatePage),copy:()=>Note.copy('markdown',true),restart:requestRestart,exit:()=>api('exit').then(heartbeat)}
+  const actions={password:()=>setPassword(),print:()=>exportPage('print'),save:async()=>{await autosave.flush(tabs.get(current));notice('')},new:()=>navigate(newPage),open:importPage,saveAs:()=>exportPage(),duplicate:()=>navigate(duplicatePage),copy:()=>Note.copy('markdown',true),force:showForce,restart:requestRestart,exit:()=>api('exit').then(heartbeat)}
   const action=event.detail;Promise.resolve().then(typeof action==='object'?()=>exportPage(action.format):actions[action]||(()=>{})).catch(report)
 })
 byId('new-page').onclick=()=>navigate(newPage);byId('new-tab').onclick=()=>navigate(newPage)
@@ -622,11 +623,98 @@ document.addEventListener('keydown',event=>{
     navigate(()=>activate(keys[(index+(event.shiftKey?-1:1)+keys.length)%keys.length]))
   }
 })
-addEventListener('beforeunload',event=>{if(hasUnsaved()){event.preventDefault();event.returnValue=''}})
+const forceDialog=byId('force-dialog')
+let forceRequest=null,discardWindow=false
+function showForce(){
+  if(closing||!active)return
+  const tab=tabs.get(current)
+  byId('rescue-info').textContent=''
+  byId('rescue').disabled=forceDialog.querySelector('[data-force="tab"]').disabled=!tab||tab.loading
+  forceDialog.showModal()
+}
+byId('connection-force').onclick=byId('notice-force').onclick=showForce
+byId('force-cancel').onclick=()=>forceDialog.close()
+forceDialog.onkeydown=event=>event.stopPropagation()
+byId('rescue').onclick=()=>{
+  const tab=tabs.get(current),info=byId('rescue-info')
+  if(!tab||tab.loading)return
+  if(tab.protected&&!confirm('保護ページの内容を暗号化されていないファイルに退避しますか？'))return
+  try{
+    const snapshot=Note.snapshotFor(tab.id)
+    if(snapshot.composing)throw Error('文字の変換を確定してください。')
+    const {document:doc,assets}=snapshot
+    const blob=new Blob([JSON.stringify({format:'potion',version:1,document:doc,assets})],{type:'application/json'})
+    const link=document.createElement('a')
+    link.download='Potion-'+Date.now()+'.potion.json'
+    link.href=URL.createObjectURL(blob)
+    try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(link.href),60000)}
+    info.textContent='ダウンロードの完了を確認してください。退避ファイルは「開く」で読み込めます。参照画像は元のファイルが必要です。'
+  }catch(error){info.textContent=error.message}
+}
+function checkForce(){
+  if(closing||!active||restoring||fileBusy||importBusy||windows?.busy||tree?.busy||diagramPending()||
+    window.noteEditor?.view.composing||closingTabs.size||[...tabs.values()].some(t=>t.pending||t.loading||t.moving||t.deleting))
+    throw Error('保存中の処理や入力、図の編集を終えてから実行してください。')
+}
+async function discardTab(tab){
+  if(!tab||current!==tab.id)return
+  checkForce()
+  if(tab.protected){
+    clearTimeout(tab.timer)
+    Note.setTabsEditable([tab.id],false)
+    try{await api('lock',{id:tab.id})}
+    catch(error){Note.setTabsEditable([tab.id],true);autosave.schedule(tab);throw error}
+  }
+  if(tab.external)api('external-close',{id:tab.id}).catch(()=>{})
+  tabs.delete(tab.id);autosave.forget(tab);Note.closeTab(tab.id);titleCache.delete(tab.id)
+  if(!tab.revision)pages=pages.filter(p=>p.id!==tab.id)
+  current=null
+  const next=tabs.keys().next().value
+  if(next)activate(next)
+  else await newPage()
+  rememberTabs();renderTabs();renderPages();notice('')
+  if(tab.revision&&!tab.external)refreshPages().catch(report)
+}
+function closeWithoutSaving(){
+  discardWindow=true;active=false;closing=true
+  for(const tab of tabs.values())clearTimeout(tab.timer)
+  window.noteEditor?.setEditable(false,false)
+  byId('status').textContent='保存せずに終了'
+  byId('connection-warning').hidden=true
+  byId('workspace').inert=true
+  notice('このウィンドウを閉じてください。')
+  window.close()
+}
+async function forceAction(button){
+  checkForce()
+  const action=button.dataset.force,tab=tabs.get(current)
+  const scope=action==='tab'?'今のタブ':'このウィンドウの全タブ'
+  if(!confirm(scope+'の未保存の変更を破棄します。\n「'+button.textContent+'」を実行しますか？'))return
+  forceDialog.close()
+  if(action==='tab')return navigate(()=>discardTab(tab))
+  if(action==='window')return closeWithoutSaving()
+  // 破棄の許可は、この画面で確認した編集と今回の終了要求だけに限定する。
+  const changes=new Map([...tabs.values()].map(t=>[t,t.change]))
+  for(const tab of changes.keys())clearTimeout(tab.timer)
+  forceRequest=api(action).then(({exit})=>({exit,changes})).catch(()=>null)
+  if(!await forceRequest){
+    forceRequest=null
+    for(const tab of tabs.values())autosave.schedule(tab)
+    throw Error('本体に要求を送れません。編集内容は残っています。必要なタブを退避し、本体が停止している場合はPotion.exeを起動してください。')
+  }
+  await heartbeat()
+  // 受付後に確認通信が途絶えても、自動保存は止めたままにしない。
+  if(!closing)for(const tab of tabs.values())autosave.schedule(tab)
+}
+for(const button of forceDialog.querySelectorAll('[data-force]'))button.onclick=()=>forceAction(button).catch(error=>{
+  if(forceDialog.open)byId('rescue-info').textContent=error.message
+  else report(error)
+})
+addEventListener('beforeunload',event=>{if(!discardWindow&&hasUnsaved()){event.preventDefault();event.returnValue=''}})
 addEventListener('pagehide',()=>{
   active=false
   const body={token,client,drafts:[]};let size=0
-  for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading&&!tab.discarded&&autosave.dirty(tab)){
+  for(const tab of [...tabs.values(),...closingTabs.values()])if(!discardWindow&&!tab.loading&&!tab.discarded&&autosave.dirty(tab)){
     const value={...Note.snapshotFor(tab.id),id:tab.id,revision:tab.revision};delete value.composing
     const length=new Blob([JSON.stringify(value)]).size
     if(size+length<54000){body.drafts.push(value);size+=length}
@@ -661,6 +749,7 @@ async function heartbeat() {
       if(++failedPings===failureLimit)connectionWarning.hidden=false
       return
     }
+    if(!active)return
     // 接続が戻っても保存済みとは限らない。保存状態とほかの通知は変更しない。
     failedPings=0
     if(!connectionWarning.hidden){
@@ -674,22 +763,35 @@ async function heartbeat() {
     if(result.exit && exitRequest!==result.exit){
       exitRequest=result.exit
       try {
+        const request=await forceRequest
+        forceRequest=null
+        const force=request?.exit===result.exit
         if(diagramPending()){focusDiagram();throw Error('図の編集を閉じてから終了してください。')}
         if(fileBusy||importBusy||windows?.busy||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
         closing=true;await navigation;window.noteEditor.setEditable(false,false)
-        for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading){
+        if(force){
+          if(closingTabs.size||[...tabs.values()].some(t=>t.pending||t.loading||t.change!==request.changes.get(t)))
+            throw Error('確認後に編集や保存状態が変わりました。もう一度操作してください。')
+          for(const tab of tabs.values())clearTimeout(tab.timer)
+        }else for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading){
           if(tab.external){
             if(!await finishExternal(tab))throw Error('終了をキャンセルしました。')
           }else await autosave.flush(tab)
         }
-        await deleteTail;await mutationTail;await creationTail;await tree.settled();await flushPreferences();await api('exit-ready',{request:exitRequest})
+        await deleteTail;await mutationTail;await creationTail;await tree.settled()
+        if(force)await flushPreferences().catch(()=>{})
+        else await flushPreferences()
+        await api('exit-ready',{request:exitRequest})
+        if(force){closeWithoutSaving();return}
         for(const tab of tabs.values())if(tab.external&&autosave.dirty(tab)){tab.discarded=true;tab.committed=tab.change}
         const status=result.restart?'再起動を待っています':'終了しました'
         byId('status').textContent=status;notice(status+'。このウィンドウは閉じてかまいません。')
         active=false;window.close()
       } catch(error){
         await api('exit-ready',{request:exitRequest,cancel:true}).catch(()=>{})
-        closing=false;window.noteEditor.setEditable(true,false);exitRequest=null;report(error)
+        closing=false;window.noteEditor.setEditable(true,false);exitRequest=null
+        for(const tab of tabs.values())autosave.schedule(tab)
+        report(error)
       }
     }
   } catch(error){report(error)}

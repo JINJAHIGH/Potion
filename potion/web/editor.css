@@ -320,3 +320,13 @@ body.has-blocks .tiptap ::selection{background:transparent}
 body.has-blocks #add-block{visibility:hidden}
 .drag-preview.multi-preview{width:auto;min-width:0;background:var(--panel);font-size:13px;color:var(--fg);padding:8px 14px}
 @media print{.block-layer,.block-marquee{display:none!important}}
+
+#force-dialog{width:min(480px,calc(100vw - 28px));line-height:1.65}
+#force-dialog hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+#force-dialog p{margin:10px 0;color:var(--muted)}
+#force-dialog button{padding:8px 12px;border:1px solid var(--line);margin:3px 0}
+#force-dialog [data-force]{display:block;width:100%;text-align:left;color:#ad352e}
+body.dark #force-dialog [data-force]{color:#ffaca7}
+#force-dialog footer{text-align:right;margin-top:14px}
+#force-dialog #rescue{background:var(--selected);color:var(--fg)}
+body:has(#connection-warning:not([hidden])) #notice-force{display:none}

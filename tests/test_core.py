@@ -173,7 +173,9 @@ class ServerTests(unittest.TestCase):
         life = self.server.life
         self.assertIsNone(life.exit_id)
         self.request('/api/ping', {'client': 'second'})
-        self.assertEqual(self.request('/api/restart', {})[0], 200)
+        status, requested = self.request('/api/restart', {})
+        self.assertEqual(status, 200)
+        self.assertEqual(requested['exit'], life.exit_id)
         _, state = self.request('/api/ping', {})
         self.assertTrue(state['restart'])
         ack = {'request': state['exit']}
@@ -186,7 +188,7 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(life.can_exit())
         self.assertFalse(life.restart)
         self.assertIsNone(life.exit_id)
-        self.request('/api/restart', {})
+        self.assertNotEqual(self.request('/api/restart', {})[1]['exit'], requested['exit'])
         for client in ('test', 'second'):
             self.request('/api/exit-ready', {'request': life.exit_id, 'client': client})
         self.assertTrue(life.can_exit())

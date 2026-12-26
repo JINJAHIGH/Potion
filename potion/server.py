@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             "diagram-catalog.js", "diagram-data.js", "diagram-data.css", "diagram-fields.js",
             "diagram-export.js", "diagrams.js", "tab-windows.js", "toc.js", "save-worker.js",
             "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
-            "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
+            "sidebar.js", "block-menu.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
             *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
         }:
             self.send(404, {"error": "見つかりません。"})

@@ -279,3 +279,32 @@ body.file-drag:after{content:'ドロップして新しいタブで開く';positi
   .code-content pre{white-space:pre-wrap;overflow-wrap:anywhere}
   .tiptap h1,.tiptap h2,.tiptap h3{break-after:avoid}
 }
+
+/* ブロックの操作 */
+.block-target{position:fixed;pointer-events:none;z-index:10;background:rgba(35,131,226,.135);border-radius:5px}
+#menu.block-panel,#block-submenu{width:min(268px,calc(100vw - 16px));max-height:min(540px,calc(100vh - 20px));overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:11px;padding:5px;box-shadow:0 6px 24px #16151914,0 2px 5px #16151908;scrollbar-width:thin}
+#block-submenu{width:min(238px,calc(100vw - 16px));z-index:32}
+.block-panel .menu-input{background:var(--code);padding:6px 9px;margin:5px 6px 7px;border-radius:7px;font-size:13px;outline:none}
+.block-panel .menu-input:focus-visible{border-color:color-mix(in srgb,var(--blue) 45%,var(--line))}
+.block-panel .menu-input::placeholder{color:var(--muted)}
+.block-panel .menu-heading,.block-empty{padding:8px 8px 5px;font-size:12px;color:var(--muted)}
+.block-panel hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+.block-panel .menu-item.compact{gap:9px;padding:5px 8px;min-height:31px;border-radius:5px}
+.block-panel .menu-item.compact .menu-icon{display:grid;place-items:center;flex:none;width:19px;height:19px;border-radius:4px}
+.block-panel .menu-icon .fa-icon{width:14px;height:14px}
+.block-panel .block-label{min-width:0;flex:1}
+.block-panel .block-label>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.block-panel .menu-item strong{font-size:14px;font-weight:400}
+.block-panel .menu-shortcut{display:flex;align-items:center}
+.block-panel .menu-shortcut svg{width:10px;height:11px}
+.block-panel [aria-expanded=true]{background:var(--hover)}
+.block-panel .danger:is(:hover,.active){color:#d44c47;background:#d44c4714}
+.block-panel .menu-icon.swatch{color:#37352f}
+#outline-bar{scrollbar-width:none;max-height:min(60vh,calc(100vh - 180px))}
+#outline-bar a{color:color-mix(in srgb,var(--fg) 17%,var(--bg));height:14px;padding:6px 0}
+#outline-bar a:before{transition:background-color var(--motion-fast)}
+#outline-bar:is(:hover,:focus-within) a{color:var(--muted)}
+#outline-bar:is(:hover,:focus-within) a:hover{color:var(--blue)}
+#outline-bar a[aria-current=location]{color:#1c1c1a;font-weight:600}
+body.dark #outline-bar a[aria-current=location]{color:#fff}
+@media print{.block-target,#block-submenu{display:none!important}}

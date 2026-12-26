@@ -206,6 +206,50 @@ function renderRecent(){
   }
 }
 Note.folderPath=()=>tree?.path(current)||[]
+Note.blockTargets=()=>pages.filter(page=>{
+  const tab=tabs.get(page.id)
+  return page.id!==current&&!page.invalid&&!page.protected&&!tab?.protected&&!tab?.external&&
+    !tab?.loading&&!tab?.deleting&&!closingTabs.has(page.id)&&!deletingIds.has(page.id)&&(!tab||tab.revision)
+}).map(page=>({id:page.id,label:titleFor(page.id),path:tree.path(page.id).join(' / ')}))
+
+Note.moveToPage=async(id,node,remove)=>{
+  const source=tabs.get(current),dest=tabs.get(id),target=Note.blockTargets().find(item=>item.id===id)
+  if(!source||!target||closing||fileBusy||restoring||source.moving||dest?.moving||ownsDiagram(id)||ownsDiagram(current))
+    throw Error('ページの処理を終えてから移動してください。')
+  if(source.protected&&!confirm('このブロックをパスワード保護のないページへ移動しますか？'))return
+  await foreground(async()=>{
+    if(dest?.pending)await dest.pending
+    if(dest&&autosave.dirty(dest)){
+      if(!autosave.automatic(dest)||dest.error)throw Error('先に移動先のページを保存してください。')
+      await autosave.flush(dest)
+    }
+    const page=dest?{...Note.snapshotFor(id),revision:dest.revision}:await api('read',{id,skipProtected:true})
+    const media={},original=Note.duplicateSnapshotFor(source.id)
+    const includeImage=child=>{
+      if(child.type.name!=='image')return
+      const key=child.attrs.src
+      if(key.startsWith('potion-asset:')){
+        page.assets[key]=original.assets[key]
+        media[key]=original.assets[key]
+      }else if(original.previews[key])media[key]=original.previews[key]
+    }
+    includeImage(node);node.descendants(includeImage)
+    // 競合・通信失敗時には移動元を変更しない。開いている移動先も同じ版に揃える。
+    const append=dest&&Note.prepareAppend(id,node,media)
+    page.document.content.push(node.toJSON())
+    window.noteEditor.schema.nodeFromJSON(page.document).check()
+    const result=await enqueueMutation(()=>api('save',{id,revision:page.revision,document:page.document,assets:page.assets}))
+    if(dest){
+      append()
+      dest.revision=result.revision;dest.metadata=result.metadata
+    }
+    remove()
+    renderPages()
+    if(autosave.automatic(source))await autosave.flush(source)
+  },'「'+target.label+'」にブロックを移動しています…')
+  notice('「'+target.label+'」に移動しました。'+(autosave.dirty(source)?'移動元の変更を保存してください。':''))
+}
+
 function renderPages() { tree?.render();renderRecent();Note.refreshOutline() }
 async function refreshPages() {
   const info=await api('list',{brief:true});pages=[...info.pages,...pages.filter(p=>tabs.has(p.id)&&!info.pages.some(item=>item.id===p.id))];root=info.root

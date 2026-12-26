@@ -1,3 +1,4 @@
+import {openBlockMenu} from './block-menu.js'
 import {renderDiagram} from './diagrams.js'
 import {editDiagram} from './diagram-editor.js'
 import {TableOfContents,refreshOutline} from './toc.js'
@@ -30,7 +31,15 @@ import {v24 as xml} from './vendor.js'
 import {v25 as powershell} from './vendor.js'
 
 const TextColor=Mark.create({name:'textColor',addAttributes(){return {color:{default:'#7952dc',parseHTML:e=>e.getAttribute('data-color')||'#7952dc'}}},parseHTML(){return [{tag:'span[data-color]'}]},renderHTML({HTMLAttributes}){return ['span',{'data-color':HTMLAttributes.color,style:'color:'+HTMLAttributes.color},0]}})
-const Highlight=Mark.create({name:'highlight',parseHTML(){return [{tag:'mark'}]},renderHTML(){return ['mark',{style:'background-color:#fff2a8;color:#29231b'},0]}})
+const Highlight=Mark.create({
+  name:'highlight',
+  addAttributes(){return {color:{default:'#fff2a8',parseHTML:()=> '#fff2a8'}}},
+  parseHTML(){return [{tag:'mark'}]},
+  renderHTML({HTMLAttributes}) {
+    const color=/^#[0-9a-f]{6}$/i.test(HTMLAttributes.color)?HTMLAttributes.color:'#fff2a8'
+    return ['mark',{style:'background-color:'+color+';color:#29231b'},0]
+  }
+})
 const $ = id => document.getElementById(id)
 const mermaidSyntax=()=>({name:'Mermaid',keywords:{keyword:'graph flowchart subgraph end direction sequenceDiagram participant actor loop alt else opt par and rect classDiagram class stateDiagram state erDiagram gantt pie journey gitGraph mindmap timeline style classDef linkStyle',literal:'TD TB BT LR RL'},contains:[{scope:'comment',begin:/%%/,end:/$/},{scope:'string',begin:/"/,end:/"/},{scope:'operator',begin:/-->|---|==>|-\.->|<-->/},{scope:'number',begin:/\b\d+\b/}]})
 const vbaSyntax=()=>({name:'VBA',case_insensitive:true,keywords:{keyword:'Option Explicit Base Compare Private Public Friend Global Static Dim ReDim Preserve As New Set Let Get Property Sub Function End Exit ByVal ByRef Optional ParamArray If Then Else ElseIf Select Case For Each To Step Next Do While Until Loop With Wend GoTo GoSub Return On Error Resume Call Const Enum Type Declare PtrSafe Lib Alias Implements Nothing Me Not And Or Xor Eqv Imp Mod Is Like Stop Debug Print Open Close Input Output Append Binary Random Read Write Lock Unlock Seek Put Erase RaiseEvent WithEvents Boolean Byte Integer Long LongLong LongPtr Single Double Currency Decimal Date String Object Variant',literal:'True False Empty Null'},contains:[{scope:'comment',begin:/['’]|\bRem\b/,end:/$/},{scope:'string',begin:/"/,end:/"/,contains:[{begin:/""/}]},{scope:'number',begin:/\b(?:&H[0-9a-f]+|\d+(?:\.\d+)?)\b/i}]})
@@ -252,7 +261,11 @@ const blockChoices = [
   ...[2,3,4].map(count=>['columns'+count,count+'列','ブロックを横に並べます。','▦','columns カラム 列 '+count]),
 ]
 
-function closeMenu() { $('menu').hidden = true; menuMode = ''; menuItems = []; slashRange = null }
+let blockPanel
+function closeMenu() {
+  blockPanel?.cleanup();blockPanel=null
+  $('menu').hidden = true; menuMode = ''; menuItems = []; slashRange = null
+}
 function renderMenu(items, title, x, y, { compact = false, input = false } = {}) {
   const menu = $('menu'); menu.replaceChildren(); menuItems = items; menuIndex = Math.min(menuIndex, Math.max(0, items.length - 1))
   menu.setAttribute('aria-label',title)
@@ -308,9 +321,9 @@ function linkMenu() {
   menu.append(button('適用', 'リンクを適用', apply), button('リンクを解除', 'リンクを解除', () => { input.value = ''; apply() })); input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }; place(menu, rect.left, rect.bottom + 8); input.focus(); input.select()
 }
 
+const colors=[['既定色',null],['グレー','#787774'],['茶色','#9f6b53'],['オレンジ','#d9730d'],['黄色','#b58b00'],['緑','#0f7b6c'],['青','#0b6e99'],['紫','#7952dc'],['ピンク','#ad1a72'],['赤','#d44c47']]
 function textColorMenu(){
  const {from,to}=editor.state.selection,rect=$('bubble').getBoundingClientRect()
- const colors=[['既定色',null],['グレー','#787774'],['茶色','#9f6b53'],['オレンジ','#d9730d'],['黄色','#b58b00'],['緑','#0f7b6c'],['青','#0b6e99'],['紫','#7952dc'],['ピンク','#ad1a72'],['赤','#d44c47']]
  renderMenu(colors.map(([label,color])=>({label,symbol:'font',color,run:()=>{closeMenu();const chain=editor.chain().focus().setTextSelection({from,to});(color?chain.setMark('textColor',{color}):chain.unsetMark('textColor')).run()}})),'文字色',rect.left,rect.bottom+6,{compact:true})
 }
 function format(kind) { if(kind==='color'){textColorMenu();return}if(kind==='highlight'){editor.chain().focus().toggleMark('highlight').run();return} if (kind === 'link') { linkMenu(); return } if (kind === 'type') { const rect = $('bubble').getBoundingClientRect(); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.bottom + 6, true); return } const commands = { bold: 'toggleBold', italic: 'toggleItalic', underline: 'toggleUnderline', strike: 'toggleStrike', code: 'toggleCode' }; editor.chain().focus()[commands[kind]]().run() }
@@ -320,7 +333,7 @@ function updateOverlays() {
   if (!editor || loading) return
   const { selection } = editor.state
   const bubble = $('bubble'); bubble.hidden = true; $('table-tools').hidden = true
-  if (menuMode === 'context') return
+  if (menuMode === 'context'||blockPanel) return
   if (!selection.empty && !(selection instanceof NodeSelection) && !editor.isActive('codeBlock') && !editor.isActive('rawBlock') && selection.$from.parent.type.name !== 'pageTitle' && !editor.view.composing) {
     const a = editor.view.coordsAtPos(selection.from), b = editor.view.coordsAtPos(selection.to)
     place(bubble, b.right + 14, b.bottom + 8)
@@ -334,7 +347,7 @@ function updateOverlays() {
 }
 
 function hoveredBlock(target) {
-  let dom = target.closest('.toc-block,.code-block,.image-block,.tableWrapper,summary,p,h1,h2,h3,li,blockquote,hr,pre')
+  let dom = target.closest('.toc-block,.code-block,.image-block,.tableWrapper,[data-type=details],summary,p,h1,h2,h3,li,blockquote,hr,pre')
   if (!dom || !editor.view.dom.contains(dom) || dom.classList.contains('page-title')) return null
   if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
   else if (dom.closest('.tableWrapper')) dom = dom.closest('.tableWrapper')
@@ -342,6 +355,7 @@ function hoveredBlock(target) {
   else if (dom.tagName === 'SUMMARY') dom = dom.closest('[data-type=details]')
   else if (dom.parentElement.tagName === 'LI') dom = dom.parentElement
   else if (dom.parentElement.parentElement?.matches('li[data-checked]')) dom = dom.parentElement.parentElement
+  if(dom.parentElement?.matches('blockquote')&&dom.parentElement.childElementCount===1)dom=dom.parentElement
   let found = null
   editor.state.doc.descendants((node, pos) => { if (found) return false; if (node.isBlock && editor.view.nodeDOM(pos) === dom) { found = { node, pos, dom }; return false } })
   return found
@@ -363,24 +377,17 @@ function showHandle(target, x, y) {
   $('handles').style.setProperty('--handle-size',size+'px')
   $('handles').hidden=false;$('handles').style.left=`${Math.max(4,rect.left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
 }
-function moveBlock(direction) {
-  if (!hovered) return; const { pos, node } = hovered, $pos = editor.state.doc.resolve(pos), parent = $pos.parent, index = $pos.index(); if ((direction < 0 && index === 0) || (direction > 0 && index >= parent.childCount - 1)) return
-  const neighbor = parent.child(index + direction); if (neighbor.type.name === 'pageTitle') return
-  const target = direction < 0 ? pos - neighbor.nodeSize : pos + neighbor.nodeSize
-  try { editor.view.dispatch(closeHistory(editor.state.tr.delete(pos, pos + node.nodeSize).insert(target, node))); closeMenu(); $('handles').hidden = true } catch { toast('この位置には移動できません') }
+function blockMenu(point,extra=[]) {
+  if(!hovered||!editor.isEditable||editor.view.composing)return
+  const block=hoveredBlock(hovered.dom)
+  if(!block)return
+  closeMenu()
+  hovered=block;menuMode='block'
+  $('bubble').hidden=true;$('table-tools').hidden=true;$('handles').hidden=true
+  blockPanel=openBlockMenu(editor,block,{point,menu:$('menu'),colors,extra,close:closeMenu,
+    notify:toast,add:()=>$('add-block').click()})
 }
-function blockMenu() {
-  if (!hovered) return
-  const rect = hovered.dom.getBoundingClientRect(); menuMode = 'block'; menuIndex = 0
-  const canConvert = ['paragraph', 'heading', 'codeBlock', 'blockquote', 'listItem', 'taskItem'].includes(hovered.node.type.name)
-  renderMenu([
-    ...(canConvert ? [{ icon: '↳', label: 'ブロックタイプの変換', run: () => { editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(hovered.pos + 1)))); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.top + 28, true) } }] : []),
-    { icon: '⧉', label: '複製', shortcut: 'Ctrl+D', run: () => { const { pos, node } = hovered; editor.chain().focus().insertContentAt(pos + node.nodeSize, node.toJSON()).run(); closeMenu() } },
-    ...(hovered.node.type.name==='tableOfContents'?[]:[{ icon: '↑', label: '上へ移動', run: () => moveBlock(-1) },{ icon: '↓', label: '下へ移動', run: () => moveBlock(1) }]),
-    { icon: '⌫', label: '削除', shortcut: 'Del', run: () => { const { pos, node } = hovered; editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run(); closeMenu() } },
-  ], 'ブロックの操作', rect.left - 48, rect.top + 28, { compact: true })
-}
-$('drag-block').onclick = blockMenu
+$('drag-block').onclick=()=>blockMenu()
 $('add-block').onmousedown = e => e.preventDefault()
 $('add-block').onclick = () => { if (!hovered) return; const pos = hovered.pos + hovered.node.nodeSize; editor.chain().focus().insertContentAt(pos, { type: 'paragraph' }).setTextSelection(pos + 1).run(); const rect = editor.view.coordsAtPos(pos + 1); menuMode = 'insert'; menuQuery = ''; menuIndex = 0; showChoices(rect.left, rect.bottom + 6, true) }
 let dragPreview=null,dragFrame=0
@@ -477,12 +484,15 @@ $('add-icon').onclick = iconMenu; $('emoji').onclick = iconMenu
 for (const [label, command] of [['行＋', 'addRowAfter'], ['列＋', 'addColumnAfter'], ['行−', 'deleteRow'], ['列−', 'deleteColumn'], ['見出し', 'toggleHeaderRow'], ['表を削除', 'deleteTable']]) { const item = button(label, label, () => editor.chain().focus()[command]().run()); item.onmousedown = e => e.preventDefault(); $('table-tools').append(item) }
 $('end-space').onclick = () => { if (editor.state.doc.lastChild.type.name !== 'paragraph') editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph' }); editor.commands.focus('end') }
 let pointer=null
-$('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if (menuMode === 'slash') closeMenu(); updateOverlays();requestAnimationFrame(()=>{if(pointer){const target=document.elementFromPoint(pointer.x,pointer.y);if(target&&!target.closest('.popover'))showHandle(target,pointer.x,pointer.y)}}) })
+$('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if (menuMode === 'slash'||blockPanel) closeMenu(); updateOverlays();requestAnimationFrame(()=>{if(pointer){const target=document.elementFromPoint(pointer.x,pointer.y);if(target&&!target.closest('.popover'))showHandle(target,pointer.x,pointer.y)}}) })
 document.addEventListener('mousemove', event => { pointer={x:event.clientX,y:event.clientY};if (event.buttons === 0 && event.target instanceof Element && !event.target.closest('.popover')) showHandle(event.target, event.clientX, event.clientY) })
 document.addEventListener('mouseleave', () => { if (!dragBlock && !menuMode) $('handles').hidden = true })
 
 function contextMenu(event) {
+  if(event.target.closest('.block-panel input'))return
   event.preventDefault()
+  if(event.target.closest('.block-panel'))return
+  if(event.target.closest('#drag-block')){blockMenu();return}
   if (editor.view.composing || !editor.isEditable) return
   closeMenu(); $('bubble').hidden=true; menuMode='context'; menuIndex=0
   const input=event.target.closest('input,textarea'), block=hoveredBlock(event.target)
@@ -518,14 +528,15 @@ function contextMenu(event) {
   if(!input && selected && selection.$from.parent.type.name!=='pageTitle') {
     for(const [icon,label,command] of [['B','太字','toggleBold'],['I','斜体','toggleItalic'],['U','下線','toggleUnderline'],['S','取り消し線','toggleStrike']]) items.push({icon,label,run:()=>{closeMenu();restore();editor.chain().focus()[command]().run()}})
   }
-  if(block && !input) {
-    hovered=block
-    items.push({icon:'⠿',label:'ブロックの操作',run:blockMenu},
-      {icon:'＋',label:'下にブロックを追加',run:()=>$('add-block').click()})
-  }
   if(!input) items.push({icon:'↶',label:'元に戻す',shortcut:'Ctrl+Z',run:()=>{closeMenu();editor.chain().focus().undo().run()}},
     {icon:'↷',label:'やり直す',shortcut:'Ctrl+Y',run:()=>{closeMenu();editor.chain().focus().redo().run()}},
     {icon:'↓',label:'保存',shortcut:'Ctrl+S',run:()=>{closeMenu();sendAction('save')}})
+  if(block&&!input){
+    hovered=block
+    const symbols={'✂':'cut','⧉':'copy','▤':'paste','B':'bold','I':'italic','U':'underline','S':'strike','↶':'undo','↷':'redo','↓':'save'}
+    blockMenu({x:event.clientX,y:event.clientY},items.map(item=>({...item,symbol:item.symbol||symbols[item.icon]})))
+    return
+  }
   renderMenu(items, selected?'選択したテキスト':block?'ブロック':'Potion', event.clientX,event.clientY,{compact:true})
   $('menu').setAttribute('role','menu'); $('menu').setAttribute('aria-label','右クリックメニュー')
   $('menu').querySelectorAll('.menu-item').forEach(row=>{row.setAttribute('role','menuitem');row.removeAttribute('aria-selected')})
@@ -536,6 +547,7 @@ document.addEventListener('mousedown', event => { if (!event.target.closest('.po
 document.addEventListener('keydown', event => {
   if (event.isComposing || editor?.view.composing || event.keyCode === 229) return
   if(event.target.closest?.('dialog[open]'))return
+  if(blockPanel){blockPanel.keydown(event);return}
   if (!$('menu').hidden) {
     if (event.key === 'Tab') { closeMenu(); return }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); const { $from } = editor.state.selection; dismissedSlash = `${$from.start()}:${$from.parent.textBetween(0, $from.parentOffset, '\n')}`; closeMenu(); editor.commands.focus(); return }
@@ -594,6 +606,25 @@ window.Note = {
     } else { Note.load(payload); tabEditors.set(id,{editor,assets,revision,savedJSON,currentPath,warning,scroll:0}) }
   },
   closeTab(id) { const tab=tabEditors.get(id); if(id===activeTab)retiredTabs.add(id);else if(tab)tab.editor.destroy();tabEditors.delete(id) },
+  // 非表示のタブも、移動先の保存が確定してから履歴と画像を反映する。
+  prepareAppend(id,node,media){
+    const target=tabEditors.get(id),state=target.editor.state
+    // 各タブのスキーマは別インスタンスなので、移動先のノードとして復元する。
+    const local=state.schema.nodeFromJSON(node.toJSON())
+    const next=state.apply(closeHistory(state.tr.insert(state.doc.content.size,local)))
+    next.doc.check()
+    if(next.doc.childCount!==state.doc.childCount+1||!next.doc.lastChild.eq(local))
+      throw Error('移動先にこのブロックを追加できません。')
+    return ()=>{
+      if(activeTab===id||tabEditors.get(id)!==target||target.editor.state.doc!==state.doc)
+        throw Error('移動先が変わりました。元のブロックは残しています。')
+      Object.assign(target.assets,media)
+      target.editor.view.updateState(next)
+      if(!target.editor.state.doc.eq(next.doc))throw Error('移動先のタブを更新できません。元のブロックは残しています。')
+      target.savedJSON=JSON.stringify(next.doc.toJSON())
+      target.revision++
+    }
+  },
   duplicateSnapshotFor(id){const target=id===activeTab?{assets}:tabEditors.get(id);return {...Note.snapshotFor(id),previews:Object.fromEntries(Object.entries(target.assets).filter(([key])=>key.startsWith('potion-file:')))}},
   snapshotFor(id) {
     const target=id===activeTab?{editor,assets}:tabEditors.get(id)

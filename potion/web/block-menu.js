@@ -80,10 +80,10 @@ function colorBlock(state,{node,pos},mark,color){
   return tr
 }
 
-function actionsFor(editor,block,{colors,close,extra,add,valid}){
+function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
   const {node,pos}=block, name=node.type.name, $pos=editor.state.doc.resolve(pos)
   const current=name==='heading'?'h'+node.attrs.level:names[listItem(node)?$pos.parent.type.name:name]
-  const title=types.find(([id])=>id===current)?.[1]||titles[name]||'ブロック'
+  const title=batch?batch.count+'ブロックを選択中':types.find(([id])=>id===current)?.[1]||titles[name]||'ブロック'
   const pinned=name==='tableOfContents'
   function apply(make){
     if(!valid())return
@@ -103,37 +103,50 @@ function actionsFor(editor,block,{colors,close,extra,add,valid}){
     })
   }
   const actions=[]
-  if(current&&(name!=='blockquote'||['paragraph','heading'].includes(node.firstChild.type.name))){
+  function runBatch(run){close();editor.view.focus();return run()}
+  if(!batch&&current&&(name!=='blockquote'||['paragraph','heading'].includes(node.firstChild.type.name))){
     const choices=types.map(([kind,label,symbol],i)=>({label,symbol,group:i<6?'基本ブロック':'リスト形式',
       checked:kind===current,run:()=>kind===current?close():apply(state=>convert(state,block,kind))}))
     actions.push({label:'ブロックタイプの変換',symbol:'layout',choices})
   }
-  if(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock'){
+  if(batch||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
     const choices=['textColor','highlight'].flatMap((mark,i)=>colors.map(([label,hex],index)=>{
       const color=i?backgrounds[index-1]:hex
       return {label:i?(index?label+'の背景':'背景なし'):label,symbol:'font',color,background:i,
-        group:i?'背景色':'文字色',run:()=>apply(state=>colorBlock(state,block,mark,color))}
+        group:i?'背景色':'文字色',run:()=>batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))}
     }))
     actions.push({label:'カラー',symbol:'highlight',choices})
   }
+  if(batch){
+    actions.push({label:'コピー',symbol:'copy',shortcut:'Ctrl+C',divider:true,run:()=>runBatch(()=>batch.copy())},
+      {label:'切り取り',symbol:'cut',shortcut:'Ctrl+X',run:()=>runBatch(()=>batch.copy(true))})
+    if(batch.canPaste)actions.push({label:'コピーしたブロックを下に貼り付け',symbol:'paste',run:()=>runBatch(batch.paste)})
+  }
   if(!pinned){
     actions.push({label:'複製',symbol:'copy',shortcut:'Ctrl+D',divider:true,
-      run:()=>apply(state=>state.tr.insert(pos+node.nodeSize,node))})
+      run:()=>batch?runBatch(()=>batch.change('duplicate')):apply(state=>state.tr.insert(pos+node.nodeSize,node))})
     actions.push({label:'別ページへ移動',symbol:'enter',choices:()=>window.Note.blockTargets().map(({id,label,path})=>({
       label,description:path,symbol:'file',run:async()=>{
         if(!valid())return
         const source=editor.state.doc
-        const value=asBlock(editor.state,block)
+        const value=batch?batch.blocks():[asBlock(editor.state,block)]
         close()
         await window.Note.moveToPage(id,value,()=>{
           if(editor.state.doc!==source||!editor.isEditable||editor!==window.noteEditor)
             throw Error('移動先には保存しました。元のページが変わったためブロックは残しました。')
-          editor.view.dispatch(closeHistory(remove(editor.state,block)))
+          if(batch)batch.removeAfterSave()
+          else editor.view.dispatch(closeHistory(remove(editor.state,block)))
         })
       }
     })),search:'移動先を検索…'})
   }
-  actions.push({label:'削除',symbol:'trash',shortcut:'Del',danger:true,run:()=>apply(state=>remove(state,block))})
+  actions.push({label:'削除',symbol:'trash',shortcut:'Del',danger:true,run:()=>batch?runBatch(()=>batch.change('delete')):apply(state=>remove(state,block))})
+  if(batch){
+    for(const [action,label,symbol,allowed] of [['up','上へ移動','up',batch.canUp],['down','下へ移動','arrowDown',batch.canDown]]){
+      if(allowed)actions.push({label,symbol,divider:actions.at(-1).danger,run:()=>runBatch(()=>batch.change(action))})
+    }
+    return {title,actions}
+  }
   if(!pinned){
     const neighbor=direction=>$pos.parent.maybeChild($pos.index()+direction)
     for(const [direction,label,symbol] of [[-1,'上へ移動','up'],[1,'下へ移動','arrowDown']]){
@@ -158,14 +171,14 @@ function place(panel,x,y){
   panel.style.left=Math.max(8,Math.min(x,innerWidth-panel.offsetWidth-8))+'px'
   panel.style.top=Math.max(8,Math.min(y,innerHeight-panel.offsetHeight-8))+'px'
 }
-export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[],point}){
+export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[],point,batch}){
   const before=editor.state.doc
   const valid=()=>{
     if(editor===window.noteEditor&&editor.isEditable&&editor.state.doc===before&&!editor.view.composing)return true
     close();notify('本文が変わりました。対象のブロックを選び直してください。')
     return false
   }
-  const {title,actions}=actionsFor(editor,block,{colors,close,extra,add,valid})
+  const {title,actions}=actionsFor(editor,block,{colors,close,extra,add,valid,batch})
   const target=block.dom.getBoundingClientRect()
   const highlight=element('div','block-target')
   const bounds=document.getElementById('scroll').getBoundingClientRect()
@@ -173,7 +186,8 @@ export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[
   Object.assign(highlight.style,{top:top+'px',left:target.left-5+'px',width:target.width+10+'px',height:Math.max(0,bottom-top)+'px'})
   const sub=element('div','popover block-panel')
   sub.id='block-submenu';sub.hidden=true
-  document.body.append(highlight,sub)
+  if(!batch)document.body.append(highlight)
+  document.body.append(sub)
   menu.classList.add('block-panel')
   menu.setAttribute('role','menu');menu.setAttribute('aria-label','ブロックの操作')
   menu.replaceChildren()
@@ -286,6 +300,12 @@ export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[
   function keydown(event){
     const key=event.key
     if(event.isComposing||event.keyCode===229)return
+    if(batch&&(event.ctrlKey||event.metaKey)&&!event.target.value&&['c','x'].includes(key.toLowerCase())){
+      event.preventDefault()
+      close();editor.view.focus()
+      batch.copy(key.toLowerCase()==='x').catch(error=>notify(error.message))
+      return
+    }
     if((key==='Escape'||key==='ArrowLeft'&&!event.target.value)&&owner){
       event.preventDefault()
       leave();menu.querySelector('input').focus({preventScroll:true});return

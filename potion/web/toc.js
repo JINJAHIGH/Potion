@@ -18,8 +18,8 @@ function jump(editor,item){
   target.scrollIntoView({block:'start',behavior:reduced?'instant':'smooth'})
   // 編集中の見出しの属性を直接変更するとProseMirrorの再描画で消えてしまう。
   highlight?.cancel()
-  const cue={backgroundColor:'color-mix(in srgb, var(--blue) 23%, transparent)',boxShadow:'-4px 0 var(--blue)'}
-  highlight=target.animate(reduced?[cue,cue]:[cue,{...cue,offset:.72},{backgroundColor:'transparent',boxShadow:'-4px 0 transparent'}],2200)
+  const cue={backgroundColor:'var(--block-tint)',borderRadius:'5px'}
+  highlight=target.animate(reduced?[cue,cue]:[cue,{...cue,offset:.72},{backgroundColor:'transparent',borderRadius:'5px'}],2200)
   highlight.onfinish=event=>{if(event.target===highlight)highlight=null}
 }
 function links(editor,items){

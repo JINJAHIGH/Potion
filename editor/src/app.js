@@ -212,7 +212,7 @@ Note.blockTargets=()=>pages.filter(page=>{
     !tab?.loading&&!tab?.deleting&&!closingTabs.has(page.id)&&!deletingIds.has(page.id)&&(!tab||tab.revision)
 }).map(page=>({id:page.id,label:titleFor(page.id),path:tree.path(page.id).join(' / ')}))
 
-Note.moveToPage=async(id,node,remove)=>{
+Note.moveToPage=async(id,nodes,remove)=>{
   const source=tabs.get(current),dest=tabs.get(id),target=Note.blockTargets().find(item=>item.id===id)
   if(!source||!target||closing||fileBusy||restoring||source.moving||dest?.moving||ownsDiagram(id)||ownsDiagram(current))
     throw Error('ページの処理を終えてから移動してください。')
@@ -233,10 +233,10 @@ Note.moveToPage=async(id,node,remove)=>{
         media[key]=original.assets[key]
       }else if(original.previews[key])media[key]=original.previews[key]
     }
-    includeImage(node);node.descendants(includeImage)
+    for(const node of nodes){includeImage(node);node.descendants(includeImage)}
     // 競合・通信失敗時には移動元を変更しない。開いている移動先も同じ版に揃える。
-    const append=dest&&Note.prepareAppend(id,node,media)
-    page.document.content.push(node.toJSON())
+    const append=dest&&Note.prepareAppend(id,nodes,media)
+    page.document.content.push(...nodes.map(node=>node.toJSON()))
     window.noteEditor.schema.nodeFromJSON(page.document).check()
     const result=await enqueueMutation(()=>api('save',{id,revision:page.revision,document:page.document,assets:page.assets}))
     if(dest){

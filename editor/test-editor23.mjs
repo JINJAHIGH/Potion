@@ -76,13 +76,13 @@ try{
   console.log('PASS folder guides, font and small text persist')
 
   await page.locator('.toc-block a').last().click()
-  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-type=details] h2')).boxShadow!=='none')
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-type=details] h2')).backgroundColor!=='rgba(0, 0, 0, 0)')
   assert.ok(await page.locator('[data-type=details] h2').isVisible())
   await page.evaluate(()=>document.body.classList.add('no-motion'))
   await page.locator('#outline-bar').hover();await page.locator('#outline-bar a').first().click()
-  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.tiptap > h1:not(.page-title)')).boxShadow!=='none')
-  assert.equal(await page.locator('[data-type=details] h2').evaluate(h=>getComputedStyle(h).boxShadow),'none')
-  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.tiptap > h1:not(.page-title)')).boxShadow==='none')
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.tiptap > h1:not(.page-title)')).backgroundColor!=='rgba(0, 0, 0, 0)')
+  assert.equal(await page.locator('[data-type=details] h2').evaluate(h=>getComputedStyle(h).backgroundColor),'rgba(0, 0, 0, 0)')
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.tiptap > h1:not(.page-title)')).backgroundColor==='rgba(0, 0, 0, 0)')
   await page.evaluate(()=>document.body.classList.remove('no-motion'))
   console.log('PASS both TOCs, collapsed heading, reduced motion and timed highlight')
 

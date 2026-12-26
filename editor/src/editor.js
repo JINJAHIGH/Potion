@@ -1,3 +1,4 @@
+import {blockSelection} from './block-selection.js'
 import {openBlockMenu} from './block-menu.js'
 import {renderDiagram} from './diagrams.js'
 import {editDiagram} from './diagram-editor.js'
@@ -261,6 +262,7 @@ const blockChoices = [
   ...[2,3,4].map(count=>['columns'+count,count+'列','ブロックを横に並べます。','▦','columns カラム 列 '+count]),
 ]
 
+const blocks=blockSelection({getEditor:()=>editor,getAssets:()=>assets,closeMenu,notify:toast,showHandle})
 let blockPanel
 function closeMenu() {
   blockPanel?.cleanup();blockPanel=null
@@ -333,7 +335,7 @@ function updateOverlays() {
   if (!editor || loading) return
   const { selection } = editor.state
   const bubble = $('bubble'); bubble.hidden = true; $('table-tools').hidden = true
-  if (menuMode === 'context'||blockPanel) return
+  if (menuMode === 'context'||blockPanel||blocks.active()) return
   if (!selection.empty && !(selection instanceof NodeSelection) && !editor.isActive('codeBlock') && !editor.isActive('rawBlock') && selection.$from.parent.type.name !== 'pageTitle' && !editor.view.composing) {
     const a = editor.view.coordsAtPos(selection.from), b = editor.view.coordsAtPos(selection.to)
     place(bubble, b.right + 14, b.bottom + 8)
@@ -361,7 +363,7 @@ function hoveredBlock(target) {
   return found
 }
 function showHandle(target, x, y) {
-  if (dragBlock || menuMode || target.closest('#handles')) return
+  if (dragBlock || menuMode || blocks.selecting() || target.closest('#handles')) return
   const block = hoveredBlock(target)
   if (!block) {
     // 本文とボタンの間の余白も移動経路に含める。速度やhoverの偶然に依存させない。
@@ -384,7 +386,9 @@ function blockMenu(point,extra=[]) {
   closeMenu()
   hovered=block;menuMode='block'
   $('bubble').hidden=true;$('table-tools').hidden=true;$('handles').hidden=true
-  blockPanel=openBlockMenu(editor,block,{point,menu:$('menu'),colors,extra,close:closeMenu,
+  const batch=blocks.group(block.pos)
+  if(!batch)blocks.reset()
+  blockPanel=openBlockMenu(editor,block,{point,batch,menu:$('menu'),colors,extra,close:closeMenu,
     notify:toast,add:()=>$('add-block').click()})
 }
 $('drag-block').onclick=()=>blockMenu()
@@ -395,25 +399,35 @@ function clearDrag() {cancelAnimationFrame(dragFrame);dragPreview?.remove();drag
 function movePreview(x,y){cancelAnimationFrame(dragFrame);dragFrame=requestAnimationFrame(()=>{if(dragPreview)dragPreview.style.transform=`translate(${x+16}px,${y+12}px)`})}
 $('drag-block').ondragstart = event => {
   if(!hovered || hovered.node.type.name==='tableOfContents' || editor.view.composing){event.preventDefault();return}
-  dragBlock={...hovered};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-potion-block',String(hovered.pos));event.dataTransfer.setData('text/plain',hovered.node.textContent)
+  const batch=blocks.group(hovered.pos)
+  if(!batch)blocks.reset()
+  dragBlock={...hovered,batch};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-potion-block',String(hovered.pos));event.dataTransfer.setData('text/plain',batch?batch.blocks().map(node=>node.textContent).join('\n'):hovered.node.textContent)
   dragPreview=el('div','drag-preview');const copy=hovered.dom.cloneNode(true)
   for(const node of [copy,...copy.querySelectorAll('*')]){node.removeAttribute('id');node.removeAttribute('contenteditable');node.removeAttribute('tabindex')}
-  dragPreview.append(copy);dragPreview.style.width=Math.min(hovered.dom.getBoundingClientRect().width,560)+'px';dragPreview.setAttribute('aria-hidden','true');document.body.append(dragPreview)
+  if(batch){
+    dragPreview.classList.add('multi-preview')
+    dragPreview.textContent=batch.count+'ブロックを移動'
+  }else{
+    dragPreview.append(copy)
+    dragPreview.style.width=Math.min(hovered.dom.getBoundingClientRect().width,560)+'px'
+  }
+  dragPreview.setAttribute('aria-hidden','true');document.body.append(dragPreview)
   const transparent=document.createElement('canvas');transparent.width=transparent.height=1;event.dataTransfer.setDragImage(transparent,0,0)
-  movePreview(event.clientX,event.clientY);hovered.dom.classList.add('drag-source');closeMenu();$('bubble').hidden=true
+  movePreview(event.clientX,event.clientY);if(!batch)hovered.dom.classList.add('drag-source');closeMenu();$('bubble').hidden=true
 }
 $('drag-block').ondragend=clearDrag
 document.addEventListener('dragover', event => {
   if (!dragBlock) return
   movePreview(event.clientX,event.clientY)
   const block = hoveredBlock(event.target); if (!block) {dropTarget=null;$('drop-line').hidden=true;return}
-  event.preventDefault(); const r = block.dom.getBoundingClientRect(), after = event.clientY > r.top + r.height / 2; dropTarget = after ? block.pos + block.node.nodeSize : block.pos
+  event.preventDefault(); const r = block.dom.getBoundingClientRect(), after = event.clientY > r.top + r.height / 2; dropTarget = dragBlock.batch ? dragBlock.batch.destination(block.pos,after) : after ? block.pos + block.node.nodeSize : block.pos
   const line = $('drop-line'); line.hidden = false; line.style.left = `${r.left}px`; line.style.top = `${after ? r.bottom : r.top}px`; line.style.width = `${r.width}px`
   const scroll = $('scroll'); if (event.clientY > innerHeight - 55) scroll.scrollTop += 14; else if (event.clientY < 100) scroll.scrollTop -= 14
 }, true)
 document.addEventListener('drop', event => {
   if (!dragBlock) return
-  event.preventDefault(); event.stopPropagation(); const { pos, node } = dragBlock, target = dropTarget;clearDrag()
+  event.preventDefault(); event.stopPropagation(); const { pos, node, batch } = dragBlock, target = dropTarget;clearDrag()
+  if(batch){if(target!==null)batch.drop(target);return}
   if (target == null || (target >= pos && target <= pos + node.nodeSize) || target < editor.state.doc.firstChild.nodeSize) return
   try { const tr = editor.state.tr.delete(pos, pos + node.nodeSize); tr.insert(tr.mapping.map(target), node); tr.doc.check(); editor.view.dispatch(closeHistory(tr)); editor.commands.focus() } catch { toast('このブロックはそこに移動できません') }
 }, true)
@@ -497,7 +511,8 @@ function contextMenu(event) {
   closeMenu(); $('bubble').hidden=true; menuMode='context'; menuIndex=0
   const input=event.target.closest('input,textarea'), block=hoveredBlock(event.target)
   const at=editor.view.posAtCoords({left:event.clientX,top:event.clientY})
-  if (!input && editor.view.dom.contains(event.target) && at) {
+  if(!block||input||!blocks.contains(block.pos))blocks.reset()
+  if (!input && !blocks.active() && editor.view.dom.contains(event.target) && at) {
     const selection=editor.state.selection
     if(selection.empty || at.pos < selection.from || at.pos > selection.to) editor.commands.setTextSelection(at.pos)
   }
@@ -548,6 +563,7 @@ document.addEventListener('keydown', event => {
   if (event.isComposing || editor?.view.composing || event.keyCode === 229) return
   if(event.target.closest?.('dialog[open]'))return
   if(blockPanel){blockPanel.keydown(event);return}
+  if(blocks.key(event))return
   if (!$('menu').hidden) {
     if (event.key === 'Tab') { closeMenu(); return }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); const { $from } = editor.state.selection; dismissedSlash = `${$from.start()}:${$from.parent.textBetween(0, $from.parentOffset, '\n')}`; closeMenu(); editor.commands.focus(); return }
@@ -575,7 +591,7 @@ function createEditor(content) {
       handleClick(view, pos, event) { const link = event.target.closest('a'); if (link && (event.ctrlKey || event.metaKey)) { const href = link.getAttribute('href'); if (/^(https?:|mailto:)/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer'); return true } return false },
       handleDrop(view, event) { if (dragBlock) return true; const files = [...(event.dataTransfer?.files || [])]; if (files.length) { const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos; importFiles(files, pos); return true } return false },
     },
-    onUpdate() { if (!loading) { revision++; updateStatus(); applyPageStyle(); updateOverlays(); window.dispatchEvent(new Event('potion-change')) } },
+    onUpdate() { if (!loading) { blocks.reset();revision++; updateStatus(); applyPageStyle(); updateOverlays(); window.dispatchEvent(new Event('potion-change')) } },
     onSelectionUpdate() { requestAnimationFrame(updateOverlays) },
     onFocus() { requestAnimationFrame(updateOverlays) },
     onBlur() { if (!document.activeElement?.closest('.popover')) $('bubble').hidden = true },
@@ -590,6 +606,7 @@ window.Note = {
   clipboardContent:whole=>clipboardContent(editor,whole),
   openTab(id, payload) {
     if(activeTab===id) return
+    blocks.reset()
     if(payload) editor.schema.nodeFromJSON(payload.document||blank()).check()
     if(editor && retiredTabs.delete(activeTab)){editor.destroy();editor=null}
     if(editor && activeTab) {
@@ -607,13 +624,13 @@ window.Note = {
   },
   closeTab(id) { const tab=tabEditors.get(id); if(id===activeTab)retiredTabs.add(id);else if(tab)tab.editor.destroy();tabEditors.delete(id) },
   // 非表示のタブも、移動先の保存が確定してから履歴と画像を反映する。
-  prepareAppend(id,node,media){
+  prepareAppend(id,nodes,media){
     const target=tabEditors.get(id),state=target.editor.state
     // 各タブのスキーマは別インスタンスなので、移動先のノードとして復元する。
-    const local=state.schema.nodeFromJSON(node.toJSON())
+    const local=nodes.map(node=>state.schema.nodeFromJSON(node.toJSON()))
     const next=state.apply(closeHistory(state.tr.insert(state.doc.content.size,local)))
     next.doc.check()
-    if(next.doc.childCount!==state.doc.childCount+1||!next.doc.lastChild.eq(local))
+    if(next.doc.childCount!==state.doc.childCount+local.length||!local.every((node,i)=>next.doc.child(state.doc.childCount+i).eq(node)))
       throw Error('移動先にこのブロックを追加できません。')
     return ()=>{
       if(activeTab===id||tabEditors.get(id)!==target||target.editor.state.doc!==state.doc)
@@ -637,7 +654,7 @@ window.Note = {
   load(payload) {
     // 不正なページで、現在のEditorや履歴を破棄しない。
     if (editor) editor.schema.nodeFromJSON(payload.document || blank()).check()
-    loading = true; generation++; assets = {...(payload.assets||{}),...(payload.previews||{})}; warning = payload.warning || ''; currentPath = payload.path || ''; closeMenu(); hovered = null; $('handles').hidden = true
+    blocks.reset();loading = true; generation++; assets = {...(payload.assets||{}),...(payload.previews||{})}; warning = payload.warning || ''; currentPath = payload.path || ''; closeMenu(); hovered = null; $('handles').hidden = true
     try { createEditor(payload.document || blank()); editor.state.doc.check(); revision = 0; savedJSON = JSON.stringify(editor.getJSON());  applyPageStyle(); $('scroll').scrollTop = 0; loading = false; updateStatus();  }
     catch (error) { loading = false; $('notice').hidden = false; $('notice-text').textContent = '文書を表示できません。元のファイルは変更されていません。'; editor?.setEditable(false); throw error }
   },

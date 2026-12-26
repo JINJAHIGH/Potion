@@ -15,6 +15,15 @@ class RevisionTests(unittest.TestCase):
    self.assertIn('background-color:#fff2a8;color:#7952dc',text)
    doc['content'][1]['content'][0]['marks'][0]['attrs']['color']='red;position:fixed'
    with self.assertRaises(ValueError):validate(doc,{})
+ def test_highlight_palette(self):
+  doc=blank()
+  attrs={'color':'#d3e5ff'}
+  doc['content'][1]['content']=[{'type':'text','text':'背景','marks':[{'type':'highlight','attrs':attrs}]}]
+  validate(doc,{})
+  self.assertIn('background-color:#d3e5ff',markdown(doc,{}))
+  attrs['color']='red;position:fixed'
+  with self.assertRaises(ValueError):validate(doc,{})
+  self.assertNotIn('position:fixed',markdown(doc,{}))
  def test_folder_color_persists_and_rejects_bad_values(self):
   with tempfile.TemporaryDirectory() as folder:
    store=Store(folder);tree=PageTree(store);state=tree.update(None,{'operation':'folder','name':'試験','parent':None},[])

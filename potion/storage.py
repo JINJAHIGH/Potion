@@ -124,8 +124,10 @@ def validate(document, assets):
                 raise ValueError("対応していない文字装飾です。")
             if set(mark) - {"type", "attrs"} or not isinstance(mark.get("attrs", {}), dict):
                 raise ValueError("未知の文字装飾があります。")
-            allowed = {"href", "target", "rel", "class", "title"} if mark["type"] == "link" else ({'color'} if mark['type']=='textColor' else set())
-            if mark['type']=='textColor' and not re.fullmatch(r'#[0-9a-fA-F]{6}',str(mark.get('attrs',{}).get('color',''))):raise ValueError('文字色の形式が不正です。')
+            allowed = {"href", "target", "rel", "class", "title"} if mark["type"] == "link" else ({'color'} if mark['type'] in ('textColor','highlight') else set())
+            if mark['type'] == 'textColor' or (mark['type'] == 'highlight' and 'color' in mark.get('attrs', {})):
+                if not re.fullmatch(r'#[0-9a-fA-F]{6}', str(mark.get('attrs', {}).get('color', ''))):
+                    raise ValueError('色の形式が不正です。')
             if set(mark.get("attrs", {})) - allowed:
                 raise ValueError("未知のリンク設定があります。")
             if mark["type"] == "link" and not re.match(r"^(https?://|mailto:)", mark.get("attrs", {}).get("href", ""), re.I):

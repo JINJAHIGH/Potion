@@ -31,7 +31,9 @@ def render_html(node, assets, outline=None):
             elif mark['type']=='highlight':
                 color=next((m.get('attrs',{}).get('color','') for m in node.get('marks',[]) if m['type']=='textColor'),'#29231b')
                 if not re.fullmatch(r'#[0-9a-fA-F]{6}',color):color='#29231b'
-                body=f'<mark style="background-color:#fff2a8;color:{color}">{body}</mark>'
+                background = mark.get('attrs', {}).get('color', '#fff2a8')
+                if not re.fullmatch(r'#[0-9a-fA-F]{6}', background): background = '#fff2a8'
+                body=f'<mark style="background-color:{background};color:{color}">{body}</mark>'
             elif mark['type'] == 'link':
                 href = mark.get('attrs', {}).get('href', '')
                 if re.match(r'^(https?://|mailto:)', href, re.I):

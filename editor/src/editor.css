@@ -151,7 +151,13 @@ body.no-motion .settings-tabs:before,body.no-motion .settings-tabs button{transi
 .settings-location{font-size:12px;margin:16px 0;overflow-wrap:anywhere}.settings-location strong{display:block;font-weight:500;color:var(--muted)}.settings-status{font-size:12px;min-height:1.5em;white-space:pre-wrap}.settings-panel a{color:var(--blue)}
 .sidebar-bottom{flex-wrap:wrap}
 
-.brand-name{display:flex;flex-direction:column}.brand-name small{font-size:9px;white-space:nowrap;opacity:.6}.sidebar-bottom{display:flex;flex-direction:column;align-items:stretch}.sidebar-bottom button{text-align:left}.settings-panel h3{font-size:32px}.update-check{padding:12px 24px}
+.brand-name{display:flex;flex-direction:column}.brand-name small{font-size:9px;white-space:nowrap;opacity:.6}
+.sidebar-scroll{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow:auto}
+.sidebar-scroll>*:not(#pages){flex-shrink:0}
+#recent-pages{max-height:32vh;overflow:auto}
+#recent-pages .page-row span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sidebar-bottom{display:flex;flex-direction:column;align-items:stretch;flex:none;margin-top:auto}
+.sidebar-bottom button{text-align:left}.settings-panel h3{font-size:32px}.update-check{padding:12px 24px}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}::view-transition-new(root){z-index:9999}
 #theme .fa-icon{transition:transform .3s ease,opacity .3s}body.dark #theme .fa-icon{transform:rotate(90deg)}
 @media(prefers-reduced-motion:reduce){#theme .fa-icon{transition:none}}

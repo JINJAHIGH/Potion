@@ -155,12 +155,54 @@ function renderTabs() {
   }
   byId('paper').setAttribute('aria-labelledby',current?'tab-'+current:'')
 }
-function rememberPage(id){if(tabs.get(id)?.external)return;queuePreferences({recentPages:[id,...(preferences.recentPages||[]).filter(key=>key!==id)].slice(0,50)});renderRecent()}
+const recentFiles=new Map()
+function rememberPage(id){
+  const tab=tabs.get(id)
+  if(tab?.transient||(tab?.external&&!tab.recentId))return
+  const key=tab?.recentId||id
+  const recentPages=[key,...(preferences.recentPages||[]).filter(item=>item!==key)].slice(0,50)
+  queuePreferences({recentPages})
+  for(const item of recentFiles.keys())if(!recentPages.includes(item))recentFiles.delete(item)
+  renderRecent()
+}
+async function reopenFile(id){
+  if(fileBusy||closing||restoring)return
+  const tab=[...tabs.values()].find(tab=>tab.recentId===id)
+  if(tab){
+    if(current===tab.id)rememberPage(tab.id)
+    else await navigate(()=>activate(tab.id))
+    return
+  }
+  const entry=recentFiles.get(id)
+  if(!entry.dropped)return openExternal(null,null,id)
+  // ドロップ元のパスは取得できない。ハンドルを失った場合は同名ファイルを選び直す。
+  let handle=entry.handle
+  try{
+    if(!handle){
+      if(!window.showOpenFilePicker)throw Error('元ファイルをもう一度ドロップしてください。')
+      const selected=await window.showOpenFilePicker()
+      handle=selected[0]
+    }
+    const file=await handle.getFile()
+    if(file.name!==entry.filename)throw Error(entry.filename+' を選んでください。')
+    return openExternal(file,handle,id)
+  }catch(error){
+    if(error.name==='AbortError')return
+    entry.handle=null
+    throw error
+  }
+}
 function renderRecent(){
   const list=byId('recent-pages');list.replaceChildren();const count=preferences.recentPageCount??5
   byId('recent-label').hidden=!count;list.hidden=!count||preferences.recentCollapsed;byId('recent-label').setAttribute('aria-expanded',String(!preferences.recentCollapsed));byId('pages').hidden=!!preferences.pagesCollapsed;byId('pages-label').setAttribute('aria-expanded',String(!preferences.pagesCollapsed))
-  for(const id of (preferences.recentPages||[]).filter(id=>!deletingIds.has(id)&&pages.some(p=>p.id===id)).slice(0,count)){
-    const button=document.createElement('button');button.className='page-row';button.dataset.id=id;button.append(icon('clock'),document.createTextNode(titleFor(id)));button.onclick=()=>requestOpen(id);list.append(button)
+  for(const id of (preferences.recentPages||[]).filter(id=>!deletingIds.has(id)&&(recentFiles.has(id)||pages.some(p=>p.id===id))).slice(0,count)){
+    const file=recentFiles.get(id)
+    const button=document.createElement('button');button.className='page-row';button.dataset.id=id
+    const label=document.createElement('span');label.textContent=file?.filename||titleFor(id)
+    button.title=file?'外部ファイル · '+file.filename:label.textContent
+    button.append(icon(file?'file':'clock'),label)
+    button.onclick=()=>file?reopenFile(id).catch(report):requestOpen(id)
+    list.append(button)
   }
 }
 Note.folderPath=()=>tree?.path(current)||[]
@@ -269,7 +311,7 @@ async function openPage(id,background=false,automatic=false) {
     const selected=current
     Note.openTab(id,page)
     if(selected!==id&&tabs.has(selected)&&!tabs.get(selected).loading)Note.openTab(selected)
-    if(current===id){rememberPage(id);notice('');updateState(tab)}
+    if(current===id){if(!automatic)rememberPage(id);notice('');updateState(tab)}
     renderPages();rememberTabs()
     return true
   }catch(error){
@@ -277,7 +319,7 @@ async function openPage(id,background=false,automatic=false) {
     throw error
   }finally{loadingState();renderTabs()}
 }
-async function newPage(parent=tree?.parent,snapshot=null,copy=true,manual=false) {
+async function newPage(parent=tree?.parent,snapshot=null,copy=true,manual=false,recentId=null) {
   openSequence++
   checkCapacity()
   const id=crypto.randomUUID().replaceAll('-',''),previous=tabs.get(current)
@@ -288,6 +330,7 @@ async function newPage(parent=tree?.parent,snapshot=null,copy=true,manual=false)
   Note.openTab(id,{document,assets:snapshot?.assets||{},previews:snapshot?.previews||{},revision:null})
   const tab={id,revision:null,metadata:{},change:snapshot?1:0,committed:0,transient:!snapshot,dirtySince:snapshot?Date.now():0,error:null,pending:null,saving:false}
   if(manual)tab.autoSave=false
+  tab.recentId=recentId
   tabs.set(id,tab);current=id;loadingState();pages.push({id,title:titleFor(id),parent});rememberPage(id);renderPages();updateState(tab);rememberTabs();window.noteEditor.commands.focus('start')
   tab.afterSave=async()=>{
     rememberTabs();await flushPreferences()
@@ -358,7 +401,8 @@ async function closeTab(id,transferred=false) {
 }
 addEventListener('potion-change',()=>{
   const tab=tabs.get(current);if(!tab||tab.loading||!active)return
-  tab.transient=false;autosave.changed(tab);titleCache.set(tab.id,Note.tabInfo(tab.id))
+  if(tab.transient){tab.transient=false;rememberPage(tab.id)}
+  autosave.changed(tab);titleCache.set(tab.id,Note.tabInfo(tab.id))
   const page=pages.find(p=>p.id===current);if(page){const oldIcon=page.icon;page.title=titleFor(current);page.icon=Note.tabInfo(current).icon;if(oldIcon!==page.icon)renderPages()}
   // 入力ごとの全文比較・画像のJSON化・一覧全体の作り直しは行わない。
   renderRecent();const row=byId('pages').querySelector(`[data-id="${current}"] .tree-label`);if(row)row.textContent=titleFor(current)
@@ -438,35 +482,44 @@ function importPage() {
     if(opened)await navigate(()=>newPage(parent,{document:opened.document,assets:result.assets||{}},false),true)
   }})
 }
-async function openExternal(file,handle){
+async function openExternal(file,handle,previousId){
   if(closing||restoring)throw Error('起動または終了処理中です。')
   checkCapacity();fileBusy++
   let result
   try{
     notice('ファイルを開いています…')
-    result=await api('external-open',file?await filePayload(file):{queued:true})
+    const request=file?{...await filePayload(file),previous:previousId}:previousId?{recent:previousId}:{queued:true}
+    result=await api('external-open',request)
     if(!result.name){notice('');return}
     const opened=await openDocument(result)
-    if(!opened){notice('');return}
+    if(!opened){
+      api('external-remember',{ticket:result.ticket,cancel:true}).catch(()=>{})
+      notice('');return
+    }
+    let recentId
+    try{recentId=(await api('external-remember',{ticket:result.ticket})).recentId}
+    catch{result.recentError=true}
     await navigate(async()=>{
       checkCapacity()
       const {document,copy}=opened
+      if(recentId)recentFiles.set(recentId,{filename:result.filename,dropped:!!file,handle})
       if(copy){
-        await newPage(tree.parent,{document,assets:{}},false,true)
+        await newPage(tree.parent,{document,assets:{}},false,true,recentId)
         notice('新しいページに変換しました。Ctrl+Sで保管庫に保存できます。元ファイルは変更しません。')
         return
       }
       const {id,filename,revision}=result
-      const tab={id,revision,change:0,committed:0,metadata:result.metadata||{},autoSave:false,
+      const tab={id,revision,recentId,change:0,committed:0,metadata:result.metadata||{},autoSave:false,
         external:{filename,dropped:!!file,handle}}
       const previous=tabs.get(current)
       if(previous&&!previous.loading)leavePage(previous)
       openSequence++
       Note.openTab(id,{document,assets:result.assets||{},revision})
-      tabs.set(id,tab);current=id;loadingState();renderPages();updateState(tab);rememberTabs()
+      tabs.set(id,tab);current=id;loadingState();rememberPage(id);renderPages();updateState(tab);rememberTabs()
       const hint=file&&!handle?'保存時に元ファイルを選び直してください。':'保存すると元ファイルを上書きします。'
       notice(filename+' を開きました。'+hint)
     },true)
+    if(result.recentError)notice('ファイルを開きましたが、履歴を保存できませんでした。')
   }finally{
     fileBusy--
     if(result?.id&&!tabs.has(result.id))api('external-close',{id:result.id}).catch(()=>{})
@@ -632,6 +685,12 @@ async function start(){
   let settingsError
   const listing=api('list',{brief:true})
   try{preferences=await api('preferences')}catch(error){preferencesReady=false;settingsError=error}
+  if(preferences.recentPages?.some(key=>key.startsWith('file:'))){
+    try{
+      const files=await api('external-recent')
+      for(const key of preferences.recentPages)if(key.startsWith('file:')&&files[key])recentFiles.set(key,files[key])
+    }catch{notice('外部ファイルの履歴を読み込めませんでした。')}
+  }
   sidebar=initSidebar(preferences,queuePreferences)
   applySettings(preferences)
   tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>requestOpen(id),protection:(id,action)=>navigate(()=>pageProtection(id,action)),createPage:parent=>navigate(()=>newPage(parent)),deletePage:node=>navigate(()=>deletePage(node)),preferences,savePreferences:queuePreferences,report})

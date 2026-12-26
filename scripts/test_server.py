@@ -14,7 +14,7 @@ from potion import export_dialog
 def run(folder):
     store = Store(folder)
     store.acquire()
-    server = Server(store)
+    server = Server(store, local=folder)
     # OSのダイアログだけを置き換え、利用者の保存先には書き込まない。
     export_dialog.choose_export = lambda name: str(store.root / 'exports' / name)
     if '--diagram-exports' in sys.argv:
@@ -24,7 +24,7 @@ def run(folder):
             name = next(names, None)
             return str(store.root / 'exports' / name) if name else None
         export_dialog.choose_diagram = choose_diagram
-    if '--external' in sys.argv:
+    if '--external' in sys.argv and not (store.root / '引継ぎ.md').exists():
         example = store.root / '引継ぎ.md'
         example.write_bytes('# 確認事項\r\n\r\n未処理\r\n'.encode('utf-8-sig'))
         server.open_external(example)

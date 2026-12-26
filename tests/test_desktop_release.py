@@ -50,8 +50,8 @@ class ExitTests(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0], [sys.executable, str(source), *options])
 
     def test_second_exit_requests_confirmation_before_forced_exit(self):
-        def server(store):
-            instance = Server(store)
+        def server(store, **options):
+            instance = Server(store, **options)
             instance.life.touch('unresponsive')
             return instance
         with tempfile.TemporaryDirectory() as temporary, \

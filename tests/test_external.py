@@ -45,6 +45,45 @@ class ExternalTests(unittest.TestCase):
             self.files.save(page)
             self.assertEqual((self.files.backups / (page['id']+'.txt.bak')).read_bytes(), data)
 
+    def test_recent_id_reopens_latest_content_only_in_its_vault(self):
+        local = self.root / 'local'
+        self.files = ExternalFiles(self.root, local=local)
+        path, page = self.open('作業.md', b'first')
+        with self.assertRaises(ValueError):
+            self.files.remember({**page, 'client': 'other'})
+        key = self.files.remember(page)['recentId']
+        self.assertEqual(self.files.recent.items(), {key: {'filename':'作業.md', 'dropped':False}})
+        self.files.close('a')
+        path.write_bytes(b'latest')
+        files = ExternalFiles(self.root, local=local)
+        result = files.open({'client':'next', 'recent':key, 'path':'ignored'})
+        self.assertEqual(result['text'], 'latest')
+        self.assertEqual(files.remember({**result, 'client':'next'})['recentId'], key)
+        self.assertEqual(ExternalFiles(self.root/'other', local=local).recent.items(), {})
+        with self.assertRaises(ValueError):
+            files.open({'client':'next', 'recent':str(path)})
+        path.unlink()
+        with self.assertRaises(ValueError):
+            files.open({'client':'next', 'recent':key})
+        self.assertFalse(path.exists())
+
+    def test_cancelled_and_dropped_files_do_not_grant_path_access(self):
+        path, page = self.open('未取込.md', b'cancel')
+        self.files.remember({**page,'cancel':True})
+        self.assertFalse(self.files.recent.items())
+        dropped = self.files.open({'client':'a','name':str(path),'data':'dGVzdA=='})
+        key = self.files.remember({'client':'a','ticket':dropped['ticket'], 'path':str(path)})['recentId']
+        self.assertTrue(self.files.recent.items()[key]['dropped'])
+        with self.assertRaises(ValueError):
+            self.files.open({'client':'a', 'recent':key})
+
+    def test_same_filename_distinct_folders_and_history_limit(self):
+        recent = self.files.recent
+        for i in range(51):
+            recent.remember(self.root/str(i)/'same.md','same.md')
+        self.assertEqual(len(recent.items()),50)
+        self.assertEqual(recent.resolve(next(iter(recent.items()))), self.root/'50'/'same.md')
+
     def test_conflict_during_save_and_ownership(self):
         path, page = self.open('会議.md', b'# Title\n')
         page['document'] = document('Title', '変更')

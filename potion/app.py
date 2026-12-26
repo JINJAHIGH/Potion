@@ -183,7 +183,7 @@ def main():
             raise
         requests.start()
         edge = find_edge()
-        server = Server(store)
+        server = Server(store, local=user_root())
         if args.file:
             server.open_external(args.file.absolute())
         try: startup_preferences = server.preferences.read()

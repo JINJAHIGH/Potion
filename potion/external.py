@@ -14,6 +14,7 @@ from uuid import uuid4
 from .filesystem import ensure_directories, inspect_path, read_file, write_file
 from .importing import ImportFailure, MAX_IMPORT, convert_request
 from .markdown import markdown, plain
+from .recent import RecentFiles
 from .storage import ConflictError, encode_page, fingerprint, validate, validate_payload
 
 TEXT = {'.txt', '.log', '.xml', '.json', '.yaml', '.yml'}
@@ -134,7 +135,9 @@ class External:
 
 
 class ExternalFiles:
-    def __init__(self, root, author='この端末'):
+    def __init__(self, root, author='この端末', local=None):
+        self.recent = RecentFiles(root, local)
+        self.pending_recent = {}
         self.backups = root / 'external-backups'
         self.author = author
         self.queue = deque()
@@ -151,7 +154,10 @@ class ExternalFiles:
             self.queue.append(path)
 
     def open(self, body):
-        if body.get('queued') is True:
+        if 'recent' in body:
+            path = self.recent.resolve(body['recent'])
+            name, raw = path.name, read_original(path)
+        elif body.get('queued') is True:
             with self.lock:
                 if not self.queue:
                     return {}
@@ -163,6 +169,29 @@ class ExternalFiles:
             raw = base64.b64decode(body['data'], validate=True)
         if not name or len(raw) > MAX_IMPORT:
             raise ImportFailure('16MB以下のファイルを選んでください。')
+        result = self.convert(body, path, name, raw)
+        result['filename'] = name
+        # 安全な読み込みを取り消したファイルを履歴に残さない。
+        ticket = uuid4().hex
+        with self.lock:
+            if len(self.pending_recent) >= 128:
+                self.pending_recent.pop(next(iter(self.pending_recent)))
+            self.pending_recent[ticket] = (body['client'], path, name, body.get('previous'))
+        result['ticket'] = ticket
+        return result
+
+    def remember(self, body):
+        with self.lock:
+            ticket = body['ticket']
+            pending = self.pending_recent.get(ticket)
+            if not pending or pending[0] != body['client']:
+                raise ImportFailure('履歴に追加できませんでした。')
+            del self.pending_recent[ticket]
+        if body.get('cancel'):
+            return {}
+        return {'recentId': self.recent.remember(*pending[1:])}
+
+    def convert(self, body, path, name, raw):
         suffix = Path(name).suffix.lower()
         if name.lower().endswith('.potion.json'):
             payload = potion_file(raw)
@@ -197,6 +226,8 @@ class ExternalFiles:
 
     def close(self, client, key=None):
         with self.lock:
+            if key is None:
+                self.pending_recent = {k: v for k, v in self.pending_recent.items() if v[0] != client}
             for tab in list(self.tabs.values()):
                 if tab.client == client and (key is None or key == tab.key):
                     del self.tabs[tab.key]

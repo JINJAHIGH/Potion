@@ -99,7 +99,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, store):
+    def __init__(self, store, *, local=None):
         self.page_credentials = {}
         self.slots = threading.BoundedSemaphore(32)
         self.request_queue_size = 32
@@ -114,7 +114,7 @@ class Server(ThreadingHTTPServer):
         self.tree = PageTree(store)
         self.images = ImageReferences(store)
         self.diagram_exports = DiagramExports(store)
-        self.external = ExternalFiles(store.root, store.author)
+        self.external = ExternalFiles(store.root, store.author, local)
 
     def open_external(self, path):
         self.external.enqueue(path)
@@ -273,6 +273,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.server.diagram_exports.dispatch(body)
         if self.path == '/api/external-open':
             return self.server.external.open(body)
+        if self.path == '/api/external-recent':
+            return self.server.external.recent.items()
+        if self.path == '/api/external-remember':
+            return self.server.external.remember(body)
         if self.path == '/api/external-save':
             return self.server.external.save(body)
         if self.path == '/api/external-close':

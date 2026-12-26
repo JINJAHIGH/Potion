@@ -243,7 +243,16 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     if(!contains(pos))return null
     const snapshot=selected
     return {
-      count:snapshot.end-snapshot.start,blocks:()=>blocksOf(picked()),color,change,
+      count:snapshot.end-snapshot.start,rows:picked(),blocks:()=>blocksOf(picked()),color,change,
+      replace(blocks){
+        if(!active()||selected!==snapshot)return
+        const {editor,rows,start,end}=snapshot,next=rows.slice(),items=rowsOf(blocks)
+        next.splice(start,end-start,...items)
+        clear()
+        rewrite(editor,next,start)
+        select(editor,rowsOf(editor.state.doc.content.content),start,start+items.length)
+        editor.view.focus()
+      },
       canUp:snapshot.start>editableStart(snapshot.rows),canDown:snapshot.end<snapshot.rows.length,
       destination:(pos,after)=>destination(snapshot.rows,pos,after),
       drop(target){

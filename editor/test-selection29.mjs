@@ -58,6 +58,53 @@ try{
   await shot('selection')
   await page.mouse.up()
   assert.equal(await selected.count(),5)
+  const convert=async kind=>{
+    await row('灯台').click({button:'right'})
+    await menu('ブロックタイプの変換').click()
+    await sub(kind).click()
+    assert.equal(await selected.count(),5)
+  }
+  await convert('番号付きリスト')
+  let converted=(await doc()).content
+  assert.equal(converted[2].content.length,1)
+  assert.equal(converted[3].type,'orderedList')
+  assert.equal(converted[3].attrs.start,1)
+  assert.equal(converted[3].content.length,5)
+  assert.equal(converted[3].content[3].content[0].content[1].type,'hardBreak')
+  assert.deepEqual(converted[4],initial.content[5])
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await doc(),initial)
+  await drag('朝市','展示の構成')
+  await convert('箇条書きリスト')
+  assert.equal((await doc()).content[3].type,'bulletList')
+  await convert('ToDoリスト')
+  converted=(await doc()).content
+  assert.equal(converted[3].type,'taskList')
+  assert.equal(converted[3].content.length,5)
+  assert.ok(converted[3].content.every(item=>item.type==='taskItem'&&!item.attrs.checked))
+  await save()
+  await page.reload();await save()
+  assert.deepEqual((await doc()).content,converted)
+  await drag('朝市','展示の構成')
+  await convert('見出し2')
+  assert.equal((await doc()).content.slice(3,8).every(n=>n.type==='heading'&&n.attrs.level===2),true)
+  await set([title('変換範囲'),p('朝市'),{type:'horizontalRule'},{
+    type:'taskList',content:[{type:'taskItem',attrs:{checked:true},content:[p('灯台'),list('入れ子')]}]
+  },p('展示の構成')])
+  await drag('朝市','展示の構成')
+  await row('灯台').click({button:'right'})
+  await menu('ブロックタイプの変換').click()
+  await sub('ToDoリスト').click()
+  const mixed=(await doc()).content
+  assert.deepEqual(mixed.map(n=>n.type),['pageTitle','taskList','horizontalRule','taskList'])
+  assert.equal(mixed[3].content.length,2)
+  assert.equal(mixed[3].content[0].attrs.checked,true)
+  assert.equal(mixed[3].content[0].content[1].type,'bulletList')
+  await set(initial.content)
+  await save()
+  await drag('朝市','展示の構成')
+  console.log('PASS: batch list types, hard break, heading, selection, undo and persisted task list')
   const style=await selected.first().evaluate(el=>{
     const s=getComputedStyle(el),p=getComputedStyle(document.querySelector('.tiptap p'))
     return {radius:s.borderRadius,shadow:s.boxShadow,ratio:parseFloat(p.lineHeight)/parseFloat(p.fontSize)}

@@ -47,8 +47,13 @@ function asBlock(state,block){
   const parent=state.doc.resolve(pos).parent
   return parent.type.create(parent.attrs,[node])
 }
-function convert(state,block,kind){
-  const {node}=block, type=node.type.name
+function canConvert(node){
+  const type=node.type.name
+  return type==='blockquote'?['paragraph','heading'].includes(node.firstChild.type.name):
+    listItem(node)||['paragraph','heading','codeBlock','details'].includes(type)
+}
+function convertedNodes(schema,node,kind){
+  const type=node.type.name
   let [first,...rest]=listItem(node)||type==='blockquote'||type==='details'?node.toJSON().content:[node.toJSON()]
   if(type==='details'){
     rest=rest[0]?.content||[]
@@ -67,7 +72,29 @@ function convert(state,block,kind){
   if(listTypes[kind])result=[{type:listTypes[kind],content:[{type:kind==='task'?'taskItem':'listItem',content:result}]}]
   if(kind==='toggle')result=[{type:'details',attrs:{open:true},content:[
     {type:'detailsSummary',content:inline},{type:'detailsContent',content:rest.length?rest:[paragraph([])]}]}]
-  const nodes=result.map(value=>state.schema.nodeFromJSON(value))
+  return result.map(value=>schema.nodeFromJSON(value))
+}
+// 異なる種類が混じっても、連続する項目は一つのリストにまとめる。
+function convertSelection(schema,rows,kind){
+  const list=schema.nodes[listTypes[kind]],blocks=[]
+  let items=[]
+  function flush(){
+    if(items.length)blocks.push(list.createChecked(null,items))
+    items=[]
+  }
+  for(const {node,list:original} of rows){
+    if(!canConvert(node)){flush();blocks.push(node);continue}
+    if(list){
+      items.push(original?.type===list?node:convertedNodes(schema,node,kind)[0].firstChild)
+    }else if(!original&&(node.type.name==='heading'?'h'+node.attrs.level:names[node.type.name])===kind){
+      blocks.push(node)
+    }else blocks.push(...convertedNodes(schema,node,kind))
+  }
+  flush()
+  return blocks
+}
+function convert(state,block,kind){
+  const nodes=convertedNodes(state.schema,block.node,kind)
   const range=rangeFor(state,block,nodes)
   const tr=replace(state,range)
   const start=range.from+(range.content[0]===nodes[0]?0:range.content[0].nodeSize)
@@ -104,10 +131,19 @@ function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
   }
   const actions=[]
   function runBatch(run){close();editor.view.focus();return run()}
-  if(!batch&&current&&(name!=='blockquote'||['paragraph','heading'].includes(node.firstChild.type.name))){
+  const eligible=batch?batch.rows.filter(row=>canConvert(row.node)).length:canConvert(node)
+  if(eligible){
+    // 同じリスト内の一部を同じ形式にし直しても、前後の番号を分断しない。
+    const sameList=batch?.rows[0].list&&batch.rows.every(row=>row.list===batch.rows[0].list)
+    const active=batch?(sameList?names[batch.rows[0].list.type.name]:null):current
     const choices=types.map(([kind,label,symbol],i)=>({label,symbol,group:i<6?'基本ブロック':'リスト形式',
-      checked:kind===current,run:()=>kind===current?close():apply(state=>convert(state,block,kind))}))
-    actions.push({label:'ブロックタイプの変換',symbol:'layout',choices})
+      checked:kind===active,run:()=>{
+        if(kind===active)return close()
+        if(batch)return runBatch(()=>batch.replace(convertSelection(editor.schema,batch.rows,kind)))
+        apply(state=>convert(state,block,kind))
+      }}))
+    const description=batch&&eligible<batch.count?eligible+'件を変換し、ほかはそのまま残します':''
+    actions.push({label:'ブロックタイプの変換',symbol:'layout',choices,description})
   }
   if(batch||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
     const choices=['textColor','highlight'].flatMap((mark,i)=>colors.map(([label,hex],index)=>{

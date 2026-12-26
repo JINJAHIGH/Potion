@@ -453,6 +453,7 @@ function pageMenu(section='page') {
     {symbol:'file',label:'パスワード保護',run:run('password')},
     {symbol:'file',label:'印刷',run:run('print')},
     {symbol:'save',label:'保存',shortcut:'Ctrl+S',run:run('save')},
+    {symbol:'redo',label:'保存してPotionを再起動',run:run('restart')},
     {symbol:'exit',label:'保存してPotionを終了',run:run('exit')},
   ]
   if(section==='page'&&window.Note.externalFile?.())items=items.filter(item=>item.label!=='パスワード保護')

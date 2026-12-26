@@ -389,6 +389,7 @@ public static class PotionShell
             });
             explorer.Enabled = false;
             Items.Add(new ToolStripSeparator());
+            AddAction("再起動","\uE72C",delegate { Send("restart"); });
             AddAction("終了","\uE7E8",delegate { Send("quit"); });
             SizeChanged += delegate {
                 using(var edge = painter.Round(Width,Height,9)) Region = new Region(edge);
@@ -460,7 +461,8 @@ public static class PotionShell
                         if(intro!=null) { intro.Dispose(); intro=null; }
                     }
                     if(command=="waiting") tray.ShowBalloonTip(4000,"Potion","保存を確認してから終了します。応答がない場合は画面を開いて確認してください。",ToolTipIcon.Info);
-                    if(command=="cancelled") tray.ShowBalloonTip(4000,"Potion","終了を中止しました。画面で保存状態を確認してください。",ToolTipIcon.Warning);
+                    if(command=="restarting") tray.ShowBalloonTip(4000,"Potion","すべての画面の保存を確認してから再起動します。",ToolTipIcon.Info);
+                    if(command=="cancelled") tray.ShowBalloonTip(4000,"Potion","操作を中止しました。画面で保存状態を確認してください。",ToolTipIcon.Warning);
                     if(command=="confirm-exit") {
                         var answer=MessageBox.Show("保存を確認できない画面が残っています。\n未保存の変更が失われる可能性があります。\n\n応答していない画面を含めてPotionを終了しますか？\n通常は「いいえ」を選び、画面を開いて保存を確認してください。", "Potionの終了", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
                         if(answer==DialogResult.Yes) { Console.WriteLine("force-quit"); Console.Out.Flush(); }

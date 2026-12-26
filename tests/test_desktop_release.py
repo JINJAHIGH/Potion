@@ -9,10 +9,46 @@ from potion.config import DEFAULTS, parse_config, config_text
 from potion.release import publish, latest_version, launcher_text
 from potion.server import Lifecycle
 from potion.server import Server
-from potion.app import main
+from potion.app import main, restart_potion
+from types import SimpleNamespace
 
 
 class ExitTests(unittest.TestCase):
+    def test_restart_releases_tray_and_store_before_launch(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.dict(os.environ, {'LOCALAPPDATA': folder}), \
+             patch.object(sys, 'argv', ['potion', '--data-dir', folder]), \
+             patch('potion.app.load_runtime_config', return_value=DEFAULTS), \
+             patch('potion.app.find_edge', return_value='edge'), \
+             patch('potion.app.launch_edge'), patch('potion.app.Desktop') as desktop, \
+             patch('potion.app.Store') as store, patch('potion.app.Server') as server, \
+             patch('potion.app.restart_potion') as restart:
+            server.return_value.life = Lifecycle()
+            desktop.return_value.poll.side_effect = ['restart']
+            def check_closed(args):
+                desktop.return_value.close.assert_called_once()
+                store.return_value.close.assert_called_once()
+                server.return_value.server_close.assert_called_once()
+            restart.side_effect = check_closed
+            self.assertEqual(main(), 0)
+            restart.assert_called_once()
+
+    def test_restart_command_preserves_options_without_reopening_file(self):
+        args = SimpleNamespace(data_dir=Path('試験 領域'), no_tray=True, file='sample.md')
+        with patch('potion.app.subprocess.Popen') as launch, \
+             patch.dict(os.environ, {'POTION_READY_EVENT': 'old'}), \
+             patch.object(sys, 'frozen', True, create=True):
+            restart_potion(args)
+            options = ['--data-dir', str(args.data_dir.absolute()), '--no-tray']
+            self.assertEqual(launch.call_args.args[0], [sys.executable, *options])
+            env = launch.call_args.kwargs['env']
+            self.assertEqual(env['PYINSTALLER_RESET_ENVIRONMENT'], '1')
+            self.assertNotIn('POTION_READY_EVENT', env)
+            sys.frozen = False
+            restart_potion(args)
+            source = Path(__file__).resolve().parents[1] / 'potion.py'
+            self.assertEqual(launch.call_args.args[0], [sys.executable, str(source), *options])
+
     def test_second_exit_requests_confirmation_before_forced_exit(self):
         def server(store):
             instance = Server(store)

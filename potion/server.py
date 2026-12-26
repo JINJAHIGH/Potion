@@ -35,16 +35,23 @@ class Lifecycle:
         self.exit_id = None
         self.exit_ready = set()
         self.exit_cancelled = False
+        self.restart = False
 
-    def request_exit(self):
+    def request_exit(self, *, restart=False):
         with self.lock:
+            # 二重クリックや別ウィンドウからの再要求で保存確認をやり直さない。
+            if self.exit_id:
+                return self.restart == restart
             self.exit_id = secrets.token_hex(12)
             self.exit_ready.clear()
             self.exit_cancelled = False
+            self.restart = restart
+            return True
 
     def exit_state(self, client):
         with self.lock:
-            return self.exit_id if client not in self.exit_ready else None
+            return {"exit": self.exit_id if client not in self.exit_ready else None,
+                    "restart": self.restart}
 
     def acknowledge_exit(self, client, request_id, cancel=False):
         with self.lock:
@@ -54,6 +61,7 @@ class Lifecycle:
                 self.exit_id = None
                 self.exit_ready.clear()
                 self.exit_cancelled = True
+                self.restart = False
             else:
                 self.exit_ready.add(client)
 
@@ -365,8 +373,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/exit-ready":
             self.server.life.acknowledge_exit(body['client'], body['request'], body.get('cancel', False))
             return {"ok": True}
-        if self.path == "/api/exit":
-            self.server.life.request_exit()
+        if self.path in ("/api/exit", "/api/restart"):
+            if not self.server.life.request_exit(restart=self.path == "/api/restart"):
+                raise ValueError("すでに終了または再起動の処理中です。")
             return {"ok": True}
         if self.path in ("/api/ping", "/api/leave"):
             if self.path == '/api/leave' and body.get('drafts'):
@@ -376,6 +385,6 @@ class Handler(BaseHTTPRequestHandler):
                     store.draft(body['client'], draft)
             if self.path == "/api/leave" and body.get("draft"):
                 store.draft(body["client"], body["draft"])
-            return {"ok": True, "exit": self.server.life.exit_state(body['client']),
+            return {"ok": True, **self.server.life.exit_state(body['client']),
                     "external": bool(self.server.external.queue), "update": self.server.update_version}
         raise ValueError("不明な操作です。")

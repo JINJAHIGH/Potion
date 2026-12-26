@@ -452,7 +452,7 @@ async function protect() {
   byId('status').textContent='別ページに保存済み';notice('別ページに保存しました。元のタブと、保存中に追加した編集も残しています。')
 }
 addEventListener('potion-action',event=>{
-  const actions={password:()=>setPassword(),print:()=>exportPage('print'),save:async()=>{await autosave.flush(tabs.get(current));notice('')},new:()=>navigate(newPage),open:importPage,saveAs:()=>exportPage(),duplicate:()=>navigate(duplicatePage),copy:()=>Note.copy('markdown',true),exit:()=>api('exit').then(heartbeat)}
+  const actions={password:()=>setPassword(),print:()=>exportPage('print'),save:async()=>{await autosave.flush(tabs.get(current));notice('')},new:()=>navigate(newPage),open:importPage,saveAs:()=>exportPage(),duplicate:()=>navigate(duplicatePage),copy:()=>Note.copy('markdown',true),restart:requestRestart,exit:()=>api('exit').then(heartbeat)}
   const action=event.detail;Promise.resolve().then(typeof action==='object'?()=>exportPage(action.format):actions[action]||(()=>{})).catch(report)
 })
 byId('new-page').onclick=()=>navigate(newPage);byId('new-tab').onclick=()=>navigate(newPage)
@@ -496,12 +496,40 @@ addEventListener('pagehide',()=>{
   }
   navigator.sendBeacon('/api/leave',new Blob([JSON.stringify(body)],{type:'application/json'}))
 })
-let exitRequest=null,heartbeatBusy=false
+const connectionWarning=byId('connection-warning')
+const failureLimit=3
+let exitRequest=null,heartbeatBusy=false,failedPings=0
+async function requestRestart(){
+  const button=byId('restart')
+  if(button.disabled||closing||!active)return
+  button.disabled=true
+  try{
+    await api('restart')
+    await heartbeat()
+  }catch(error){
+    const help='再起動を確認できません。未保存の内容を控え、通知領域の「再起動」を試してください。本体が停止している場合はPotionを起動してください。'
+    if(connectionWarning.hidden)notice(help,true)
+    else byId('restart-help').textContent=help
+  }finally{button.disabled=false}
+}
+byId('restart').onclick=requestRestart
+byId('reconnect').onclick=heartbeat
 async function heartbeat() {
   if(!active||heartbeatBusy)return
   heartbeatBusy=true
   try {
-    const result=await api('ping')
+    let result
+    try { result=await api('ping') }
+    catch {
+      if(++failedPings===failureLimit)connectionWarning.hidden=false
+      return
+    }
+    // 接続が戻っても保存済みとは限らない。保存状態とほかの通知は変更しない。
+    failedPings=0
+    if(!connectionWarning.hidden){
+      connectionWarning.hidden=true
+      byId('restart-help').textContent=''
+    }
     if(result.update){byId('version').title=`Potion ${result.update} を利用できます。終了してランチャーから起動してください。`}
     if(result.external&&!result.exit&&!restoring&&!detachedWindow&&!fileBusy&&!importBusy&&current&&!window.noteEditor.view.composing&&!document.querySelector('dialog:modal')){
       openExternal().catch(report)
@@ -519,14 +547,15 @@ async function heartbeat() {
         }
         await deleteTail;await mutationTail;await creationTail;await tree.settled();await flushPreferences();await api('exit-ready',{request:exitRequest})
         for(const tab of tabs.values())if(tab.external&&autosave.dirty(tab)){tab.discarded=true;tab.committed=tab.change}
-        byId('status').textContent='終了しました';notice('終了しました。このウィンドウは閉じてかまいません。')
+        const status=result.restart?'再起動を待っています':'終了しました'
+        byId('status').textContent=status;notice(status+'。このウィンドウは閉じてかまいません。')
         active=false;window.close()
       } catch(error){
         await api('exit-ready',{request:exitRequest,cancel:true}).catch(()=>{})
         closing=false;window.noteEditor.setEditable(true,false);exitRequest=null;report(error)
       }
     }
-  } catch { byId('status').textContent='接続できません';notice('保存先との接続が切れています。編集内容を閉じずに再試行してください。',true) }
+  } catch(error){report(error)}
   finally{heartbeatBusy=false}
 }
 addEventListener('pageshow',()=>{active=true;heartbeat()});setInterval(heartbeat,3000)

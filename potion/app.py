@@ -5,6 +5,7 @@ import ctypes
 import logging
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -43,6 +44,26 @@ def find_edge():
 def launch_edge(edge, url):
     subprocess.Popen([edge, "--app=" + url, "--no-first-run", "--no-default-browser-check"],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def restart_potion(args):
+    # 起動時に指定されたファイルは再取込しない。保管庫と常駐設定は引き継ぐ。
+    command = [sys.executable]
+    env = os.environ.copy()
+    env.pop("POTION_READY_EVENT", None)
+    if getattr(sys, "frozen", False):
+        # 旧EXEの終了後も動作するよう、展開先を新しいプロセス専用にする。
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    else:
+        command.append(str(Path(__file__).resolve().parents[1] / "potion.py"))
+    if args.data_dir:
+        command.extend(["--data-dir", str(args.data_dir.absolute())])
+    if args.no_tray:
+        command.append("--no-tray")
+    try:
+        subprocess.Popen(command, env=env)
+    except OSError as exc:
+        raise ValueError("再起動できませんでした。Potionをもう一度起動してください。") from exc
 
 
 def setup_log(folder):
@@ -207,6 +228,9 @@ def main():
                 event = desktop.poll()
                 if event == 'open':
                     launch_edge(edge, url)
+                elif event == 'restart':
+                    if server.life.request_exit(restart=True):
+                        desktop.send('restarting')
                 elif event and event.startswith("file:"):
                     files.append(Path(event[5:]))
                 elif event == 'quit':
@@ -246,6 +270,10 @@ def main():
                     if not active:
                         launch_edge(edge, url)
             if server.life.can_exit():
+                if server.life.restart:
+                    # 常駐の表示イベントと保管庫ロックを解放してから次の本体を起動する。
+                    cleanup()
+                    restart_potion(args)
                 break
             if server.life.expired() and (not desktop or not connected):
                 if not server.life.clients:

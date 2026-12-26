@@ -167,6 +167,31 @@ class ServerTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_restart_requires_authorization_and_all_windows(self):
+        for headers in [{'X-Potion-Token': ''}, {'Origin': 'http://example.invalid'}, {'Host': 'evil.invalid'}]:
+            self.assertEqual(self.request('/api/restart', {}, **headers)[0], 403)
+        life = self.server.life
+        self.assertIsNone(life.exit_id)
+        self.request('/api/ping', {'client': 'second'})
+        self.assertEqual(self.request('/api/restart', {})[0], 200)
+        _, state = self.request('/api/ping', {})
+        self.assertTrue(state['restart'])
+        ack = {'request': state['exit']}
+        self.assertEqual(self.request('/api/exit-ready', ack)[0], 200)
+        self.assertFalse(life.can_exit())
+        self.assertEqual(self.request('/api/restart', {'client': 'second'})[0], 200)
+        self.assertEqual(self.request('/api/exit', {'client': 'second'})[0], 400)
+        self.assertEqual(life.exit_id, ack['request'])
+        self.request('/api/exit-ready', {**ack, 'client': 'second', 'cancel': True})
+        self.assertFalse(life.can_exit())
+        self.assertFalse(life.restart)
+        self.assertIsNone(life.exit_id)
+        self.request('/api/restart', {})
+        for client in ('test', 'second'):
+            self.request('/api/exit-ready', {'request': life.exit_id, 'client': client})
+        self.assertTrue(life.can_exit())
+        self.assertTrue(life.restart)
+
     def test_authorized_roundtrip(self):
         status, page = self.request('/api/create', {})
         self.assertEqual(status, 200)

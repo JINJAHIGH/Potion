@@ -1,0 +1,147 @@
+import {chromium} from 'playwright'
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+
+const child=spawn('python',[path.resolve('../scripts/test_server.py')],{stdio:['pipe','pipe','inherit']})
+let browser
+try {
+  const [data]=await once(child.stdout,'data'),session=JSON.parse(data.toString())
+  browser=await chromium.launch({channel:'msedge',headless:true})
+  const page=await browser.newPage({viewport:{width:1400,height:1000}})
+  page.setDefaultTimeout(15000)
+  const errors=[]
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
+  await page.goto(session.url)
+  await page.waitForFunction(()=>document.querySelector('#status').textContent==='未入力')
+  const open=async code=>{
+    await page.evaluate(async code=>{
+      const {editDiagram}=await import('/diagram-editor.js')
+      editDiagram(code,result=>window.currentDiagram=result)
+    },code)
+    await ready()
+  }
+  const ready=()=>page.waitForFunction(()=>document.querySelector('.diagram-header .settings-primary')?.disabled===false)
+  const dialog=page.locator('.diagram-dialog')
+  const label=name=>dialog.getByLabel(name,{exact:true})
+  const button=name=>dialog.getByRole('button',{name,exact:true})
+  const node=id=>dialog.locator('.diagram-node[data-id="'+id+'"]')
+  const rect=id=>node(id).boundingBox()
+  const key=combo=>page.keyboard.press(combo)
+  const close=async()=>{await button('閉じる').click();await dialog.waitFor({state:'detached'})}
+
+  await open('flowchart TB\n A[受付] --> B{承認}\n B --> C@{ shape: doc, label: "報告" }')
+  assert.equal(await label('図の方向').inputValue(),'TD')
+  const a=await rect('A'),b=await rect('B')
+  assert.ok(b.y>a.y+a.height+30&&b.y<a.y+a.height+80)
+  assert.equal(await node('C').locator('svg').count(),1)
+  assert.equal(await node('C').textContent(),'報告')
+  await label('図の方向').selectOption('LR');await ready()
+  assert.ok((await rect('B')).x>(await rect('A')).x+a.width)
+  await label('図の方向').selectOption('TD');await ready()
+  await node('A').dblclick()
+  await label('図形のラベルを編集').fill('受付変更')
+  await key('Enter')
+  await key('Control+d')
+  assert.equal(await node('P1').textContent(),'受付変更')
+  assert.ok((await rect('P1')).x>=a.x+a.width)
+  await key('Control+c')
+  const canvas=dialog.locator('.diagram-canvas')
+  const origin=await canvas.boundingBox()
+  await page.mouse.click(origin.x+550,origin.y+345)
+  await key('Control+v')
+  const pasted=await rect('P2')
+  assert.equal(await node('P2').textContent(),'受付変更')
+  assert.ok(Math.abs(pasted.x-origin.x-550)<2&&Math.abs(pasted.y-origin.y-345)<2)
+  await key('Backspace')
+  assert.equal(await node('P2').count(),0)
+  await node('P1').click();await key('Delete')
+  assert.equal(await node('P1').count(),0)
+  await key('Control+z')
+  assert.equal(await node('P1').count(),1)
+  const first=await rect('P1')
+  await page.mouse.move(first.x+20,first.y+10)
+  await page.mouse.down();await page.mouse.move(origin.x+2,a.y+10,{steps:8});await page.mouse.up()
+  assert.ok((await rect('P1')).x-origin.x<10,'左端に別の図形があっても勝手に反対側へ移動しない')
+  await key('Escape');assert.equal(await dialog.locator('.diagram-node.selected').count(),0)
+  const connect=button('線でつなぐ')
+  await connect.click();await node('B').click();await key('Escape')
+  assert.equal(await connect.getAttribute('aria-pressed'),'false')
+  await connect.click();await dialog.locator('.diagram-shape-button[data-shape="database"]').click()
+  assert.equal(await connect.getAttribute('aria-pressed'),'false')
+  await label('ラベル').fill('保管先');await key('Backspace')
+  assert.equal(await node('P2').count(),1)
+  await button('自動配置').click();await ready()
+  assert.match(await dialog.locator('.diagram-status').innerText(),/再配置しました/)
+  await node('B').click();await key('Delete')
+  assert.equal(await dialog.locator('.diagram-wires line').count(),0)
+  await close()
+  const saved=await page.evaluate(()=>window.currentDiagram)
+  assert.ok(saved.includes('受付変更')&&!saved.includes('承認'))
+  console.log('PASS shapes, direction, compact gaps, inline editing, copy, paste, duplicate, deletion, Escape and left edge drag')
+
+  for(const direction of ['TD','LR']){
+    await open('flowchart '+direction+'\n'+Array.from({length:160},(_,i)=>'N'+i+'[作業'+i+'] --> N'+(i+1)).join('\n'))
+    await button('全体を表示').click()
+    const area=await dialog.locator('.diagram-viewport').boundingBox(),last=await rect('N160')
+    assert.ok(last.y+last.height<=area.y+area.height&&last.x+last.width<=area.x+area.width)
+    const zoom=await dialog.locator('.diagram-canvas-tools span').first().innerText()
+    await dialog.getByRole('tab',{name:'プレビュー'}).click()
+    const preview=dialog.locator('.diagram-layout-preview')
+    await preview.locator('svg').waitFor();await button('全体を表示').click()
+    const fits=await preview.evaluate(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight)
+    assert.ok(fits)
+    console.log('PASS fit 161 nodes',direction,zoom,await dialog.locator('.diagram-canvas-tools span').first().innerText())
+    await close()
+  }
+  const kinds=await page.evaluate(async()=>(await import('/diagram-catalog.js')).diagramCatalog.slice(1).map(([kind,,code])=>[kind,code]))
+  for(const [kind,code] of kinds){
+    await open(code)
+    const view=dialog.locator('.diagram-data-view')
+    await view.locator('svg').waitFor()
+    assert.ok(await view.locator('[data-row]').count(),kind+' に選択できる要素がある')
+    assert.ok(await dialog.locator('.diagram-statement input:not([aria-label="コード"])').count(),kind+' にデータ欄がある')
+    if(kind==='pie'){
+      await view.locator('text.slice').first().dragTo(view.locator('text.slice').last())
+      assert.equal(await label('項目名').first().inputValue(),'項目B')
+      await view.locator('text.slice').first().filter({hasText:'60%'}).waitFor()
+      await view.locator('text.slice').first().dragTo(view.locator('text.slice').last())
+      await view.locator('text.slice').first().filter({hasText:'40%'}).waitFor()
+      await view.locator('text.slice').first().dblclick()
+      assert.equal(await page.evaluate(()=>document.activeElement.value),'項目A')
+      await label('項目名').first().fill('設計')
+      await label('値').first().fill('60')
+      await view.locator('text.slice').first().filter({hasText:'50%'}).waitFor()
+      await button('項目を追加').click()
+      assert.equal(await label('項目名').count(),3)
+      await label('項目名').last().evaluate(input=>{
+        const clipboardData=new DataTransfer()
+        clipboardData.setData('text/plain','開発\t80\n検証\t40')
+        input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
+      })
+      assert.equal(await label('項目名').count(),4)
+      await view.locator('path.pieCircle').nth(3).waitFor()
+      await label('値を表示').check()
+      await view.locator('.legend').filter({hasText:'検証'}).waitFor()
+    }
+    if(kind==='quadrantChart'){
+      await view.locator('.data-point circle').dragTo(view.locator('.quadrant rect').last())
+      assert.ok(Number(await label('X').inputValue())>.65&&Number(await label('Y').inputValue())<.35)
+    }
+    if(kind==='sequenceDiagram'){
+      await view.locator('.messageText').first().dblclick()
+      assert.equal(await page.evaluate(()=>document.activeElement.value),'要求')
+      await label('メッセージ').first().fill('照会')
+      await view.locator('text.messageText').filter({hasText:'照会'}).waitFor()
+    }
+    await close()
+    if(kind==='pie')assert.match(await page.evaluate(()=>window.currentDiagram),/pie showData title 内訳[\s\S]*設計[\s\S]*開発[\s\S]*検証/)
+  }
+  assert.deepEqual(errors,[])
+  console.log('PASS linked graphic and data rows for',kinds.length,'kinds, pie entry and tabular paste, sequence editing')
+}finally{
+  await browser?.close()
+  child.stdin.end('\n')
+  await once(child,'exit')
+}

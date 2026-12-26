@@ -4,7 +4,7 @@ export async function renderDiagram(code){
   if(code.length>60000)throw Error('図は60,000文字以下にしてください。')
   // 図から外部資材・リンク・独自設定を有効にしない。
   if(/%%\{|^---\s*$|^\s*click\s|\b(?:href|img|image)\s*[:(=]|https?:\/\//im.test(code))throw Error('図内の外部参照・クリック操作・設定上書きには対応していません。')
-  engine ||= import('./mermaid.js').then(({default:mermaid})=>{mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'default',flowchart:{nodeSpacing:70,rankSpacing:90},suppressErrorRendering:true});return mermaid})
+  engine ||= import('./mermaid.js').then(({default:mermaid})=>{mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'default',flowchart:{nodeSpacing:50,rankSpacing:56},suppressErrorRendering:true});return mermaid})
   const task=tail.catch(()=>{}).then(async()=>{const mermaid=await engine;return (await mermaid.render('potion-diagram-'+(++sequence),code)).svg})
   tail=task;return task
 }
@@ -25,14 +25,24 @@ export function diagramCode(model){
 export function parseDiagram(source){
   if(!source.trim())source='flowchart TD'
   const header=/^\s*(?:flowchart|graph)\s+(TB|TD|BT|LR|RL)\s*;?\s*$/m.exec(source)
-  const model={flow:!!header,direction:header?.[1]||'TD',nodes:[],edges:[],custom:''}
+  const model={flow:!!header,direction:header?.[1]==='TB'?'TD':header?.[1]||'TD',nodes:[],edges:[],custom:''}
   if(!header){model.custom=source;return model}
   if(/^\s*subgraph\b/m.test(source)){model.custom=source.replace(header[0],'').trim();return model}
   const nodes=new Map(),leftovers=[]
-  const add=(id,label=id,shape='rect',defined=false)=>{if(!nodes.has(id))nodes.set(id,{id,label,shape,x:80+(nodes.size%4)*280,y:70+Math.floor(nodes.size/4)*180});else if(defined||label!==id||shape!=='rect')Object.assign(nodes.get(id),{label,shape})}
+  const add=(id,label=id,shape='rect',defined=false)=>{
+    if(!nodes.has(id)){
+      // 描画待ちや構文エラーのときも、選択した方向で並べる。
+      const vertical=['TD','BT'].includes(model.direction),index=nodes.size
+      nodes.set(id,{id,label,shape,x:40+(vertical?Math.floor(index/4):index%4)*230,y:40+(vertical?index%4:Math.floor(index/4))*145})
+    }else if(defined||label!==id||shape!=='rect')Object.assign(nodes.get(id),{label,shape})
+  }
   function readNode(value){
     const match=/^\s*([A-Za-z_][\w]*)/.exec(value);if(!match||['end','subgraph','style','classDef','class','linkStyle','direction'].includes(match[1]))return null
     const id=match[1],rest=value.slice(match[0].length).trimStart()
+    const expanded=/^@\{\s*shape:\s*([\w-]+)(?:,\s*label:\s*"([^"]*)")?\s*\}/.exec(rest)
+    if(expanded&&Object.hasOwn(shapes,expanded[1])){
+      return {id,label:decode(expanded[2]??id),shape:expanded[1],defined:true,tail:rest.slice(expanded[0].length).trimStart()}
+    }
     for(const [shape,[,start,end]] of Object.entries(shapes).filter(([,shape])=>shape[1]!==null).sort((a,b)=>b[1][1].length-a[1][1].length)){
       if(!rest.startsWith(start))continue
       const body=rest.slice(start.length),quoted=body.startsWith('"'),close=quoted?body.indexOf('"'+end,1):body.indexOf(end)
@@ -46,8 +56,6 @@ export function parseDiagram(source){
   // 解釈できない行は一切削除せず、カスタムコード欄へ保持する。
   for(const line of source.replace(header[0],'').split('\n')){
     if(!line.trim())continue
-    const expanded=/^\s*(\w+)@\{\s*shape:\s*([\w-]+),\s*label:\s*"(.*?)"\s*\}\s*$/.exec(line)
-    if(expanded&&shapes[expanded[2]]){add(expanded[1],decode(expanded[3]),expanded[2],true);continue}
     const first=readNode(line),parsed=first?[first]:[],connections=[];let remaining=first?.tail
     while(remaining){
       const connection=/^(-->|---|==>|-\.->|<-->)\s*(?:\|"?([^|]*?)"?\|\s*)?/.exec(remaining)

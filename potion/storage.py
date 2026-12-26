@@ -148,6 +148,27 @@ def title_of(document):
     return "".join(n.get("text", "") for n in document["content"][0].get("content", []))[:200] or "無題"
 
 
+def validate_payload(payload):
+    if not isinstance(payload, dict) or payload.get("format") != "potion" or payload.get("version") not in (1, 2):
+        raise ValueError("未知の保存形式です。元のファイルは変更しません。")
+    expected = {"format", "version", "document", "assets"} | ({"metadata"} if payload['version'] == 2 else set())
+    if set(payload) != expected:
+        raise ValueError("未知の保存情報があります。元のファイルは変更しません。")
+    if payload['version'] == 2:
+        metadata = payload['metadata']
+        if (not isinstance(metadata, dict) or set(metadata) != {'createdAt', 'updatedAt', 'updatedBy'}
+                or any(not isinstance(value, str) or len(value) > 160 for value in metadata.values())):
+            raise ValueError('更新情報の形式が不明です。元のファイルは変更しません。')
+    validate(payload["document"], payload["assets"])
+
+
+def encode_page(document, assets, previous, author):
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    metadata = {'createdAt': previous.get('createdAt', now), 'updatedAt': now, 'updatedBy': author}
+    payload = {'format': 'potion', 'version': 2, 'document': document, 'assets': assets, 'metadata': metadata}
+    return json.dumps(payload, ensure_ascii=False).encode('utf-8'), metadata
+
+
 class Store:
     def __init__(self, root, author='この端末'):
         self.root = Path(root).absolute()
@@ -193,15 +214,7 @@ class Store:
             if skip_protected and protection.locked(json.loads(raw)):
                 raise protection.PasswordRequired('保護ページは自動読込みしません。')
             payload = protection.decode(raw, key)
-            if not isinstance(payload, dict) or payload.get("format") != "potion" or payload.get("version") not in (1,2):
-                raise ValueError("未知の保存形式です。元のファイルは変更しません。")
-            expected={"format", "version", "document", "assets"} | ({'metadata'} if payload['version']==2 else set())
-            if set(payload) != expected:
-                raise ValueError("未知の保存情報があります。元のファイルは変更しません。")
-            if payload['version']==2:
-                metadata=payload['metadata']
-                if not isinstance(metadata,dict) or set(metadata)!={'createdAt','updatedAt','updatedBy'} or any(not isinstance(value,str) or len(value)>160 for value in metadata.values()):raise ValueError('更新情報の形式が不明です。元のファイルは変更しません。')
-            validate(payload["document"], payload["assets"])
+            validate_payload(payload)
             return {**payload, "id": key, "revision": fingerprint(raw), "protected": protection.locked(json.loads(raw))}
 
     def names(self):
@@ -242,9 +255,7 @@ class Store:
                 return {"id": key, "revision": fingerprint(previous),'metadata':previous_page.get('metadata',{})}
             if (fingerprint(previous) if previous is not None else None) != revision:
                 raise ConflictError("他の操作でページが変更されました。「別ページに保護」で編集内容を残してください。")
-            now=datetime.now(timezone.utc).isoformat(timespec='seconds')
-            metadata={'createdAt':(previous_page or {}).get('metadata',{}).get('createdAt',now),'updatedAt':now,'updatedBy':self.author}
-            raw=json.dumps({'format':'potion','version':2,'document':document,'assets':assets,'metadata':metadata},ensure_ascii=False).encode('utf-8')
+            raw, metadata = encode_page(document, assets, (previous_page or {}).get('metadata', {}), self.author)
             if len(raw)>MAX_DOCUMENT:raise ValueError('ページが24MBを超えています。画像を減らしてください。')
             if previous_page and previous_page.get('protected'):
                 raw = protection.seal(raw, key, protection.credentials.get()[key])
@@ -409,9 +420,11 @@ class Store:
             return result
 
     def export(self, key, format='markdown', choose=False):
+        return self.export_payload(self.read(key), format, choose)
+
+    def export_payload(self, payload, format, choose):
         from .markdown import markdown
         from .html_export import render_html, escape
-        payload = self.read(key)
         folder = self.root / "exports"
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', title_of(payload["document"]))[:60].strip('. ')
         extensions={'markdown':'md','html':'html','text':'txt'}

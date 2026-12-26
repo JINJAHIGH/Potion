@@ -9,7 +9,7 @@ def plain(node):
     return node.get("text", "") + "".join(plain(c) for c in node.get("content", []))
 
 
-def markdown(document, assets):
+def markdown(document, assets, *, anchors=True):
     outline = headings(document)
     def inline(nodes):
         pieces = []
@@ -56,7 +56,8 @@ def markdown(document, assets):
         if kind == "tableOfContents":
             return toc_html(outline)
         if kind == "heading":
-            return '<a id="' + outline[id(node)][0] + '"></a>\n\n' + "#" * max(1, min(3, int(attrs.get("level", 1)))) + " " + text
+            anchor = '<a id="' + outline[id(node)][0] + '"></a>\n\n' if anchors else ''
+            return anchor + "#" * max(1, min(3, int(attrs.get("level", 1)))) + " " + text
         if kind == "rawBlock":
             return render_html(node, assets, outline)
         if kind == "horizontalRule":

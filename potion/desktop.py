@@ -1,4 +1,4 @@
-"""通知領域の子プロセス。パイプには操作名だけを流し、本文やトークンは渡さない。"""
+"""通知領域の子プロセス。パイプには操作名と選んだパスだけを流し、本文やトークンは渡さない。"""
 
 import ctypes
 import hashlib
@@ -9,6 +9,8 @@ import subprocess
 import threading
 from ctypes import wintypes
 from pathlib import Path
+
+from . import __version__
 
 
 def signal_event(name):
@@ -46,10 +48,11 @@ class Desktop:
             [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-File", str(Path(__file__).parent / "native/shell.ps1")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
-            env={**os.environ, "POTION_SHOW_EVENT": show_event(root), "POTION_ANIMATION": "1" if animation else "0"})
+            env={**os.environ, "POTION_SHOW_EVENT": show_event(root), "POTION_VERSION": __version__,
+                 "POTION_ANIMATION": "1" if animation else "0"})
         def read():
             for line in self.process.stdout:
-                self.events.put(line.strip())
+                self.events.put(line.rstrip("\r\n"))
             self.events.put("failed")
         self.reader = threading.Thread(target=read, daemon=True)
         self.reader.start()

@@ -1,0 +1,203 @@
+"""外部文書とタブの対応を管理する。HTTPからファイルパスは受け取らない。"""
+
+import base64
+import json
+import re
+import threading
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import uuid4
+
+from .filesystem import ensure_directories, inspect_path, read_file, write_file
+from .importing import ImportFailure, MAX_IMPORT, convert_request
+from .markdown import markdown, plain
+from .storage import ConflictError, encode_page, fingerprint, validate, validate_payload
+
+# ソースのまま編集する形式。HTMLやCSVを変換して戻すと元の構造が失われる。
+LANGUAGES = {
+    '.html': 'xml', '.htm': 'xml', '.xml': 'xml', '.json': 'json',
+    '.yaml': 'text', '.yml': 'text', '.csv': 'text', '.tsv': 'text',
+    '.mmd': 'mermaid', '.mermaid': 'mermaid',
+}
+TEXT = {'.txt', '.log'}
+MARKDOWN = {'.md', '.markdown'}
+MAX_TEXT = 1024 * 1024
+
+
+def read_original(path):
+    info = inspect_path(path)
+    if not info['file'] or info['reparse'] or info['length'] > MAX_IMPORT:
+        raise ImportFailure('元のファイルを確認できません。16MB以下の通常のファイルを選んでください。')
+    return read_file(path)
+
+
+def decode(raw):
+    if b'\x00' in raw or raw.startswith((b'%PDF-', b'PK\x03\x04')):
+        raise ImportFailure('テキスト形式とファイルの内容が一致しません。')
+    for encoding in ('utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8', 'cp932'):
+        try:
+            text = raw.decode(encoding)
+            if text.encode(encoding) == raw:
+                return text, encoding
+        except UnicodeError:
+            pass
+    raise ImportFailure('元の文字コードを維持できません。UTF-8 または Shift_JIS を選んでください。')
+
+
+def needs_source(text):
+    # 画像、HTML、脚注、相対リンク、識別子などを読み捨てない。
+    body = re.sub(r'(?ms)^(\x60{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$', '', text)
+    return bool(re.search(r'(?m)^---$|^#{4,}|!\[|<[^>]+>|\]\((?!https?://|mailto:)|^\s*\[.+?\]:|^#{1} .*?[\x60*_\[]', body))
+
+
+def potion_file(raw):
+    payload = json.loads(raw)
+    if isinstance(payload, dict) and payload.get('format') == 'potion-locked':
+        raise ImportFailure('保護されたページは保管庫のページ一覧から開いてください。')
+    validate_payload(payload)
+    return payload
+
+
+@dataclass
+class External:
+    client: str
+    name: str
+    path: Path | None
+    encoding: str
+    newline: str
+    kind: str
+    has_title: bool
+    trailing: bool
+    original: bytes | None
+    metadata: dict = field(default_factory=dict)
+    key: str = field(default_factory=lambda: uuid4().hex)
+
+    def serialize(self, document, assets):
+        title, *blocks = document['content']
+        if self.kind == 'markdown':
+            if not self.has_title and plain(title) == Path(self.name).stem:
+                document = {**document, 'content': blocks}
+            text = markdown(document, assets, anchors=False).removesuffix('\n')
+            if self.trailing:
+                text += '\n'
+        else:
+            if plain(title) != Path(self.name).stem:
+                raise ImportFailure('ファイル名は本文に含まれません。タイトルを元に戻すか、別ページに保護してください。')
+            if any(b['type'] not in {'paragraph', 'codeBlock', 'rawBlock'} or
+                   any(c['type'] not in {'text', 'hardBreak'} or c.get('marks')
+                       for c in b.get('content', [])) for b in blocks):
+                raise ImportFailure('元の形式では画像や書式を保存できません。別ページに保護してください。')
+            text = '\n'.join(''.join('\n' if c['type'] == 'hardBreak' else c['text']
+                                     for c in b.get('content', [])) for b in blocks)
+        if len(text.encode()) > MAX_TEXT:
+            raise ImportFailure('保存後も開けるように、本文は1MB以下にしてください。')
+        try:
+            return text.replace('\n', self.newline).encode(self.encoding)
+        except UnicodeEncodeError:
+            raise ImportFailure('元ファイルの文字コードで表せない文字があります。別ページに保護してください。') from None
+
+
+class ExternalFiles:
+    def __init__(self, root, author='この端末'):
+        self.backups = root / 'external-backups'
+        self.author = author
+        self.queue = deque()
+        self.tabs = {}
+        self.lock = threading.RLock()
+
+    def enqueue(self, path):
+        path = Path(path)
+        if not path.is_absolute() or ':' in str(path)[len(path.drive):]:
+            raise ValueError('ファイルのパスが不正です。')
+        with self.lock:
+            if len(self.queue) >= 100:
+                raise ValueError('開くファイルが多すぎます。')
+            self.queue.append(path)
+
+    def open(self, body):
+        if body.get('queued') is True:
+            with self.lock:
+                if not self.queue:
+                    return {}
+                path = self.queue.popleft()
+            name, raw = path.name, read_original(path)
+        else:
+            path = None
+            name = Path(body['name']).name
+            raw = base64.b64decode(body['data'], validate=True)
+        if not name or len(raw) > MAX_IMPORT:
+            raise ImportFailure('16MB以下のファイルを選んでください。')
+        suffix = Path(name).suffix.lower()
+        if name.lower().endswith('.potion.json'):
+            payload = potion_file(raw)
+            tab = External(body['client'], name, path, 'utf-8', '\n', 'potion', True, False, raw,
+                           payload.get('metadata', {}))
+            return self.register(tab, payload)
+        if suffix not in MARKDOWN | TEXT | LANGUAGES.keys():
+            result = convert_request({'mode': 'file', 'name': name, 'data': base64.b64encode(raw).decode()})
+            return {**result, 'converted': True}
+        text, encoding = decode(raw)
+        if len(text.encode()) > MAX_TEXT:
+            raise ImportFailure('本文は1MB以下にしてください。')
+        newline = re.search(r'\r\n?|\n', text)
+        text = text.replace('\r\n', '\n').replace('\r', '\n')
+        kind = 'text' if suffix in TEXT else 'source'
+        if suffix in MARKDOWN and not needs_source(text):
+            kind = 'markdown'
+        has_title = bool(re.match(r'^\s*#\s+', text))
+        tab = External(body['client'], name, path, encoding, newline[0] if newline else '\n',
+                       kind, has_title, text.endswith('\n'), raw)
+        return self.register(tab, {'text': text, 'language': LANGUAGES.get(suffix, 'markdown')})
+
+    def register(self, tab, payload):
+        with self.lock:
+            if len(self.tabs) >= 128 or sum(len(t.original or b'') for t in self.tabs.values()) + len(tab.original) > 48 * MAX_TEXT:
+                raise ImportFailure('開いている外部ファイルが多すぎます。タブを閉じてください。')
+            self.tabs[tab.key] = tab
+        return {**payload, 'id': tab.key, 'name': Path(tab.name).stem, 'filename': tab.name,
+                'kind': tab.kind, 'revision': fingerprint(tab.original)}
+
+    def close(self, client, key=None):
+        with self.lock:
+            for tab in list(self.tabs.values()):
+                if tab.client == client and (key is None or key == tab.key):
+                    del self.tabs[tab.key]
+
+    def save(self, body):
+        with self.lock:
+            tab = self.tabs[body['id']]
+            if tab.client != body['client']:
+                raise ImportFailure('この画面からは保存できません。')
+            validate(body['document'], body['assets'])
+            result = {}
+            if tab.kind == 'potion':
+                raw, result['metadata'] = encode_page(body['document'], body['assets'], tab.metadata, self.author)
+                if len(raw) > MAX_IMPORT:
+                    raise ImportFailure('外部ファイルは16MB以下にしてください。')
+                tab.metadata = result['metadata']
+            else:
+                raw = tab.serialize(body['document'], body['assets'])
+            result['revision'] = fingerprint(raw)
+            if tab.path is not None:
+                previous = read_original(tab.path)
+                if previous == raw:
+                    return result
+                if fingerprint(previous) != body['revision']:
+                    raise ConflictError('元ファイルが外部で変更されました。上書きを中止しました。')
+            # 初回の上書きに先立ち、開いた時点の原本を別名で保護する。
+            if tab.original is not None:
+                ensure_directories([self.backups])
+                backup = self.backups / (tab.key + Path(tab.name).suffix + '.bak')
+                write_file(backup, tab.original)
+                tab.original = None
+            if tab.path is None:
+                # ドロップ先のハンドルを持つ画面だけが書き込める。画面が完了確認を担う。
+                result['data'] = base64.b64encode(raw).decode()
+            else:
+                if read_original(tab.path) != previous:
+                    raise ConflictError('保存中に元ファイルが変更されました。上書きを中止しました。')
+                write_file(tab.path, raw)
+                if read_original(tab.path) != raw:
+                    raise ConflictError('保存結果が一致しません。元ファイルを確認してください。')
+            return result

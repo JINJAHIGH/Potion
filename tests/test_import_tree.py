@@ -72,6 +72,9 @@ print('blocked')'''
 
     def test_text_office_and_archive(self):
         self.assertEqual(self.convert('日本語'.encode('cp932'),'local.txt')['text'],'日本語')
+        self.assertEqual(self.convert(b'', 'empty.txt', 'text')['text'], '')
+        self.assertEqual(self.convert(b'a\tb', 'columns.tsv')['kind'], 'text')
+        self.assertEqual(self.convert(b'flowchart TD\nA-->B', 'flow.MMD')['text'], '```mermaid\nflowchart TD\nA-->B\n```')
         data=io.BytesIO()
         with zipfile.ZipFile(data,'w') as z:
             z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')

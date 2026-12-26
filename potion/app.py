@@ -9,6 +9,8 @@ import threading
 from pathlib import Path
 
 from . import __version__
+from . import explorer
+from .file_requests import FileRequests
 from .server import Server
 from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
@@ -54,12 +56,48 @@ def setup_log(folder):
     return logging.FileHandler(paths[0], encoding='utf-8')
 
 
+def refresh_explorer(desktop):
+    try:
+        desktop.send("explorer-" + explorer.status())
+    except (OSError, ValueError):
+        desktop.send("explorer-unavailable")
+
+
+def tray_action(event, desktop, root, log_root):
+    if event in ("folder", "logs"):
+        try:
+            os.startfile(root if event == "folder" else log_root, "explore")
+        except OSError:
+            desktop.send("folder-error")
+    elif event in ("explorer-add", "explorer-update", "explorer-remove"):
+        try:
+            explorer.change(event.removeprefix("explorer-"))
+            desktop.send("explorer-removed" if event == "explorer-remove" else "explorer-added")
+        except (OSError, ValueError):
+            desktop.send("explorer-error")
+        refresh_explorer(desktop)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Potion — ローカルノート")
     parser.add_argument("--version", action="version", version="Potion " + __version__)
     parser.add_argument("--data-dir", type=Path, help="試験用保存先（通常は保管庫/WindowsログインID）")
     parser.add_argument("--no-tray", action="store_true", help="通知領域に常駐しない（診断用）")
+    commands = parser.add_mutually_exclusive_group()
+    commands.add_argument("--register-open-with", action="store_true", help="このユーザーに「Potionで開く」を追加または更新")
+    commands.add_argument("--unregister-open-with", action="store_true", help="このEXEの「Potionで開く」を解除")
+    parser.add_argument("file", nargs="?", type=Path, help="新しいタブで開くファイル")
     args = parser.parse_args()
+    if args.register_open_with or args.unregister_open_with:
+        if args.file:
+            parser.error('右クリックメニューの設定とファイルを開く操作は別々に実行してください。')
+        try:
+            action = explorer.status()
+            if (args.register_open_with and action in ('add', 'update')) or (args.unregister_open_with and action == 'remove'):
+                explorer.change(action)
+            return 0
+        except (OSError, ValueError):
+            parser.error('右クリックメニューの設定を変更できません。')
     root = args.data_dir
     log_root = None
     log = logging.getLogger("potion")
@@ -69,10 +107,14 @@ def main():
     worker = None
     handler = None
     desktop = None
+    requests = None
     updates_stop = threading.Event()
     updates_worker = None
     def cleanup():
-        nonlocal server, store, desktop
+        nonlocal server, store, desktop, requests
+        if requests:
+            requests.close()
+            requests = None
         updates_stop.set()
         if updates_worker:
             updates_worker.join(timeout=11)
@@ -96,7 +138,11 @@ def main():
             root = Path(config['保存先フォルダ'])
         if config['ログ先フォルダ']:
             log_root = Path(config['ログ先フォルダ'])
-        if signal_event(show_event(root)):
+        if not args.file and signal_event(show_event(root)):
+            notify_ready()
+            return 0
+        requests = FileRequests(root)
+        if args.file and requests.forward(args.file):
             notify_ready()
             return 0
         try:
@@ -106,9 +152,19 @@ def main():
         except OSError as exc:
             raise ValueError("診断ログを作成できません。ユーザーのローカル保存領域へのアクセスをご確認ください。") from exc
         store = Store(root,config['更新者名'])
-        store.acquire()
+        try:
+            store.acquire()
+        except ValueError:
+            # 複数ファイルを同時に開き、直前の起動が保管庫を確保した場合。
+            if args.file and requests.forward(args.file):
+                notify_ready()
+                return 0
+            raise
+        requests.start()
         edge = find_edge()
         server = Server(store)
+        if args.file:
+            server.open_external(args.file.absolute())
         try: startup_preferences = server.preferences.read()
         except (OSError, ValueError):
             startup_preferences = dict(PREFERENCE_DEFAULTS)
@@ -131,11 +187,17 @@ def main():
         url = server.origin + "/#" + server.token
         if config['通知領域に常駐'] and startup_preferences['closeToTray'] and not args.no_tray:
             desktop = Desktop(root, config['起動アニメーション'] and startup_preferences['launchAnimation'] and not os.environ.get('POTION_READY_EVENT'))
+            refresh_explorer(desktop)
         launch_edge(edge, url)
         log.info("started version=%s port=%s", __version__, server.server_port)
         stop = threading.Event()
         connected = False
         while not stop.wait(0.25):
+            try:
+                files = requests.take()
+            except (OSError, ValueError):
+                log.warning("file request unavailable")
+                files = []
             if server.life.clients and not connected:
                 connected = True
                 notify_ready()
@@ -145,6 +207,8 @@ def main():
                 event = desktop.poll()
                 if event == 'open':
                     launch_edge(edge, url)
+                elif event and event.startswith("file:"):
+                    files.append(Path(event[5:]))
                 elif event == 'quit':
                     if server.life.exit_id:
                         desktop.send('confirm-exit')
@@ -160,9 +224,27 @@ def main():
                     log.warning('notification helper stopped')
                     server.life.request_exit()
                     launch_edge(edge, url)
+                elif event:
+                    tray_action(event, desktop, store.root, log_root)
                 if server.life.exit_cancelled:
                     desktop.send('cancelled')
                     server.life.exit_cancelled = False
+            if files:
+                for path in files:
+                    try:
+                        server.open_external(path)
+                    except (OSError, ValueError):
+                        if desktop:
+                            desktop.send("file-error")
+                        else:
+                            ctypes.windll.user32.MessageBoxW(None, "ファイルを開けませんでした。形式と保存先を確認してください。", "Potion", 0x30)
+                if desktop and connected:
+                    desktop.send("show")
+                elif connected:
+                    with server.life.lock:
+                        active = any(not closed for _, closed in server.life.clients.values())
+                    if not active:
+                        launch_edge(edge, url)
             if server.life.can_exit():
                 break
             if server.life.expired() and (not desktop or not connected):

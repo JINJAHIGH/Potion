@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import PurePosixPath
@@ -29,13 +30,16 @@ def convert_bytes(data,name,mode='file'):
     if len(data)>MAX_INPUT: raise ValueError('取込ファイルは16MB以下にしてください。')
     extension=PurePosixPath(name.replace('\\','/')).suffix.lower()
     if mode in {'html','text','markdown'} and (data.startswith(b'%PDF-') or data.startswith(b'PK') or b'\x00' in data[:1024]):
-        raise ValueError('選択した取込形式とファイルが一致しません。PDF・Officeは「その他 → ファイル」から取り込んでください。')
-    if mode=='text' or extension in {'.md','.markdown','.txt'}:
+        raise ValueError('ファイルの拡張子と内容が一致しません。元の形式を確認してください。')
+    if mode=='text' or extension in {'.md','.markdown','.txt','.tsv','.mmd','.mermaid'}:
         try: text=data.decode('utf-8-sig')
         except UnicodeDecodeError:
             try:text=data.decode('cp932')
             except UnicodeDecodeError:raise ValueError('UTF-8またはShift_JISのテキストを選んでください。') from None
-        return text,'text' if mode=='text' or extension=='.txt' else 'markdown'
+        if extension in {'.mmd', '.mermaid'}:
+            fence = '`' * (1 + max((len(m[0]) for m in re.finditer(r'`{3,}', text)), default=2))
+            return fence + 'mermaid\n' + text + '\n' + fence, 'markdown'
+        return text,'text' if mode=='text' or extension in {'.txt','.tsv'} else 'markdown'
     check_archive(data)
     # 自動判定、外部プラグイン、画像説明、音声、YouTube、クラウド変換器を登録しない。
     from markitdown import StreamInfo
@@ -74,7 +78,7 @@ def main():
         # サイト取得を終えた後は、そのHTML内の画像等も含めて通信を拒否する。
         sys.addaudithook(deny_network)
         text,kind=convert_bytes(data,name,mode)
-        if not text.strip():raise ValueError('取り込める本文が見つかりません。スキャン画像のOCRやログインが必要なサイトには対応していません。')
+        if not text.strip() and mode not in {'text', 'markdown'}:raise ValueError('開ける本文が見つかりません。スキャン画像のOCRやログインが必要なサイトには対応していません。')
         if len(text.encode('utf-8'))>MAX_OUTPUT:raise ValueError('変換後の本文は1MB以下にしてください。')
         value={'text':text,'kind':kind,'name':PurePosixPath(name.replace('\\','/')).stem or '取込ページ'}
     except ValueError as error:value={'error':str(error)}

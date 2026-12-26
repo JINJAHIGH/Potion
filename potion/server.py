@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__
-from .storage import MAX_DOCUMENT, ConflictError, fingerprint, image_info
+from .storage import MAX_DOCUMENT, ConflictError, fingerprint, image_info, validate as validate_page
+from .external import ExternalFiles, potion_file
 from .filesystem import FileCheckError
 from .preferences import Preferences, SETTINGS, validate
 from .tree import PageTree
@@ -103,6 +104,10 @@ class Server(ThreadingHTTPServer):
         self.preferences = Preferences(store.root)
         self.tree = PageTree(store)
         self.images = ImageReferences(store)
+        self.external = ExternalFiles(store.root, store.author)
+
+    def open_external(self, path):
+        self.external.enqueue(path)
 
     def process_request(self, request, address):
         if not self.slots.acquire(blocking=False):
@@ -170,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = "index.html" if self.path == "/" or self.path.startswith("/?") else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
-        if name not in {"tab-windows.js", "diagram-catalog.js", "toc.js", "diagrams.js", "diagram-editor.js", "mermaid.js", "index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
+        if name not in {"tab-windows.js", "diagram-catalog.js", "diagram-data.js", "toc.js", "diagrams.js", "diagram-editor.js", "mermaid.js", "index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
             self.send(404, {"error": "見つかりません。"})
             return
         path = WEB_ROOT / name
@@ -225,6 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/leave":
                 self.server.life.touch(body.get("client"), True)
                 self.server.page_credentials.pop(body["client"], None)
+                self.server.external.close(body["client"])
             self.send(200, result)
         except protection.PasswordRequired as exc:
             self.send(423, {'error':str(exc), 'passwordRequired':True})
@@ -244,8 +250,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, body):
         store = self.server.store
+        if self.path == '/api/external-open':
+            return self.server.external.open(body)
+        if self.path == '/api/external-save':
+            return self.server.external.save(body)
+        if self.path == '/api/external-close':
+            self.server.external.close(body['client'], body['id'])
+            return {'ok': True}
         if self.path == '/api/import':
-            from .importing import convert_request
+            import base64
+            from .importing import convert_request, MAX_IMPORT
+            if body.get('mode') == 'file' and str(body.get('name', '')).lower().endswith('.potion.json'):
+                raw = base64.b64decode(body['data'], validate=True)
+                if len(raw) > MAX_IMPORT:
+                    raise ImportFailure('16MB以下のファイルを選んでください。')
+                return {**potion_file(raw), 'kind': 'potion'}
             return convert_request(body)
         if self.path == '/api/tree':
             pages=store.names()
@@ -323,6 +342,9 @@ class Handler(BaseHTTPRequestHandler):
             try:return store.open_export(body.get('exportId'),body.get('target'))
             except (ValueError,OSError,NotImplementedError):raise ImportFailure('開けませんでした。出力ファイルの移動・変更や、既定のアプリの設定を確認してください。') from None
         if self.path == "/api/export":
+            if 'document' in body:
+                validate_page(body['document'], body['assets'])
+                return store.export_payload(body, body['format'], choose=True)
             return store.export(body["id"],body.get('format','markdown'),choose=True)
         if self.path == "/api/image":
             data, size = image_info(body["uri"])
@@ -341,5 +363,6 @@ class Handler(BaseHTTPRequestHandler):
                     store.draft(body['client'], draft)
             if self.path == "/api/leave" and body.get("draft"):
                 store.draft(body["client"], body["draft"])
-            return {"ok": True, "exit": self.server.life.exit_state(body['client']), "update": self.server.update_version}
+            return {"ok": True, "exit": self.server.life.exit_state(body['client']),
+                    "external": bool(self.server.external.queue), "update": self.server.update_version}
         raise ValueError("不明な操作です。")

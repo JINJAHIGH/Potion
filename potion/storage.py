@@ -448,12 +448,13 @@ class Store:
             text=text_of(payload['document'])
         return self.write_export(path, text)
 
-    def write_export(self, path, text):
-        atomic_write(path, text.encode("utf-8"))
+    def write_export(self, path, content):
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        atomic_write(path, data)
         export_id=uuid4().hex
         with self.lock:
             if len(self.exported)>=128:self.exported.pop(next(iter(self.exported)))
-            self.exported[export_id]=(path,fingerprint(text.encode('utf-8')))
+            self.exported[export_id]=(path,fingerprint(data))
         return {"path": str(path),"exportId":export_id}
 
     def open_export(self, export_id, target):

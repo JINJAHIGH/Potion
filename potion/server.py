@@ -12,6 +12,7 @@ from pathlib import Path
 from . import __version__
 from .storage import MAX_DOCUMENT, ConflictError, fingerprint, image_info, validate as validate_page
 from .external import ExternalFiles, potion_file
+from .diagram_export import DiagramExports, DiagramExportError
 from .filesystem import FileCheckError
 from .preferences import Preferences, SETTINGS, validate
 from .tree import PageTree
@@ -104,6 +105,7 @@ class Server(ThreadingHTTPServer):
         self.preferences = Preferences(store.root)
         self.tree = PageTree(store)
         self.images = ImageReferences(store)
+        self.diagram_exports = DiagramExports(store)
         self.external = ExternalFiles(store.root, store.author)
 
     def open_external(self, path):
@@ -175,7 +177,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = "index.html" if self.path == "/" or self.path.startswith("/?") else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
-        if name not in {"tab-windows.js", "diagram-catalog.js", "diagram-data.js", "toc.js", "diagrams.js", "diagram-editor.js", "mermaid.js", "index.html", "editor.js", "editor.css", "app.js", "save-worker.js", "vendor.js", "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js", "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt", *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)}}:
+        if name not in {
+            "index.html", "app.js", "editor.js", "editor.css", "vendor.js", "mermaid.js",
+            "diagram-editor.js", "diagram-window.js", "diagram-window.css", "diagram-selection.css",
+            "diagram-catalog.js", "diagram-data.js", "diagram-data.css", "diagram-fields.js",
+            "diagram-export.js", "diagrams.js", "tab-windows.js", "toc.js", "save-worker.js",
+            "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
+            "sidebar.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
+            *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
+        }:
             self.send(404, {"error": "見つかりません。"})
             return
         path = WEB_ROOT / name
@@ -231,10 +241,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.life.touch(body.get("client"), True)
                 self.server.page_credentials.pop(body["client"], None)
                 self.server.external.close(body["client"])
+                self.server.diagram_exports.forget(body["client"])
             self.send(200, result)
         except protection.PasswordRequired as exc:
             self.send(423, {'error':str(exc), 'passwordRequired':True})
-        except ImportFailure as exc:
+        except (ImportFailure, DiagramExportError) as exc:
             self.send(400, {"error": str(exc)})
         except ConflictError as exc:
             self.send(409, {"error": str(exc)})
@@ -250,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, body):
         store = self.server.store
+        if self.path == '/api/diagram-export':
+            return self.server.diagram_exports.dispatch(body)
         if self.path == '/api/external-open':
             return self.server.external.open(body)
         if self.path == '/api/external-save':

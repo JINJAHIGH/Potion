@@ -17,6 +17,13 @@ with tempfile.TemporaryDirectory(prefix='potion-test-') as folder:
     server = Server(store)
     # OSのダイアログだけを置き換え、利用者の保存先には書き込まない。
     export_dialog.choose_export = lambda name: str(store.root / 'exports' / name)
+    if '--diagram-exports' in sys.argv:
+        # OSのダイアログのみを固定の選択結果に置き換え、画像変換と保存は本番経路を通す。
+        names = iter((None, '受付.mmd', '判定.png', '集計.jpeg', '大規模.png', '失敗.png'))
+        def choose_diagram():
+            name = next(names, None)
+            return str(store.root / 'exports' / name) if name else None
+        export_dialog.choose_diagram = choose_diagram
     if '--external' in sys.argv:
         example = store.root / '引継ぎ.md'
         example.write_bytes('# 確認事項\r\n\r\n未処理\r\n'.encode('utf-8-sig'))

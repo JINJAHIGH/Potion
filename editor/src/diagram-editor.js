@@ -2,6 +2,8 @@ import {diagramCatalog,diagramKind,partExample} from './diagram-catalog.js'
 import {icon} from './icons.js'
 import {shapes,parseDiagram,diagramCode,renderDiagram} from './diagrams.js'
 import {editData,uniquePart} from './diagram-data.js'
+import {diagramWindow,focusDiagram} from './diagram-window.js'
+import {exportDiagram} from './diagram-export.js'
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
 const svg=(tag,attrs)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs||{}))n.setAttribute(key,value);return n}
@@ -60,8 +62,8 @@ function shapeThumbnails(){
   })().catch(error=>{thumbnails=null;throw error})
 }
 
-export function editDiagram(source,commit){
-  if(document.querySelector('.diagram-dialog'))return
+export function editDiagram(source,commit,owner){
+  if(focusDiagram())return
   let model=parseDiagram(source),selected=null,connectFrom=null,connecting=false,dirty=false,busy=false,zoom=1,history=[],future=[]
   let clipboard=null,pasteAt=null,previewMode=false,previewTicket=0,layoutTicket=0,shapeTimer,dataEditor
   const pictures=new Map()
@@ -78,8 +80,13 @@ export function editDiagram(source,commit){
   const snapshot=()=>JSON.stringify(model)
   function checkpoint(){history.push(snapshot());if(history.length>80)history.shift();future=[];dirty=true;dialog.dataset.dirty='true'}
   async function closeEditor(){
-    if(busy)return
-    if(dirty){try{await commit(diagramCode(model));dirty=false;dialog.dataset.dirty='false'}catch(error){status.textContent='ページに反映できません: '+error.message;return}}
+    if(busy||dialog.dataset.exporting==='true')return
+    if(dirty){
+      body.inert=actions.inert=true
+      try{await commit(diagramCode(model));dirty=false;dialog.dataset.dirty='false'}
+      catch(error){status.textContent='ページに反映できません。'+error.message;discard.hidden=false;return}
+      finally{body.inert=actions.inert=false}
+    }
     dialog.close()
   }
   function restore(stack,other){
@@ -89,28 +96,48 @@ export function editDiagram(source,commit){
     changeModel(JSON.parse(stack.pop()),false)
   }
   const close=make('閉じる',closeEditor);close.className='settings-primary'
+  const discard=make('変更を破棄',()=>{
+    if(dialog.ownerDocument.defaultView.confirm('編集中の図の変更を反映せずに閉じますか？'))dialog.close()
+  });discard.hidden=true
+  const detach=make('別ウィンドウで開く');detach.className='diagram-detach'
+  const write=make('書き出す',async()=>{
+    dialog.dataset.exporting='true'
+    body.inert=actions.inert=true
+    status.textContent='保存先とファイルの種類を選択してください。'
+    try{
+      const result=await exportDiagram(dirty?diagramCode(model):source,window.Note.diagramApi)
+      status.textContent=result.cancelled?'書き出しをキャンセルしました。':'書き出しました。'+result.path
+    }catch(error){status.textContent='書き出せませんでした。'+error.message}
+    finally{dialog.dataset.exporting='false';body.inert=actions.inert=false;write.focus()}
+  })
+  write.prepend(icon('export'))
   const update=make('自動配置',()=>layout())
   const undo=make('元に戻す',()=>restore(history,future),'back')
   const redo=make('やり直す',()=>restore(future,history),'next')
-  actions.append(undo,redo,update,close);header.append(heading,actions)
+  actions.append(detach,undo,redo,write,update,discard,close);header.append(heading,actions)
   const direction=el('select');direction.setAttribute('aria-label','図の方向')
   for(const [value,label] of [['TD','上から下'],['LR','左から右'],['BT','下から上'],['RL','右から左']]){const opt=el('option','',label);opt.value=value;direction.append(opt)}
   direction.onchange=()=>{checkpoint();model.direction=direction.value;layout(true)}
   const kindSelect=el('select');kindSelect.setAttribute('aria-label','図の種類')
   for(const [id,label] of diagramCatalog){const option=el('option','',label);option.value=id;kindSelect.append(option)}
   kindSelect.onchange=()=>{
-    if(diagramCode(model).trim()&&!confirm('図の種類を変更し、見本から作り直しますか？現在の図は「元に戻す」で戻せます。')){kindSelect.value=diagramKind(diagramCode(model))?.[0]||'flowchart';return}
+    if(diagramCode(model).trim()&&!dialog.ownerDocument.defaultView.confirm('図の種類を変更し、見本から作り直しますか？現在の図は「元に戻す」で戻せます。')){kindSelect.value=diagramKind(diagramCode(model))?.[0]||'flowchart';return}
     checkpoint();zoom=1;previewMode=false
     changeModel(parseDiagram(diagramCatalog.find(item=>item[0]===kindSelect.value)[2]))
   }
   const search=el('input');search.type='search';search.placeholder='部品を検索';search.setAttribute('aria-label','部品を検索')
-  palette.append(el('strong','','図の種類'),kindSelect,search,el('strong','','部品'),el('p','','クリックで追加'),direction)
+  function section(title,...controls){
+    const group=el('details','diagram-group'),heading=el('summary','',title),content=el('div','diagram-group-items')
+    heading.prepend(icon('right'));group.open=true
+    content.append(...controls);group.append(heading,content)
+    return group
+  }
   search.oninput=()=>{for(const button of palette.querySelectorAll('.diagram-shape-button,.diagram-part'))button.hidden=!button.textContent.toLowerCase().includes(search.value.toLowerCase())}
 
-  const shapeGrid=el('div','diagram-shape-grid');palette.append(shapeGrid)
+  const shapeGrid=el('div','diagram-shape-grid')
   for(const [kind,[label]] of Object.entries(shapes)){
     const button=make(label,()=>addNode(kind,nextPosition()))
-    button.draggable=true;button.dataset.shape=kind
+    button.draggable=true;button.dataset.shape=kind;button.title=label
     button.ondragstart=e=>{setConnecting(false);e.dataTransfer.setData('application/x-potion-shape',kind)}
     button.className='diagram-shape-button'
     const sample=el('img','diagram-shape-preview');sample.alt='';sample.draggable=false
@@ -126,8 +153,9 @@ export function editDiagram(source,commit){
   const edgeKinds=[['-->','矢印'],['---','線'],['-.->','点線矢印'],['==>','太い矢印'],['<-->','双方向']]
   const edgeKind=el('select');edgeKind.setAttribute('aria-label','線の種類')
   for(const [value,label] of edgeKinds){const option=el('option','',label);option.value=value;edgeKind.append(option)}
-  const edgeHeader=el('strong','','接続')
-  palette.append(edgeHeader,connect,edgeKind)
+  const edgeHeader=section('接続',connect,edgeKind)
+  const parts=el('div','diagram-parts')
+  palette.append(section('図の種類',kindSelect,direction),edgeHeader,section('部品',search,shapeGrid,parts))
   const tools=el('div','diagram-canvas-tools'),scale=el('span','','100%')
   function bounds(){
     let width=0,height=0
@@ -178,7 +206,6 @@ export function editDiagram(source,commit){
   custom.oninput=()=>{checkpoint();model.custom=custom.value;sync()}
   custom.onchange=()=>{if(previewMode)renderPreview();else scheduleShapes()}
   const cards=el('div','diagram-statement-list');center.insertBefore(cards,preview)
-  const parts=el('div','diagram-parts');palette.append(parts)
   const partObserver=new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries)if(isIntersecting){
       partObserver.unobserve(target)
@@ -215,20 +242,21 @@ export function editDiagram(source,commit){
     draw(false);renderCards()
     if(previewMode)renderPreview()
     if(model.flow&&model.nodes.length){
-      if(arrange&&document.activeElement!==full)layout(true)
+      if(arrange&&dialog.ownerDocument.activeElement!==full)layout(true)
       else scheduleShapes(arrange)
     }
   }
   full.oninput=()=>{checkpoint();changeModel(parseDiagram(full.value))}
-  center.append(codePanel);body.append(palette,center,inspector);dialog.append(header,body,status);document.body.append(dialog)
+  const properties=section('プロパティ',inspector);properties.classList.add('diagram-properties')
+  center.append(codePanel);body.append(palette,center,properties);dialog.append(header,body,status);document.body.append(dialog)
   function setBusy(value){
     busy=value
     for(const control of dialog.querySelectorAll('button,input,textarea,select'))control.disabled=value
     if(!value)sync()
   }
   function sync(){
-    if(document.activeElement!==full)full.value=diagramCode(model)
-    if(document.activeElement!==custom)custom.value=model.custom
+    if(dialog.ownerDocument.activeElement!==full)full.value=diagramCode(model)
+    if(dialog.ownerDocument.activeElement!==custom)custom.value=model.custom
     direction.value=model.direction;undo.disabled=!history.length;redo.disabled=!future.length
     direction.hidden=shapeGrid.hidden=edgeHeader.hidden=connect.hidden=edgeKind.hidden=customLabel.hidden=custom.hidden=!model.flow
     viewport.hidden=previewMode||!model.flow;cards.hidden=previewMode||model.flow;preview.hidden=!previewMode
@@ -254,26 +282,60 @@ export function editDiagram(source,commit){
     }
     return pos
   }
-  function addNode(shape,{x,y},label=shapes[shape][0]){
+  const additive=e=>e.shiftKey||e.ctrlKey||e.metaKey
+  function selectNodes(ids){
+    selected=ids.size?{type:'node',ids}:null
+    pasteAt=null
+  }
+  function selectNode(id,toggle=false){
+    const ids=new Set(toggle?selected?.ids:[])
+    if(ids.has(id))ids.delete(id)
+    else ids.add(id)
+    selectNodes(ids);inspect()
+  }
+  function selectedGroup(){
+    const {ids}=selected
+    const nodes=model.nodes.filter(node=>ids.has(node.id))
+    const edges=model.edges.filter(edge=>ids.has(edge.from)&&ids.has(edge.to))
+    const left=Math.min(...nodes.map(n=>n.x)),top=Math.min(...nodes.map(n=>n.y))
+    const right=Math.max(...nodes.map(n=>n.x+measure(n).width))
+    // 元の図を後から移動・編集してもコピー内容や相対位置は変えない。
+    return {
+      nodes:nodes.map(node=>({...node,x:node.x-left,y:node.y-top})),
+      edges:edges.map(edge=>({...edge})),
+      next:{x:right+28,y:top},
+    }
+  }
+  function insertGroup(group,position){
     if(!model.flow||busy)return
-    checkpoint();setConnecting(false);pasteAt=null;previewMode=false
+    checkpoint();setConnecting(false);previewMode=false
+    const {x,y}=position||group.next
+    const used=new Set([...model.nodes.map(n=>n.id),...(model.custom.match(/\bP\d+\b/g)||[])])
+    const ids=new Map()
     let n=1
-    while(model.nodes.some(node=>node.id==='P'+n)||new RegExp('\\bP'+n+'\\b').test(model.custom))n++
-    const node={id:'P'+n,label,shape,x:Math.max(6,x),y:Math.max(6,y)}
-    model.nodes.push(node);selected={type:'node',id:node.id};draw()
+    for(const source of group.nodes){
+      while(used.has('P'+n))n++
+      const id='P'+n++
+      ids.set(source.id,id)
+      model.nodes.push({...source,id,x:Math.max(6,x)+source.x,y:Math.max(6,y)+source.y})
+    }
+    for(const edge of group.edges){
+      model.edges.push({...edge,id:crypto.randomUUID(),from:ids.get(edge.from),to:ids.get(edge.to)})
+    }
+    selectNodes(new Set(ids.values()));draw()
     const item=canvas.querySelector('.diagram-node.selected')
     item.focus({preventScroll:true});item.scrollIntoView({block:'nearest',inline:'nearest'})
   }
-  function duplicate(item,at){
-    addNode(item.shape,at||{x:item.x+measure(item).width+28,y:item.y},item.label)
+  function addNode(shape,position){
+    insertGroup({nodes:[{shape,label:shapes[shape][0],x:0,y:0}],edges:[]},position)
   }
   function removeSelection(){
     if(!selected)return
     checkpoint()
     if(selected.type==='node'){
-      model.nodes=model.nodes.filter(n=>n.id!==selected.id)
-      model.edges=model.edges.filter(e=>e.from!==selected.id&&e.to!==selected.id)
-      pictures.delete(selected.id)
+      model.nodes=model.nodes.filter(n=>!selected.ids.has(n.id))
+      model.edges=model.edges.filter(e=>!selected.ids.has(e.from)&&!selected.ids.has(e.to))
+      for(const id of selected.ids)pictures.delete(id)
     }else model.edges=model.edges.filter(e=>e.id!==selected.id)
     selected=null;setConnecting(false);draw();canvas.focus({preventScroll:true})
   }
@@ -287,11 +349,41 @@ export function editDiagram(source,commit){
     if(!Object.hasOwn(shapes,shape))return
     e.preventDefault();e.stopPropagation();addNode(shape,canvasPoint(e))
   }
-  viewport.onclick=e=>{
-    if(![viewport,stage,canvas,wires].includes(e.target))return
-    pasteAt=canvasPoint(e)
-    selected=null;setConnecting(false);inspect()
-    canvas.focus({preventScroll:true})
+  let cancelMarquee
+  viewport.onpointerdown=e=>{
+    if(busy||!e.isPrimary||e.button!==0||![viewport,stage,canvas,wires].includes(e.target))return
+    if(e.target===viewport&&(e.offsetX>=viewport.clientWidth||e.offsetY>=viewport.clientHeight))return
+    e.preventDefault()
+    canvas.focus({preventScroll:true});setConnecting(false)
+    const start=canvasPoint(e),existing=additive(e)?selected?.ids:null
+    const marquee=el('div','diagram-marquee')
+    selectNodes(new Set(existing));pasteAt=start;inspect()
+    viewport.setPointerCapture(e.pointerId)
+    viewport.onpointermove=event=>{
+      if(event.pointerId!==e.pointerId)return
+      if(!marquee.isConnected){
+        if(Math.hypot(event.clientX-e.clientX,event.clientY-e.clientY)<3)return
+        viewport.append(marquee)
+      }
+      const point=canvasPoint(event)
+      const left=Math.min(start.x,point.x),right=Math.max(start.x,point.x)
+      const top=Math.min(start.y,point.y),bottom=Math.max(start.y,point.y)
+      marquee.style.left=left*zoom+'px';marquee.style.top=top*zoom+'px'
+      marquee.style.width=(right-left)*zoom+'px';marquee.style.height=(bottom-top)*zoom+'px'
+      const ids=new Set(existing)
+      for(const node of model.nodes){
+        const size=measure(node)
+        if(node.x>=left&&node.y>=top&&node.x+size.width<=right&&node.y+size.height<=bottom)ids.add(node.id)
+      }
+      selectNodes(ids);paintSelection()
+    }
+    const finish=event=>{
+      if(event&&event.pointerId!==e.pointerId)return
+      viewport.onpointermove=viewport.onpointerup=viewport.onpointercancel=viewport.onlostpointercapture=null
+      if(viewport.hasPointerCapture(e.pointerId))viewport.releasePointerCapture(e.pointerId)
+      cancelMarquee=null;marquee.remove();inspect()
+    }
+    cancelMarquee=viewport.onpointerup=viewport.onpointercancel=viewport.onlostpointercapture=finish
   }
   function connectNode(id){
     if(!connectFrom){connectFrom=id;status.textContent='接続先を選んでください。';inspect();return}
@@ -320,8 +412,10 @@ export function editDiagram(source,commit){
       if(edge.kind==='<-->')attrs['marker-start']='url(#diagram-arrow)'
       if(edge.kind==='-.->')attrs['stroke-dasharray']='6 5'
       const line=from.id===to.id?svg('path',{...attrs,d:'M '+(x1+a.width/2)+' '+y1+' c 58 -50 58 50 0 12',fill:'none'}):svg('line',attrs)
-      line.dataset.id=edge.id;line.style.pointerEvents='stroke';line.style.cursor='pointer'
-      line.onclick=()=>{setConnecting(false);selected={type:'edge',id:edge.id};canvas.focus({preventScroll:true});inspect()}
+      line.dataset.id=edge.id;line.dataset.from=edge.from;line.dataset.to=edge.to
+      line.style.pointerEvents='stroke';line.style.cursor='pointer'
+      line.onclick=()=>{setConnecting(false);selected={type:'edge',id:edge.id};pasteAt=null;canvas.focus({preventScroll:true});inspect()}
+      paintWire(line)
       wires.append(line)
       if(edge.label){
         const text=svg('text',{x:(attrs.x1+attrs.x2)/2,y:(attrs.y1+attrs.y2)/2-6,'text-anchor':'middle',fill:'currentColor','font-size':13})
@@ -337,7 +431,8 @@ export function editDiagram(source,commit){
   }
   function paintNode(item,node){
     item.style.left=node.x+'px';item.style.top=node.y+'px'
-    item.title=node.id+' · '+node.label
+    item.dataset.shapeName=shapes[node.shape]?.[0]||node.shape
+    item.title=item.dataset.shapeName+' · '+node.id+' · '+node.label
     item.setAttribute('aria-label',node.label||node.id)
     const size=measure(node)
     item.style.width=size.width+'px';item.style.height=size.height+'px'
@@ -370,54 +465,89 @@ export function editDiagram(source,commit){
     }
     canvas.append(field);field.focus();field.select()
   }
+  function startMove(){
+    const buttons=new Map([...canvas.querySelectorAll('.diagram-node.selected')].map(button=>[button.dataset.id,button]))
+    const group=model.nodes.filter(node=>buttons.has(node.id)).map(node=>({node,button:buttons.get(node.id),x:node.x,y:node.y}))
+    const left=Math.min(...group.map(n=>n.x)),top=Math.min(...group.map(n=>n.y))
+    return (dx,dy)=>{
+      // 境界で移動量をまとめて制限し、左端・上端でも図形同士の距離を保つ。
+      dx=Math.max(6-left,dx);dy=Math.max(6-top,dy)
+      for(const {node,button,x,y} of group){
+        node.x=x+dx;node.y=y+dy
+        button.style.left=node.x+'px';button.style.top=node.y+'px'
+      }
+      drawWires()
+    }
+  }
   function draw(refresh=true){
     resizeCanvas()
     for(const item of canvas.querySelectorAll('.diagram-node,.diagram-inline'))item.remove()
     for(const node of model.nodes){
-      const select=()=>{selected={type:'node',id:node.id};pasteAt=null;inspect()}
-      const item=make(node.label,()=>{if(connecting)connectNode(node.id);else select()})
+      const item=make(node.label,e=>{
+        if(connecting)connectNode(node.id)
+        else if(!e.detail)selectNode(node.id,additive(e)) // キーボードでの選択
+      })
       item.className='diagram-node';item.dataset.id=node.id;item.dataset.shape=node.shape
       paintNode(item,node)
       item.ondblclick=()=>inlineLabel(item,node)
       item.onpointerdown=e=>{
-        if(connecting||busy||e.button!==0)return
-        e.preventDefault();item.focus({preventScroll:true});select()
-        const start={x:e.clientX,y:e.clientY,nx:node.x,ny:node.y}
-        let moved=false
+        if(connecting||busy||!e.isPrimary||e.button!==0)return
+        e.preventDefault();item.focus({preventScroll:true})
+        const groupClick=!additive(e)&&selected?.ids?.has(node.id)&&selected.ids.size>1
+        if(!groupClick)selectNode(node.id,additive(e))
+        if(!selected?.ids?.has(node.id))return
+        let move
         item.setPointerCapture(e.pointerId)
         item.onpointermove=event=>{
-          if(!moved&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>3){checkpoint();moved=true}
-          if(!moved)return
-          node.x=Math.max(6,start.nx+(event.clientX-start.x)/zoom)
-          node.y=Math.max(6,start.ny+(event.clientY-start.y)/zoom)
-          item.style.left=node.x+'px';item.style.top=node.y+'px';drawWires()
+          const dx=event.clientX-e.clientX,dy=event.clientY-e.clientY
+          if(!move&&Math.hypot(dx,dy)>3){checkpoint();move=startMove()}
+          if(move)move(dx/zoom,dy/zoom)
         }
-        const done=()=>{
+        const done=event=>{
           item.onpointermove=item.onpointerup=item.onpointercancel=item.onlostpointercapture=null
-          // ポインタを離した位置を尊重し、重なった図形の反対側には移動しない。
-          if(moved){resizeCanvas();sync()}
+          if(move){resizeCanvas();sync()}
+          else if(groupClick&&event.type==='pointerup')selectNode(node.id)
         }
         item.onpointerup=item.onpointercancel=item.onlostpointercapture=done
       }
       item.onkeydown=e=>{
-        if(e.key==='F2'){e.preventDefault();inlineLabel(item,node);return}
-        if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return
-        e.preventDefault();checkpoint()
-        node.x=Math.max(6,node.x+(e.key==='ArrowRight'?10:e.key==='ArrowLeft'?-10:0))
-        node.y=Math.max(6,node.y+(e.key==='ArrowDown'?10:e.key==='ArrowUp'?-10:0))
-        item.style.left=node.x+'px';item.style.top=node.y+'px';resizeCanvas();drawWires();sync()
+        if(e.key==='F2'&&!connecting){e.preventDefault();selectNode(node.id);inlineLabel(item,node)}
       }
       canvas.append(item)
     }
     drawWires();inspect();sync()
     if(refresh&&model.flow&&model.nodes.some(n=>measure(n).label!==n.label))scheduleShapes()
   }
+  function paintWire(line){
+    const {id,from,to}=line.dataset
+    const active=selected?.type==='edge'?selected.id===id:selected?.ids.has(from)&&selected.ids.has(to)
+    line.classList.toggle('selected',!!active)
+  }
+  function paintSelection(){
+    for(const button of canvas.querySelectorAll('.diagram-node')){
+      const active=button.dataset.id===connectFrom||!!selected?.ids?.has(button.dataset.id)
+      button.classList.toggle('selected',active);button.setAttribute('aria-pressed',String(active))
+    }
+    for(const line of wires.querySelectorAll('[data-id]'))paintWire(line)
+  }
   function inspect(){
     inspector.replaceChildren(el('strong','','選択した部品'))
-    const collection=selected?.type==='edge'?model.edges:model.nodes,item=collection.find(n=>n.id===selected?.id)
-    for(const button of canvas.querySelectorAll('.diagram-node'))button.classList.toggle('selected',selected?.type==='node'&&button.dataset.id===selected.id||button.dataset.id===connectFrom)
-    for(const line of wires.querySelectorAll('[data-id]'))line.classList.toggle('selected',selected?.type==='edge'&&line.dataset.id===selected.id)
-    if(!item){inspector.append(el('p','','図形をダブルクリックするとラベルを編集できます。'),el('p','','Ctrl+C でコピーし、貼り付け先をクリックして Ctrl+V。Ctrl+D で隣に複製できます。'));return}
+    paintSelection()
+    const duplicate=()=>insertGroup(selectedGroup())
+    if(selected?.ids?.size>1){
+      inspector.append(el('strong','diagram-selection-count',selected.ids.size+' 個の図形'),
+        el('p','','ドラッグまたは矢印キーでまとめて移動できます。'),
+        el('p','','Shift＋クリックで選択を追加・解除できます。'),
+        make('まとめて複製',duplicate),make('まとめて削除',removeSelection))
+      return
+    }
+    const item=selected?.type==='edge'?model.edges.find(e=>e.id===selected.id):model.nodes.find(n=>selected?.ids.has(n.id))
+    if(!item){
+      inspector.append(el('p','','図形をダブルクリックするとラベルを編集できます。'),
+        el('p','','余白からドラッグして図形を囲むか、Shift＋クリックで複数選択。Ctrl+A で全選択、Esc で解除できます。'),
+        el('p','','Ctrl+C でコピーし、貼り付け先をクリックして Ctrl+V。Ctrl+D で隣に複製できます。'))
+      return
+    }
     const label=el('input');label.value=item.label;label.setAttribute('aria-label','ラベル')
     label.oninput=()=>{
       checkpoint();item.label=label.value
@@ -436,7 +566,7 @@ export function editDiagram(source,commit){
     }
     if(selected.type==='node'){
       inspector.append(el('p','',item.id));selectField('形','shape',Object.entries(shapes).map(([key,[label]])=>[key,label]))
-      inspector.append(make('部品を複製',()=>duplicate(item)))
+      inspector.append(make('部品を複製',duplicate))
     }else{
       selectField('接続元','from',model.nodes.map(n=>[n.id,n.label]))
       selectField('接続先','to',model.nodes.map(n=>[n.id,n.label]))
@@ -486,21 +616,46 @@ export function editDiagram(source,commit){
     e.stopPropagation()
     if(e.isComposing||e.keyCode===229||busy)return
     const ctrl=e.ctrlKey||e.metaKey,key=e.key.toLowerCase()
-    if(ctrl&&key==='enter'){e.preventDefault();document.activeElement?.blur();close.click();return}
-    if(e.key==='Escape'&&(selected||connecting||dataEditor?.clearSelection())){
-      e.preventDefault();selected=null;setConnecting(false);if(model.flow)inspect();return
+    if(ctrl&&key==='enter'){e.preventDefault();dialog.ownerDocument.activeElement?.blur();close.click();return}
+    if(e.key==='Escape'&&(selected||connecting||cancelMarquee||dataEditor?.clearSelection())){
+      e.preventDefault();cancelMarquee?.();selected=null;pasteAt=null;setConnecting(false);if(model.flow)inspect();return
     }
     if(e.target.matches('input,textarea,select')||e.target.isContentEditable)return
     if(ctrl&&key==='z'){e.preventDefault();(e.shiftKey?redo:undo).click();return}
     if(previewMode)return
     if(!model.flow){dataEditor?.keydown(e);return}
-    const node=selected?.type==='node'?model.nodes.find(n=>n.id===selected.id):null
-    if(selected&&['Delete','Backspace'].includes(e.key)){e.preventDefault();removeSelection()}
-    if(ctrl&&key==='c'&&node){e.preventDefault();clipboard={...node};pasteAt=null;status.textContent='図形をコピーしました。貼り付ける位置をクリックして Ctrl+V。'}
-    if(ctrl&&key==='v'&&clipboard){e.preventDefault();duplicate(clipboard,pasteAt)}
-    if(ctrl&&key==='d'&&node){e.preventDefault();duplicate(node)}
+    if(cancelMarquee)return
+    if(ctrl&&key==='a'){
+      e.preventDefault();setConnecting(false);selectNodes(new Set(model.nodes.map(n=>n.id)))
+      canvas.focus({preventScroll:true});inspect();return
+    }
+    if(selected&&['Delete','Backspace'].includes(e.key)){e.preventDefault();removeSelection();return}
+    if(ctrl&&key==='v'&&clipboard){
+      e.preventDefault()
+      const position=pasteAt||clipboard.next
+      insertGroup(clipboard,position)
+      pasteAt={x:position.x+24,y:position.y+24}
+      return
+    }
+    if(selected?.type!=='node')return
+    if(ctrl&&key==='c'){
+      e.preventDefault();clipboard=selectedGroup();pasteAt=null
+      status.textContent='図形をコピーしました。貼り付ける位置をクリックして Ctrl+V。'
+    }
+    if(ctrl&&key==='d'){e.preventDefault();insertGroup(selectedGroup())}
+    if(canvas.contains(e.target)&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+      e.preventDefault();checkpoint()
+      const move=startMove()
+      move(e.key==='ArrowRight'?10:e.key==='ArrowLeft'?-10:0,e.key==='ArrowDown'?10:e.key==='ArrowUp'?-10:0)
+      resizeCanvas();sync()
+    }
   }
   dialog.oncancel=e=>{e.preventDefault();closeEditor()}
-  dialog.onclose=()=>{clearTimeout(shapeTimer);partObserver.disconnect();dataEditor?.dispose();dialog.remove()}
+  const releaseWindow=diagramWindow(dialog,owner,detach,status,()=>{
+    partObserver.disconnect()
+    for(const image of parts.querySelectorAll('img:not([src])'))partObserver.observe(image)
+    resize()
+  })
+  dialog.onclose=()=>{clearTimeout(shapeTimer);partObserver.disconnect();dataEditor?.dispose();dialog.remove();releaseWindow()}
   dialog.showModal();changeModel(model)
 }

@@ -1,0 +1,58 @@
+.diagram-window .diagram-dialog{
+  width:100vw;height:100vh;max-height:none;margin:0;border:0;border-radius:0;box-shadow:none;padding:12px
+}
+.diagram-dialog .diagram-header h2{margin:0;font-size:17px;letter-spacing:.01em}
+.diagram-header{flex-wrap:wrap;gap:8px}
+.diagram-actions{margin-left:auto;flex-wrap:wrap;font-size:13px}
+.diagram-actions button:not([hidden]){display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.diagram-actions .settings-primary{background:var(--blue);color:white;border-color:transparent}
+.diagram-actions .settings-primary:hover{background:color-mix(in srgb,var(--blue) 87%,black)}
+.diagram-actions .diagram-detach{color:var(--blue);background:var(--code);box-shadow:none}
+.diagram-detach::before{
+  content:'';width:14px;height:11px;box-sizing:border-box;border:1.5px solid;border-radius:2px;
+  background:linear-gradient(currentColor,currentColor) right 1px bottom 1px/7px 5px no-repeat
+}
+.diagram-palette{gap:0;padding:6px;scrollbar-width:thin}
+.diagram-group{min-height:0;min-width:0;flex:none}
+.diagram-group[hidden],.diagram-group [hidden]{display:none!important}
+.diagram-palette .diagram-group+.diagram-group{border-top:1px solid var(--line)}
+.diagram-group>summary{
+  list-style:none;display:flex;gap:7px;align-items:center;cursor:pointer;padding:7px 6px;
+  user-select:none;font-size:13px;font-weight:600;border-radius:5px
+}
+.diagram-group>summary:hover{background:var(--hover)}
+.diagram-group>summary .fa-icon{font-size:11px;color:var(--muted);transition:transform .15s ease}
+.diagram-group[open]>summary .fa-icon{transform:rotate(90deg)}
+.diagram-group-items{display:flex;min-width:0;flex-direction:column;gap:7px;padding:0 4px 9px}
+.diagram-group-items:empty,.diagram-parts:empty{display:none}
+.diagram-properties{background:var(--code);border-radius:8px;overflow:auto;padding:6px;scrollbar-width:thin}
+.diagram-properties .diagram-inspector{padding:1px;overflow:visible;max-height:none}
+.diagram-properties:not([open]){align-self:start}
+.diagram-body:has(.diagram-properties:not([open])){grid-template-columns:185px minmax(200px,1fr) 116px}
+.diagram-status{overflow-wrap:anywhere;max-height:3.6em;overflow:auto}
+.diagram-dialog[data-dirty=true] .diagram-header h2::after{content:' ●';color:var(--blue);font-size:11px;vertical-align:middle}
+@media(max-width:970px){
+  .diagram-header h2{display:none}
+  .diagram-actions{margin:0 0 0 auto;gap:4px}
+  .diagram-actions button{padding:5px 8px}
+}
+@media(max-width:900px){
+  .diagram-body,.diagram-body:has(.diagram-properties:not([open])){
+    grid-template-columns:155px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:7px
+  }
+  .diagram-properties{grid-column:1/-1;max-height:min(25vh,150px);padding:0 5px}
+  .diagram-properties .diagram-inspector{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));align-items:center}
+  .diagram-dialog{gap:6px}
+  .diagram-body .diagram-viewport,.diagram-body .diagram-layout-preview{min-height:70px}
+  .diagram-code-panel{max-height:35%}
+}
+@media(max-width:600px){
+  .diagram-window .diagram-dialog,.diagram-dialog{padding:6px}
+  .diagram-body,.diagram-body:has(.diagram-properties:not([open])){grid-template-columns:126px minmax(0,1fr)}
+  .diagram-shape-grid{grid-template-columns:1fr}
+  .diagram-actions button{font-size:12px;padding:4px 6px}
+  .diagram-canvas-tools .diagram-toggle button{width:70px;padding-inline:2px}
+  .diagram-canvas-tools{gap:3px}
+}
+@media(prefers-reduced-motion:reduce){.diagram-group>summary .fa-icon{transition:none}}
+.no-motion .diagram-group>summary .fa-icon{transition:none}

@@ -1,4 +1,5 @@
 import {tabWindows} from './tab-windows.js'
+import {diagramPending,ownsDiagram,focusDiagram} from './diagram-window.js'
 import './editor.js'
 import {showSettings,applyAppearance} from './settings.js'
 import {Autosave,saveTransport} from './autosave.js'
@@ -23,7 +24,7 @@ let preferenceTimer,preferenceTail=Promise.resolve(),preferencePatch={}
 
 async function api(name,data={}) {
   const response=await fetch('/api/'+name,{method:'POST',headers:{'X-Potion-Token':token||'','Content-Type':'application/json'},
-    body:JSON.stringify({...data,client}),signal:AbortSignal.timeout(['image-reference','export','external-save','external-open'].includes(name)||(name==='settings'&&data.action==='export')?130000:name==='import'?60000:30000)})
+    body:JSON.stringify({...data,client}),signal:AbortSignal.timeout(['image-reference','export','diagram-export','external-save','external-open'].includes(name)||(name==='settings'&&data.action==='export')?130000:name==='import'?60000:30000)})
   const result=await response.json()
   if(!response.ok) throw Object.assign(Error(result.error||'処理を完了できませんでした。'),{passwordRequired:result.passwordRequired})
   return result
@@ -57,7 +58,7 @@ const send=value=>enqueueMutation(()=>{
 })
 send.forget=workerSend.forget
 const autosave=new Autosave(id=>Note.snapshotFor(id),send,updateState)
-function hasUnsaved() { return [...tabs.values(),...closingTabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0||fileBusy>0||tree?.busy||windows?.busy||!!document.querySelector('.diagram-dialog[data-dirty="true"]') }
+function hasUnsaved() { return [...tabs.values(),...closingTabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0||fileBusy>0||tree?.busy||windows?.busy||diagramPending() }
 
 function applySettings(value) {
   autosave.enabled=value.autoSave!==false;byId('auto-save').checked=autosave.automatic(tabs.get(current))
@@ -88,6 +89,8 @@ function titleFor(id) {
   while(used.has('無題'+n))n++;return '無題'+n
 }
 Note.displayTitle=()=>current?titleFor(current):null
+Note.diagramApi=(_,data)=>api('diagram-export',data)
+Note.activateDiagramTab=id=>navigate(()=>activate(id),true)
 Note.flushCurrent=()=>autosave.flush(tabs.get(current))
 Note.pageMetadata=()=>tabs.get(current)?.metadata||{}
 Note.externalFile=()=>tabs.get(current)?.external
@@ -205,6 +208,7 @@ function isEmptyPage(tab){
 function leavePage(tab){
   if(tab.deleting)return
   titleCache.set(tab.id,Note.tabInfo(tab.id))
+  if(ownsDiagram(tab.id)&&isEmptyPage(tab))return
   if(isEmptyPage(tab))queueMicrotask(()=>deletePage({id:tab.id,kind:'page'},true).catch(report))
   else if(autosave.automatic(tab))autosave.save(tab).catch(()=>{})
 }
@@ -301,6 +305,7 @@ function requestClose(id){
 }
 async function closeTab(id,transferred=false) {
   const tab=tabs.get(id);if(!tab||tab.deleting||tab.moving)return
+  if(ownsDiagram(id)){focusDiagram();throw Error('図の編集を閉じてから元のタブを閉じてください。')}
   if(tab.external){
     if(tab.confirming)return
     tab.confirming=true;fileBusy++
@@ -504,7 +509,7 @@ async function heartbeat() {
     if(result.exit && exitRequest!==result.exit){
       exitRequest=result.exit
       try {
-        if(document.querySelector('.diagram-dialog[data-dirty="true"]'))throw Error('図の編集ポップアップを閉じてから終了してください。')
+        if(diagramPending()){focusDiagram();throw Error('図の編集を閉じてから終了してください。')}
         if(fileBusy||importBusy||windows?.busy||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
         closing=true;await navigation;window.noteEditor.setEditable(false,false)
         for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading){
@@ -530,6 +535,7 @@ async function deletePage(node,automatic=false){
   if(deletingIds.has(node.id))return
   if(tree.descendants(node.id).some(id=>tabs.get(id)?.moving))throw Error('タブの移動が完了してから削除してください。')
   const affected=tree.descendants(node.id),name=node.kind==='folder'?node.name:titleFor(node.id)
+  if(affected.some(ownsDiagram))throw Error('図の編集を閉じてから削除してください。')
   if(!automatic&&!confirm(`「${name}」を削除しますか？${node.kind==='folder'?'配下のページも削除されます。':''}`))return
   const previous=current,affectedTabs=[...tabs.values()].filter(t=>affected.includes(t.id))
   for(const id of affected)deletingIds.add(id)

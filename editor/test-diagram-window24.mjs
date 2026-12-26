@@ -1,0 +1,185 @@
+// 専用保管庫で図を別画面へ移し、親画面と切り離しても同じページへ保存されることを確認。
+import {chromium} from 'playwright'
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+
+const server=spawn(process.env.POTION_PYTHON||'python',[path.resolve('../scripts/test_server.py'),'--diagram-exports'],{stdio:['pipe','pipe','inherit']})
+let browser
+try{
+  const [data]=await once(server.stdout,'data')
+  browser=await chromium.launch({channel:'msedge',headless:true})
+  const page=await browser.newPage({viewport:{width:1300,height:900},reducedMotion:'reduce'})
+  const context=page.context(),errors=[]
+  context.setDefaultTimeout(16000)
+  context.on('weberror',e=>errors.push(e.error().message))
+  await page.goto(JSON.parse(data).url)
+  await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
+  await page.evaluate(()=>noteEditor.commands.setContent({type:'doc',content:[
+    {type:'pageTitle',content:[{type:'text',text:'作業フロー'}]},
+    {type:'codeBlock',attrs:{language:'mermaid'},content:[{type:'text',text:'flowchart LR\n A[照合] --> B{承認}\n B --> C[出荷]'}]},
+    {type:'paragraph',content:[{type:'text',text:'元の本文'}]}
+  ]}))
+  const saved=async()=>{
+    // 別タブへ移る直前の本文保存と図を反映した後の保存が順に完了するのを待つ。
+    await page.waitForFunction(()=>['保存済み','保存できていません'].includes(document.getElementById('status').textContent),null,{timeout:60000})
+    assert.equal(await page.locator('#status').textContent(),'保存済み')
+  }
+  const diagram=page.locator('.diagram-dialog')
+  const button=(win,name)=>win.locator('.diagram-header').getByRole('button',{name,exact:true})
+  const open=async()=>{
+    await page.locator('.mermaid-edit').click()
+    await page.waitForFunction(()=>document.querySelector('.diagram-detach')?.disabled===false)
+  }
+  const detach=async()=>{
+    const created=context.waitForEvent('page')
+    await button(page,'別ウィンドウで開く').click()
+    const child=await created
+    await child.locator('.diagram-dialog').waitFor()
+    assert.equal(await child.locator('#workspace').count(),0)
+    assert.equal(await diagram.count(),0)
+    assert.equal(await page.locator('.tiptap').isEditable(),true)
+    assert.equal(await child.evaluate(()=>getComputedStyle(document.querySelector('.diagram-body')).display),'grid')
+    return child
+  }
+  await saved()
+  await open()
+  for(const name of ['図の種類','部品','接続','プロパティ']){
+    const heading=diagram.locator('.diagram-group>summary').filter({hasText:name})
+    await heading.click()
+    assert.equal(await heading.evaluate(el=>el.parentElement.open),false)
+    await heading.click()
+  }
+  const group=diagram.locator('.diagram-palette summary').filter({hasText:'部品'})
+  await group.click()
+  const child=await detach()
+  const pip=await page.evaluate(()=>!!window.documentPictureInPicture?.window)
+  console.log('Separate window',pip?'Document PiP':'popup')
+  assert.equal(await child.locator('.diagram-shape-grid').isVisible(),false)
+  await child.locator('.diagram-palette summary').filter({hasText:'部品'}).click()
+  await child.locator('[data-id="A"].diagram-node').dblclick()
+  await child.getByLabel('図形のラベルを編集').fill('在庫照合')
+  await child.keyboard.press('Enter')
+  await child.keyboard.press('Control+a')
+  assert.equal(await child.locator('.diagram-node.selected').count(),3)
+  assert.equal(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false)
+  await child.screenshot({path:'../build/diagram-window24.png'})
+  await page.locator('.tiptap > p').last().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('を追記')
+  await page.locator('#new-tab').click()
+  await page.waitForFunction(()=>document.querySelectorAll('.document-tab').length===2)
+  await page.locator('.document-tab .tab-close').first().evaluate(b=>b.click())
+  await page.locator('#notice-text').filter({hasText:'図の編集'}).waitFor()
+  assert.equal(await page.locator('.document-tab').count(),2)
+  const closed=child.waitForEvent('close')
+  await button(child,'閉じる').click()
+  await closed
+  await page.waitForFunction(()=>noteEditor.state.doc.textContent.includes('在庫照合'))
+  await saved()
+  await page.reload()
+  await saved()
+  assert.match(await page.evaluate(()=>noteEditor.state.doc.textContent),/在庫照合.*元の本文を追記/s)
+  console.log('PASS parent edits, tab switch, save and reload')
+
+  await open()
+  const conflict=await detach()
+  await conflict.locator('.diagram-node').first().dblclick()
+  await conflict.getByLabel('図形のラベルを編集').fill('子画面の変更')
+  await conflict.keyboard.press('Enter')
+  await page.evaluate(()=>{
+    const e=noteEditor,pos=e.state.doc.firstChild.nodeSize+1
+    e.view.dispatch(e.state.tr.insertText('%% 親画面で変更\n',pos))
+  })
+  await button(conflict,'閉じる').click()
+  await conflict.locator('.diagram-status').filter({hasText:'反映できません'}).waitFor()
+  assert.match(await page.evaluate(()=>noteEditor.state.doc.textContent),/親画面で変更/)
+  await button(conflict,'書き出す').click()
+  await conflict.locator('.diagram-status').filter({hasText:'キャンセル'}).waitFor()
+  await button(conflict,'書き出す').click()
+  await conflict.locator('.diagram-status').filter({hasText:'受付.mmd'}).waitFor()
+  await conflict.close()
+  await diagram.waitFor()
+  assert.match(await diagram.getByLabel('Mermaidコード',{exact:true}).inputValue(),/子画面の変更/)
+  page.once('dialog',d=>d.accept())
+  await button(page,'変更を破棄').click()
+  await diagram.waitFor({state:'detached'})
+  await page.evaluate(()=>noteEditor.commands.undo())
+  console.log('PASS conflict, draft export and window X')
+
+  await open()
+  const pie=await detach()
+  pie.once('dialog',d=>d.accept())
+  await pie.getByLabel('図の種類',{exact:true}).selectOption('pie')
+  await pie.locator('.diagram-data-view svg').waitFor()
+  await pie.locator('.diagram-data-toolbar').getByText('項目を追加').click()
+  await pie.locator('.diagram-data-view .pieCircle').nth(2).waitFor()
+  await pie.screenshot({path:'../build/diagram-window-pie24.png'})
+  await button(pie,'元に戻す').click()
+  await button(pie,'元に戻す').click()
+  await pie.locator('.diagram-node').first().waitFor()
+  await button(pie,'元の画面に戻す').click()
+  await button(page,'閉じる').click()
+  await diagram.waitFor({state:'detached'})
+  console.log('PASS change type and edit pie in secondary window')
+
+  // 常時手前表示のAPIがない環境でも通常の子画面で使える。
+  await page.evaluate(()=>Object.defineProperty(window,'documentPictureInPicture',{value:undefined,configurable:true}))
+  await open()
+  const popup=await detach()
+  await popup.setViewportSize({width:720,height:480})
+  assert.equal(await popup.evaluate(()=>document.querySelector('.diagram-dialog').scrollWidth<=innerWidth),true)
+  await popup.locator('.diagram-node').first().click()
+  await popup.keyboard.press('Control+d')
+  await popup.locator('.diagram-node.selected').dblclick()
+  await popup.getByLabel('図形のラベルを編集').fill('入力途中')
+  await popup.close()
+  await diagram.waitFor()
+  assert.equal(await diagram.locator('.diagram-node').count(),4)
+  assert.match(await diagram.getByLabel('Mermaidコード',{exact:true}).inputValue(),/入力途中/)
+  await button(page,'元に戻す').click()
+  await button(page,'元に戻す').click()
+  assert.equal(await diagram.locator('.diagram-node').count(),3)
+  const again=await detach()
+  await button(again,'元の画面に戻す').click()
+  await diagram.waitFor()
+  assert.equal(await diagram.locator('.diagram-node').count(),3)
+  await page.evaluate(()=>{window.open=()=>null})
+  await button(page,'別ウィンドウで開く').click()
+  await diagram.locator('.diagram-status').filter({hasText:'開けませんでした'}).waitFor()
+  await button(page,'閉じる').click()
+  await diagram.waitFor({state:'detached'})
+  assert.deepEqual(errors,[])
+  console.log('PASS grouping, return, system close, undo and blocked popup')
+
+  await saved()
+  await page.reload()
+  await saved()
+  await open()
+  const returned=await detach()
+  await returned.locator('.diagram-node').first().dblclick()
+  await returned.getByLabel('図形のラベルを編集').fill('再起動後も復元')
+  await returned.keyboard.press('Enter')
+  const requestExit=()=>page.evaluate(()=>window.dispatchEvent(new CustomEvent('potion-action',{detail:'exit'})))
+  await requestExit()
+  await page.locator('#notice-text').filter({hasText:'図の編集を閉じて'}).waitFor()
+  assert.ok(!returned.isClosed())
+  await button(returned,'閉じる').click()
+  await page.waitForFunction(()=>noteEditor.state.doc.textContent.includes('再起動後も復元'))
+  await page.evaluate(()=>{window.close=()=>{window.testClosed=true}})
+  await requestExit()
+  await page.waitForFunction(()=>window.testClosed===true,null,{timeout:60000})
+  await page.close()
+  const next=once(server.stdout,'data')
+  server.stdin.write('restart\n')
+  const [ready]=await next
+  const fresh=await browser.newPage()
+  await fresh.goto(JSON.parse(ready).url)
+  await fresh.locator('.mermaid-preview svg').waitFor()
+  assert.match(await fresh.evaluate(()=>noteEditor.state.doc.textContent),/再起動後も復元.*元の本文を追記/s)
+  console.log('PASS block exit until diagram closed, save on exit, recreate store/server and restore in a new context')
+}finally{
+  if(browser)await browser.close()
+  server.stdin.end()
+}

@@ -1,3 +1,4 @@
+import {ownsDiagram} from './diagram-window.js'
 // 本文はチャンネルに流さず、保存完了・読込完了の応答でタブの所有を移す。
 const mime='application/x-potion-tab'
 export function tabWindows({client,token,launch,tabs,current,flush,empty,open,create,close,freeze,report,notice,render}){
@@ -5,6 +6,7 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
   const valid=value=>value&&/^[a-f0-9]{32}$/.test(value.id)&&typeof value.source==='string'&&typeof value.nonce==='string'
   function release(item){clearTimeout(item.timer);outgoing.delete(item.nonce);const tab=tabs.get(item.id);if(tab?.moveNonce===item.nonce){tab.moving=false;delete tab.moveNonce;freeze(item.id,false)}render()}
   function offer(id){
+    if(ownsDiagram(id)){report(Error('図の編集を閉じてからタブを移動してください。'));return null}
     const tab=tabs.get(id);if(!tab||tab.loading||tab.deleting||tab.moving)return null
     const item={id,source:client,nonce:crypto.randomUUID()}
     item.timer=setTimeout(()=>{if(item.target)report(Error('移動先の確認ができないため、元のタブを残しました。'));release(item)},120000)
@@ -24,7 +26,7 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
       const item=outgoing.get(data.nonce);if(!item||item.id!==data.id)return
       if(data.type==='request'&&!item.target){
         item.target=data.target;const tab=tabs.get(item.id)
-        if(!tab||tab.deleting||tab.moving){channel.postMessage({...data,type:'failed',error:'元のタブがありません。'});release(item);return}
+        if(!tab||tab.deleting||tab.moving||ownsDiagram(item.id)){channel.postMessage({...data,type:'failed',error:'元のタブがないか、図を編集中です。'});release(item);return}
         tab.moving=true;tab.moveNonce=item.nonce;freeze(item.id,true);render()
         try{const blank=empty(tab);if(!blank)await flush(tab);item.change=tab.change;channel.postMessage({...data,type:'ready',empty:blank})}
         catch(error){channel.postMessage({...data,type:'failed',error:'元のページを保存できません。'});release(item);report(error)}

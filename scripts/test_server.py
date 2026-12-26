@@ -11,7 +11,7 @@ from potion.server import Server
 from potion.storage import Store
 from potion import export_dialog
 
-with tempfile.TemporaryDirectory(prefix='potion-test-') as folder:
+def run(folder):
     store = Store(folder)
     store.acquire()
     server = Server(store)
@@ -32,9 +32,15 @@ with tempfile.TemporaryDirectory(prefix='potion-test-') as folder:
     worker.start()
     print(json.dumps({'url': server.origin + '/#' + server.token, 'root': folder}), flush=True)
     try:
-        sys.stdin.readline()
+        return sys.stdin.readline().strip() == 'restart'
     finally:
         server.shutdown()
         worker.join()
         server.server_close()
         store.close()
+
+
+with tempfile.TemporaryDirectory(prefix='potion-test-') as folder:
+    if run(folder):
+        # 保管庫だけを残し、サーバーとストアを作り直して保存後の復元を調べる。
+        run(folder)

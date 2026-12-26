@@ -162,7 +162,22 @@ const NoteCode = CodeBlockLowlight.extend({
     actions.append(lineButton, wrapButton, button('コピー', 'コードをコピー', () => { navigator.clipboard.writeText(current.textContent).then(()=>toast('コードをコピーしました')).catch(()=>toast('コピーできません。本文を選択してコピーしてください')) }))
     const preview=el('div','mermaid-preview');preview.contentEditable='false'
     const mode=button('','コードモード',()=>{previewMode=!previewMode;refresh()})
-    const visual=button('','ビジュアル編集',()=>{let original=current.textContent;editDiagram(original,async value=>{if(!alive||typeof getPos()!=='number')throw Error('元のブロックが見つかりません。');if(current.textContent!==original)throw Error('元のコードが変更されています。開き直してください。');const pos=getPos();ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+current.nodeSize-1,value?ed.schema.text(value):[])));original=value})});visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
+    const visual=button('','ビジュアル編集',()=>{
+      const original=current,owner=activeTab
+      editDiagram(original.textContent,async value=>{
+        if(owner!==activeTab)await Note.activateDiagramTab(owner)
+        if(owner!==activeTab||ed!==editor||!ed.isEditable||ed.view.composing)throw Error('元のページの入力や切り替えを終えてから再試行してください。')
+        // タブを切り替えると元のNodeViewは破棄される。同文の別ブロックを上書きしない。
+        let pos=alive?getPos():undefined
+        if(typeof pos!=='number'){
+          ed.state.doc.descendants((node,at)=>{if(node===original)pos=at})
+        }
+        const target=typeof pos==='number'?ed.state.doc.nodeAt(pos):null
+        if(!target||target.type!==original.type||target.attrs.language!=='mermaid'||target.textContent!==original.textContent)
+          throw Error('元の図が変更または削除されています。編集中の図は「書き出す」で保存できます。')
+        ed.view.dispatch(closeHistory(ed.state.tr.replaceWith(pos+1,pos+target.nodeSize-1,value?ed.schema.text(value):[])))
+      },owner)
+    });visual.append(faIcon('cubes'));visual.setAttribute('aria-label','ビジュアル編集')
     mode.className='mermaid-mode';visual.className='mermaid-edit';actions.append(mode,visual)
     const zoomTools=el('span','preview-zoom');let zoom=1
     function setZoom(value){

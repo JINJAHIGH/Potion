@@ -72,12 +72,35 @@ class ExternalTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b'original')
         self.assertFalse(self.files.open({'client': 'a', 'queued': True}))
 
-    def test_source_and_unrepresentable_content(self):
-        for name, source in [('a.html', b'<style>h1{color:red}</style><h1>Hello</h1>'),
-                             ('a.md', b'![alt](file.png)'), ('a.csv', b'1,2\n')]:
+    def test_external_markdown_always_uses_the_document_parser(self):
+        for source in [b'![alt](file.png)', b'# **README**\n\n---\n#### Steps',
+                       b'[docs](./note.md)', b'<details>text</details>']:
+            path, page = self.open('README.md', source)
+            self.assertEqual(page['kind'], 'markdown')
+            self.assertEqual(page['text'], source.decode())
+            self.assertEqual(path.read_bytes(), source)
+
+    def test_table_and_html_conversion_do_not_register_an_overwrite_target(self):
+        for name, source, rows in [('a.csv', b'key,value\r\n1,"a,b"\r\n2', [['key', 'value'], ['1', 'a,b'], ['2', '']]),
+                                   ('a.tsv', b'X\tY\n1\t"two\nlines"', [['X', 'Y'], ['1', 'two\nlines']])]:
             path, page = self.open(name, source)
-            self.assertEqual(page['kind'], 'source')
-            page['document'] = document('a', source.decode()+'!', 'codeBlock')
+            self.assertEqual(page['rows'], rows)
+            self.assertNotIn('id', page)
+            self.assertEqual(path.read_bytes(), source)
+        _, invalid = self.open('broken.csv', b'key,"incomplete')
+        self.assertEqual(invalid['kind'], 'text')
+        self.assertIn('warning', invalid)
+        with patch('potion.external.convert_request', return_value={'kind':'markdown','text':'# Hello','name':'a'}):
+            _, page = self.open('a.html', b'<h1>Hello</h1><script>noop()</script>')
+            self.assertIn('warning', page)
+            self.assertNotIn('id', page)
+            self.assertEqual(page['text'], '# Hello')
+
+    def test_plain_text_and_unrepresentable_content(self):
+        for name, source in [('a.xml', b'<root/>'), ('a.json', b'{}'), ('a.yml', b'abc: 1')]:
+            path, page = self.open(name, source)
+            self.assertEqual(page['kind'], 'text')
+            page['document'] = document('a', source.decode()+'!')
             self.files.save(page)
             self.assertEqual(path.read_bytes(), source+b'!')
         path, page = self.open('報告.txt', '本文'.encode('cp932'))

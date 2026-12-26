@@ -621,10 +621,56 @@ Note.load({ document: blank() })
 
 const markdownParser = new MarkdownIt({html:false, linkify:false})
 markdownParser.renderer.rules.image = (tokens, index) => markdownParser.utils.escapeHtml('[画像: ' + tokens[index].content + ']')
-window.Note.fromMarkdown = function(source, filename) {
-  const html = markdownParser.render(source)
+// HTMLは実行しない。コードフェンスとインラインコードの中は検査・置換の対象外。
+window.Note.fromMarkdown = function(source, filename, warnings=new Set()) {
+  const env={}
+  const tokens=markdownParser.parse(source,env)
+  for(const token of tokens){
+    if(/^h[456]$/.test(token.tag))token.tag='h3'
+    if(token.type!=='inline')continue
+    for(const part of token.children){
+      if(part.type==='image'){
+        warnings.add('画像は取得せず、説明と参照先を文字として残します。')
+        const src=part.attrGet('src')
+        part.type='text'
+        part.content='!['+part.content+']('+src+')'
+      }else if(part.type==='text'&&/<\/?[a-z][^>]*>|<!--|\]\(\s*(?:javascript|data|file|vbscript):/i.test(part.content)){
+        warnings.add('HTMLや無効なリンクは実行せず、文字として残します。')
+      }
+    }
+  }
+  const html = markdownParser.renderer.render(tokens,markdownParser.options,env)
   const container = document.createElement('div'); container.innerHTML = html
+  for(const link of container.querySelectorAll('a')){
+    const href=link.getAttribute('href')||''
+    if(!/^(https?:\/\/|mailto:)/i.test(href)){
+      warnings.add('相対リンクやページ内リンクは、リンク先を含めて文字として残します。')
+      link.replaceWith('[',...link.childNodes,']('+href+')')
+    }
+  }
+  // Markdownの参照定義は描画時に消える。脚注と未使用の定義も原文で残す。
+  if(env.references){
+    const lines=source.split(/\r\n?|\n/)
+    for(const token of tokens){
+      if(!token.map||token.level!==0)continue
+      for(let i=token.map[0];i<token.map[1];i++)lines[i]=''
+    }
+    const definitions=lines.join('\n').trim()
+    if(definitions){
+      warnings.add('参照定義や脚注は末尾に文字として残します。')
+      for(const line of definitions.split('\n')){
+        if(!line)continue
+        const paragraph=document.createElement('p')
+        paragraph.textContent=line
+        container.append(paragraph)
+      }
+    }
+  }
   const title = container.firstElementChild?.tagName === 'H1' ? container.firstElementChild : null
+  for(const link of title?.querySelectorAll('a')||[]){
+    warnings.add('タイトル内のリンクはリンク先を含めて文字として残します。')
+    link.replaceWith('[',...link.childNodes,']('+link.getAttribute('href')+')')
+  }
   const titleText = title?.textContent || filename.replace(/\.md$/i, '')
   if (title) title.remove()
   const heading = document.createElement('h1'); heading.setAttribute('data-page-title',''); heading.textContent=titleText

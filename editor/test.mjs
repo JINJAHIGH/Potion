@@ -115,6 +115,7 @@ try {
   // Markdownは新しいページへ。外部画像をネットワークへ要求しない。
   await page.locator('#open').click()
   await page.locator('#import-dialog input[type=file]').setInputFiles({name:'取込.md',mimeType:'text/markdown',buffer:Buffer.from('# 取込ページ\n\n**太字** と [リンク](https://example.invalid)\n\n- [x] 済み\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n![外部](https://example.invalid/picture.png)\n\n```js\nconst x = 1\n```')})
+  await page.locator('.safe-import [value=safe]').click()
   await page.waitForFunction(()=>document.querySelector('.page-title')?.textContent==='取込ページ')
   assert.equal(await page.locator('.tiptap strong').textContent(),'太字')
   assert.equal(await page.locator('.tiptap table').count(),1)

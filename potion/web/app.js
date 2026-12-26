@@ -4,7 +4,7 @@ import './editor.js'
 import {showSettings,applyAppearance} from './settings.js'
 import {Autosave,saveTransport} from './autosave.js'
 import {initSidebar} from './sidebar.js'
-import {showImport,filePayload,acceptFiles,saveExternal,confirmExternal} from './transfer.js'
+import {showImport,filePayload,acceptFiles,saveExternal,confirmExternal,confirmSafeImport} from './transfer.js'
 import {createTree} from './tree.js'
 import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 
@@ -384,20 +384,58 @@ async function exportPage(format='markdown') {
   if(result.cancelled)return;showExport(result)
   if(['file','folder'].includes(preferences.openExport))await api('open-export',{exportId:result.exportId,target:preferences.openExport})
 }
-function openDocument(result){
+function convertDocument(result,warnings){
   if(result.kind==='potion')return result.document
   if(result.kind==='text')return Note.fromText(result.text,result.name)
-  if(result.kind==='source'){
+  if(result.kind==='table'){
     const doc=Note.fromText('',result.name)
-    doc.content[1]={type:'codeBlock',attrs:{language:result.language,wrap:true},...(result.text?{content:[{type:'text',text:result.text}]}:{})}
+    doc.content[1]={type:'table',content:result.rows.map((row,index)=>({
+      type:'tableRow',content:row.map(value=>({
+        type:index?'tableCell':'tableHeader',
+        content:value.split('\n').map(text=>({type:'paragraph',...(text?{content:[{type:'text',text}]}:{})}))
+      }))
+    }))}
     return doc
   }
-  return Note.fromMarkdown(result.text,result.name)
+  if(result.kind==='mermaid'){
+    const doc=Note.fromText('',result.name)
+    doc.content[1]={type:'codeBlock',attrs:{language:'mermaid',wrap:true},...(result.text?{content:[{type:'text',text:result.text}]}:{})}
+    return doc
+  }
+  return Note.fromMarkdown(result.text,result.name,warnings)
+}
+function checkImportedDocument(document){
+  // 保存側と同じ深さ・件数に収まらない文書を未保存タブに残さない。
+  let count=0
+  function visit(node,depth){
+    if(depth>48||++count>30000)throw Error('文書のブロックが多すぎます。分割して開いてください。')
+    for(const child of node.content||[])visit(child,depth+1)
+  }
+  visit(document,0)
+  window.noteEditor.schema.nodeFromJSON(document).check()
+}
+async function openDocument(result){
+  const warnings=new Set()
+  if(result.warning)warnings.add(result.warning)
+  let document
+  try{
+    document=convertDocument(result,warnings)
+    checkImportedDocument(document)
+  }catch(error){
+    if(result.kind!=='markdown')throw error
+    warnings.clear()
+    warnings.add('ブロックに変換できないため、本文を行ごとに文字として取り込みます。')
+    document=Note.fromText(result.text,result.name)
+    checkImportedDocument(document)
+  }
+  if(warnings.size&&!await confirmSafeImport(result.filename||result.name,warnings))return null
+  return {document,copy:result.converted||warnings.size>0}
 }
 function importPage() {
   const parent=tree.parent
   showImport({convert:payload=>api('import',payload),commit:async result=>{
-    await navigate(()=>newPage(parent,{document:openDocument(result),assets:result.assets||{}},false),true)
+    const opened=await openDocument(result)
+    if(opened)await navigate(()=>newPage(parent,{document:opened.document,assets:result.assets||{}},false),true)
   }})
 }
 async function openExternal(file,handle){
@@ -408,12 +446,14 @@ async function openExternal(file,handle){
     notice('ファイルを開いています…')
     result=await api('external-open',file?await filePayload(file):{queued:true})
     if(!result.name){notice('');return}
+    const opened=await openDocument(result)
+    if(!opened){notice('');return}
     await navigate(async()=>{
       checkCapacity()
-      const document=openDocument(result)
-      if(result.converted){
+      const {document,copy}=opened
+      if(copy){
         await newPage(tree.parent,{document,assets:{}},false,true)
-        notice('本文を変換しました。保存先は新しいページです。元の形式には上書きできません。')
+        notice('新しいページに変換しました。Ctrl+Sで保管庫に保存できます。元ファイルは変更しません。')
         return
       }
       const {id,filename,revision}=result
@@ -425,7 +465,7 @@ async function openExternal(file,handle){
       Note.openTab(id,{document,assets:result.assets||{},revision})
       tabs.set(id,tab);current=id;loadingState();renderPages();updateState(tab);rememberTabs()
       const hint=file&&!handle?'保存時に元ファイルを選び直してください。':'保存すると元ファイルを上書きします。'
-      notice(filename+' を開きました。'+hint+(result.kind==='source'?' 元の構造を保つためコードとして編集します。':''))
+      notice(filename+' を開きました。'+hint)
     },true)
   }finally{
     fileBusy--

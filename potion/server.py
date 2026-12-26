@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .storage import MAX_DOCUMENT, ConflictError, fingerprint, image_info, validate as validate_page
-from .external import ExternalFiles, potion_file
+from .external import ExternalFiles, convert_local, potion_file
 from .diagram_export import DiagramExports, DiagramExportError
 from .filesystem import FileCheckError
 from .preferences import Preferences, SETTINGS, validate
@@ -281,11 +281,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/import':
             import base64
             from .importing import convert_request, MAX_IMPORT
-            if body.get('mode') == 'file' and str(body.get('name', '')).lower().endswith('.potion.json'):
+            if body.get('mode') in {'file', 'html'}:
+                name = Path(body['name']).name
                 raw = base64.b64decode(body['data'], validate=True)
                 if len(raw) > MAX_IMPORT:
                     raise ImportFailure('16MB以下のファイルを選んでください。')
-                return {**potion_file(raw), 'kind': 'potion'}
+                if name.lower().endswith('.potion.json'):
+                    return {**potion_file(raw), 'kind': 'potion'}
+                return convert_local(name, raw)
             return convert_request(body)
         if self.path == '/api/tree':
             pages=store.names()

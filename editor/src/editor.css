@@ -261,6 +261,8 @@ body.no-motion .diagram-toggle:before{transition:none}
 body.file-drag:after{content:'ドロップして新しいタブで開く';position:fixed;inset:12px;display:grid;place-items:center;border:2px dashed var(--blue);border-radius:12px;color:var(--blue);background:color-mix(in srgb,var(--bg) 90%,transparent);font-weight:600;pointer-events:none;z-index:100}
 .file-confirm form{display:flex;align-items:center;gap:8px;justify-content:flex-end}
 .file-confirm form .primary{margin:0}.file-confirm p{overflow-wrap:anywhere}
+.safe-import ul{margin:12px 0;padding-left:1.5em;line-height:1.7;font-size:14px}
+.safe-import form{flex-wrap:wrap}
 @media print{
   @page{margin:15mm 12mm}
   body,body.dark{--bg:#fff;--fg:#222;--panel:#fff;--code:#f5f5f5;--line:#ccc;color-scheme:light}

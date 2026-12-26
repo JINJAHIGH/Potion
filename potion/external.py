@@ -1,6 +1,8 @@
 """外部文書とタブの対応を管理する。HTTPからファイルパスは受け取らない。"""
 
 import base64
+import csv
+import io
 import json
 import re
 import threading
@@ -14,13 +16,10 @@ from .importing import ImportFailure, MAX_IMPORT, convert_request
 from .markdown import markdown, plain
 from .storage import ConflictError, encode_page, fingerprint, validate, validate_payload
 
-# ソースのまま編集する形式。HTMLやCSVを変換して戻すと元の構造が失われる。
-LANGUAGES = {
-    '.html': 'xml', '.htm': 'xml', '.xml': 'xml', '.json': 'json',
-    '.yaml': 'text', '.yml': 'text', '.csv': 'text', '.tsv': 'text',
-    '.mmd': 'mermaid', '.mermaid': 'mermaid',
-}
-TEXT = {'.txt', '.log'}
+TEXT = {'.txt', '.log', '.xml', '.json', '.yaml', '.yml'}
+MERMAID = {'.mmd', '.mermaid'}
+TABLE = {'.csv': ',', '.tsv': '\t'}
+HTML = {'.html', '.htm'}
 MARKDOWN = {'.md', '.markdown'}
 MAX_TEXT = 1024 * 1024
 
@@ -45,10 +44,46 @@ def decode(raw):
     raise ImportFailure('元の文字コードを維持できません。UTF-8 または Shift_JIS を選んでください。')
 
 
-def needs_source(text):
-    # 画像、HTML、脚注、相対リンク、識別子などを読み捨てない。
-    body = re.sub(r'(?ms)^(\x60{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$', '', text)
-    return bool(re.search(r'(?m)^---$|^#{4,}|!\[|<[^>]+>|\]\((?!https?://|mailto:)|^\s*\[.+?\]:|^#{1} .*?[\x60*_\[]', body))
+def table_rows(text, delimiter):
+    rows = []
+    width = 0
+    extra_lines = 0
+    for row in csv.reader(io.StringIO(text, newline=''), delimiter=delimiter, strict=True):
+        width = max(width, len(row))
+        extra_lines += sum(cell.count('\n') for cell in row)
+        # 空セルの補完後も、保存形式のノード数制限を超えないようにする。
+        if width > 100 or (len(rows) + 1) * (1 + 3 * width) + 2 * extra_lines > 29000:
+            raise csv.Error()
+        rows.append(row)
+    if not width:
+        raise csv.Error()
+    return [row + [''] * (width - len(row)) for row in rows]
+
+
+def convert_local(name, raw):
+    """元ファイルへの書き戻しを伴わない形式を、開き方によらず同じ内容に変換する。"""
+    suffix = Path(name).suffix.lower()
+    if suffix not in HTML and suffix not in TABLE and suffix not in TEXT:
+        return convert_request({'mode': 'file', 'name': name, 'data': base64.b64encode(raw).decode()})
+    text, _ = decode(raw)
+    if len(text.encode()) > MAX_TEXT:
+        raise ImportFailure('本文は1MB以下にしてください。')
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    fallback = {'name': Path(name).stem, 'kind': 'text', 'text': text}
+    if suffix in TABLE:
+        try:
+            return {'name': Path(name).stem, 'kind': 'table', 'rows': table_rows(text, TABLE[suffix])}
+        except csv.Error:
+            return {**fallback, 'warning': '表に変換できないため、行ごとに文字として取り込みます。'}
+    if suffix in HTML:
+        try:
+            result = convert_request({'mode': 'html', 'name': name, 'data': base64.b64encode(raw).decode()})
+        except ImportFailure:
+            return {**fallback, 'warning': '本文を抽出できないため、HTMLを文字として取り込みます。'}
+        if re.search(r'<\s*(?:script|iframe|object|embed|img|video|audio)\b', text, re.I):
+            result['warning'] = 'スクリプトや埋め込みコンテンツを実行せず、本文を取り込みます。'
+        return result
+    return fallback
 
 
 def potion_file(raw):
@@ -134,21 +169,23 @@ class ExternalFiles:
             tab = External(body['client'], name, path, 'utf-8', '\n', 'potion', True, False, raw,
                            payload.get('metadata', {}))
             return self.register(tab, payload)
-        if suffix not in MARKDOWN | TEXT | LANGUAGES.keys():
-            result = convert_request({'mode': 'file', 'name': name, 'data': base64.b64encode(raw).decode()})
+        if suffix not in MARKDOWN | TEXT | MERMAID:
+            result = convert_local(name, raw)
             return {**result, 'converted': True}
         text, encoding = decode(raw)
         if len(text.encode()) > MAX_TEXT:
             raise ImportFailure('本文は1MB以下にしてください。')
         newline = re.search(r'\r\n?|\n', text)
         text = text.replace('\r\n', '\n').replace('\r', '\n')
-        kind = 'text' if suffix in TEXT else 'source'
-        if suffix in MARKDOWN and not needs_source(text):
+        kind = 'text'
+        if suffix in MARKDOWN:
             kind = 'markdown'
+        elif suffix in MERMAID:
+            kind = 'mermaid'
         has_title = bool(re.match(r'^\s*#\s+', text))
         tab = External(body['client'], name, path, encoding, newline[0] if newline else '\n',
                        kind, has_title, text.endswith('\n'), raw)
-        return self.register(tab, {'text': text, 'language': LANGUAGES.get(suffix, 'markdown')})
+        return self.register(tab, {'text': text})
 
     def register(self, tab, payload):
         with self.lock:

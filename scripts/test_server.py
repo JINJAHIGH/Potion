@@ -28,6 +28,36 @@ def run(folder):
         example = store.root / '引継ぎ.md'
         example.write_bytes('# 確認事項\r\n\r\n未処理\r\n'.encode('utf-8-sig'))
         server.open_external(example)
+    if '--readme' in sys.argv:
+        example = store.root / 'README.md'
+        example.write_text("""# **引継ぎ**
+
+#### 今週
+
+- [x] 集計
+- [ ] 確認
+
+---
+
+|項目|値|
+|---|---|
+|担当|A|
+
+[手順](./docs/guide.md) と ![構成](https://example.invalid/test.png)
+
+<script>window.badImport=true</script>
+
+[外部資料](https://example.invalid/help)
+
+~~~python
+print('test')
+~~~
+
+追記欄
+""", encoding='utf-8')
+        # 1回目は取り消し、同じ文書の2回目は安全な読み込みを選ぶ。
+        server.open_external(example)
+        server.open_external(example)
     worker = threading.Thread(target=server.serve_forever)
     worker.start()
     print(json.dumps({'url': server.origin + '/#' + server.token, 'root': folder}), flush=True)

@@ -139,6 +139,25 @@ export async function saveExternal(api,external,value){
   return result
 }
 
+export function confirmSafeImport(filename,warnings){
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog')
+    dialog.className='settings-dialog file-confirm safe-import'
+    dialog.setAttribute('aria-labelledby','safe-import-title')
+    dialog.innerHTML='<h2 id="safe-import-title">安全に読み込みますか？</h2><p></p><ul></ul>'+
+      '<p>変換できる部分は通常のブロックとして新しいページに開きます。元ファイルは変更しません。</p>'+
+      '<form method="dialog"><button value="cancel">キャンセル</button><button class="primary" value="safe" autofocus>安全に読み込む</button></form>'
+    dialog.querySelector('p').textContent=filename+' の一部はそのまま再現できません。'
+    for(const warning of warnings){
+      const item=document.createElement('li')
+      item.textContent=warning
+      dialog.querySelector('ul').append(item)
+    }
+    dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='safe')}
+    document.body.append(dialog);dialog.showModal()
+  })
+}
+
 export function confirmExternal(filename){
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')

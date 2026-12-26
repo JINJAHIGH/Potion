@@ -36,6 +36,7 @@ try{
  assert.deepEqual(await page.locator('#import-dialog [role=tab]').allTextContents(),['ファイル','ウェブサイト'])
  const choose=async(name,source)=>page.locator('#import-dialog input[type=file]').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(source)})
  await choose('local.HTML','<h1>HTML取込</h1><p>新しい本文</p><img src="https://example.invalid/pixel">')
+ await page.locator('.safe-import [value=safe]').click()
  await page.waitForFunction(()=>document.querySelector('.page-title').textContent==='HTML取込');await saved()
  assert.equal(await page.locator('#import-dialog').count(),0)
  assert.match(await page.locator('.tiptap').innerText(),/新しい本文/);assert.equal(await page.locator('.tiptap img').count(),0)

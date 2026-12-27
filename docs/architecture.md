@@ -1,5 +1,13 @@
 # 構成とデータ保護
 
+## 0.1.37の検索と一時ページ
+
+Ctrl＋KはC#のウィンドウと画面側で受け、検索欄へ移動する。個人ページは読み込み済みの一覧、共有ページは参加中のワークスペースの一覧から名前と階層を検索する。入力が落ち着いてから未展開の共有先を順に取得し、NASの文書本文を横断して読み込まない。最近開いたページには個人ページと外部ファイルの識別子と日時を使う。
+
+一時ページの内容はその画面のメモリ内で保持する。保存、復旧コピー、最近のページ、起動時のタブ復元、他のウィンドウへの移動から除外する。タブや画面の破棄、再読み込みで失われる。ユーザーがコピーしたクリップボードの内容やOSの仮想メモリの消去は保証しない。
+
+通常表示の角は表示倍率に応じたウィンドウ領域で丸め、最大化中は解除する。起動演出はランチャーに限定し、本体は通知領域と編集画面の準備を並行する。サイドバーの開閉には[Animate UIのSidebar](https://animate-ui.com/docs/primitives/base-ui/sidebar)を参考にした動きをローカルのCSSで実装した。
+
 ## 0.1.32の共有保管庫
 
 [Microsoft Loopのワークスペースとページ](https://support.microsoft.com/ja-jp/loop/get-started-with-microsoft-loop)、[Notionの共有と権限](https://www.notion.com/ja/help/sharing-and-permissions)、[履歴と復元](https://www.notion.com/ja/help/duplicate-delete-and-restore-content)を参考にした。PotionではNASでの利用を想定して、同じページの編集者を1人に限定し、履歴を直近10版に設定した。

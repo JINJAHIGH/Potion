@@ -159,8 +159,21 @@ button:not([draggable]):active{transform:scale(.97)}
 .tab-leaving>.fa-icon{margin-right:6px}
 .document-tab[data-insert]::after{content:"";position:absolute;top:2px;bottom:2px;left:-1px;width:3px;background:var(--blue);border-radius:3px;pointer-events:none}
 .document-tab[data-insert=after]::after{left:auto;right:-1px}
-.tab-select{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;text-align:left;padding:5px 8px}
-.tab-state{font-size:10px;color:var(--muted);min-width:9px}.tab-close{font-size:17px;padding:0 6px;color:var(--muted)}
+/* タブ全体を選択面とし、右端の×だけをその内側に重ねる。 */
+.tab-select{width:100%;height:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;text-align:left;padding:0 31px 0 8px;outline-offset:-2px}
+.tab-select:has(+.tab-state:not(:empty)){padding-right:44px}
+.document-tab:hover .tab-select[aria-selected=false]{background:var(--hover)}
+.tab-select[aria-selected=true]:hover{background:transparent}
+#tabs .tab-select:active{transform:none}
+.tab-state{position:absolute;right:31px;width:10px;text-align:center;font-size:10px;color:var(--muted);cursor:pointer}
+.tab-close{
+  position:absolute;right:3px;display:grid;place-items:center;width:24px;height:24px;
+  padding:0;border-radius:6px;font-size:14px;color:var(--fg);opacity:0;pointer-events:none;
+  transition:opacity var(--motion-fast),background-color var(--motion-fast),color var(--motion-fast)
+}
+.tab-select[aria-selected=true]~.tab-close,.document-tab:is(:hover,:focus-within) .tab-close{opacity:1;pointer-events:auto}
+.tab-close:is(:hover,:focus-visible){background:rgba(215,52,68,.12);color:#b4273a}
+body.dark .tab-close:is(:hover,:focus-visible){background:rgba(255,110,125,.16);color:#ff9ca8}
 #new-tab{flex:none;font-size:18px;padding:0 6px}
 #scroll,body:has(#notice:not([hidden])) #scroll{height:auto;min-height:0;flex:1}
 #connection-warning{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 18px;background:#fff2d9;color:#75531b;font-size:13px;line-height:1.6;animation:potion-slide var(--motion-normal) var(--motion-ease)}
@@ -293,7 +306,6 @@ body.no-motion .settings-tabs:before,body.no-motion .settings-tabs button{transi
 .password-dialog input{display:block;width:100%;padding:10px;margin:12px 0;background:var(--bg);border:1px solid var(--line)}.color-dialog button svg{width:30px;height:30px}
 .diagram-shape-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.diagram-shape-button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.diagram-shape-button small{font-size:10px}.diagram-wires{z-index:1}.diagram-node{z-index:2}
 @media print{html,body{position:static;height:auto;overflow:visible;background:white!important;color:black!important}#workspace,#main-pane{display:block;height:auto;overflow:visible}#sidebar,#tab-bar,header,#notice,#handles,#bubble,#menu,#table-tools,#page-loading,#end-space,#page-options,.code-actions,.image-actions,.resize-handle,dialog{display:none!important}#scroll{height:auto!important;overflow:visible;border:0}#paper,#paper.wide{max-width:none;margin:0;padding:0 12mm}#updated-at{display:none}.tiptap{color:black}.tiptap .page-title{margin-bottom:24px}.image-block,.code-block,tr{break-inside:avoid}.image-caption{color:#444}a{color:inherit}*{print-color-adjust:exact}}
-.document-tab .tab-close{opacity:0;pointer-events:none;transition:opacity .15s}.document-tab:hover .tab-close,.document-tab:focus-within .tab-close{opacity:1;pointer-events:auto}
 .section-label{padding-top:8px;padding-bottom:2px}.brand-name #version{display:block;font-size:11px;color:var(--muted);margin:0}.auto-save{display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap;margin-left:12px;color:var(--muted)}
 .tiptap .code-block{border:1px solid color-mix(in srgb,var(--fg) 22%,var(--bg));border-radius:7px}
 .tiptap .code-block:focus-within{border-color:var(--blue)}

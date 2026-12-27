@@ -46,7 +46,10 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
     button.setAttribute('role','tab');button.setAttribute('aria-controls','paper')
     button.onclick=()=>select(id)
     const state=document.createElement('span');state.className='tab-state'
+    state.onclick=button.onclick
     const exit=document.createElement('button');exit.className='tab-close';exit.append(icon('close'))
+    // ×を押したまま動かしても、親タブのドラッグや本文からのフォーカス移動を始めない。
+    exit.onmousedown=event=>{if(event.button===0)event.preventDefault()}
     exit.onclick=()=>close(id)
     item.onauxclick=event=>{if(event.button===1){event.preventDefault();close(id)}}
     if(tab.external)item.classList.add('external-tab')

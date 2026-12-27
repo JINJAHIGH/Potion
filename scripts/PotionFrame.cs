@@ -1,6 +1,7 @@
 // WebView2 を収める自前のウィンドウ。Edge 本体や他の画面の枠には触れない。
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -80,6 +81,25 @@ internal class PotionFrame : Form
             if (value != 0) dpi = (int)value;
         }
         catch (EntryPointNotFoundException) { }
+        UpdateCorners();
+    }
+
+    // 非クライアント領域を増やさず、WebView2を含むウィンドウ全体を切り抜く。
+    void UpdateCorners()
+    {
+        if (!IsHandleCreated || IsDisposed || WindowState == FormWindowState.Minimized) return;
+        if (Maximized) { Region = null; return; }
+        int w = Width, h = Height, d = Math.Min(Pixels(20), Math.Min(w, h));
+        if (d < 2) return;
+        using (var path = new GraphicsPath())
+        {
+            path.AddArc(0, 0, d, d, 180, 90);
+            path.AddArc(w - d, 0, d, d, 270, 90);
+            path.AddArc(w - d, h - d, d, d, 0, 90);
+            path.AddArc(0, h - d, d, d, 90, 90);
+            path.CloseFigure();
+            Region = new Region(path);
+        }
     }
 
     Rectangle Fit(Rectangle bounds, Rectangle work)
@@ -101,6 +121,7 @@ internal class PotionFrame : Form
     {
         if (WindowState != FormWindowState.Minimized) restoreMaximized = Maximized;
         base.OnResize(e);
+        UpdateCorners();
     }
 
     protected override void OnResizeEnd(EventArgs e)
@@ -148,6 +169,7 @@ internal class PotionFrame : Form
             {
                 Rect r = (Rect)Marshal.PtrToStructure(m.LParam, typeof(Rect));
                 Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                UpdateCorners();
             }
             m.Result = IntPtr.Zero;
             return;

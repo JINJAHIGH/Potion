@@ -94,6 +94,14 @@ class ExitTests(unittest.TestCase):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_retired_intro_is_ignored_only_for_legacy_boolean_settings(self):
+        self.assertNotIn('起動アニメーション', DEFAULTS)
+        for old in (True,False):
+            self.assertEqual(parse_config(f'起動アニメーション = {old!r}\n通知領域に常駐 = True'),
+                             {'通知領域に常駐': True})
+        with self.assertRaises(ValueError):
+            parse_config('起動アニメーション = "false"')
+
     def test_literal_config_rejects_execution_unknown_keys_and_bad_types(self):
         self.assertEqual(parse_config(config_text(DEFAULTS)), DEFAULTS)
         for source in ['import os', '通知領域に常駐 = 1', '保存先フォルダ = "relative"',
@@ -122,4 +130,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn('VBA2SRC_READY_EVENT',text)
         self.assertNotIn('DrawString("VBA2SRC',text)
         self.assertIn('DrawString("Potion',text)
+        self.assertIn('[PotionLauncher]::Launch(',text)
+        self.assertIn('POTION_READY_EVENT',text)
+        self.assertNotIn('NotifyIcon',text)
+        self.assertIn(',$true)',launcher_text(preview=True))
+        native = Path(__file__).resolve().parents[1] / 'potion/native'
+        self.assertNotIn('Intro', (native / 'PotionShell.cs').read_text(encoding='utf-8-sig'))
+        self.assertNotIn('POTION_ANIMATION', (native / 'shell.ps1').read_text(encoding='utf-8-sig'))
         self.assertIn('100%%', launcher_text(Path(tempfile.gettempdir())/'100%/Potion.exe'))

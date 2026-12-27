@@ -5,5 +5,5 @@ $ErrorActionPreference = 'Stop'
 try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PotionShell.cs'))) -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Core
-    [PotionShell]::Resident([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../web/favicon.ico')), [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../web/potion.png')), $env:POTION_SHOW_EVENT, ($env:POTION_ANIMATION -eq '1'))
+    [PotionShell]::Resident([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../web/favicon.ico')), $env:POTION_SHOW_EVENT)
 } catch { [Console]::Error.WriteLine('notification helper failed'); exit 1 }

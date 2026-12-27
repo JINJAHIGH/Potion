@@ -45,6 +45,16 @@ internal static class TestPotionWindow
         int offset = window.View.PointToScreen(Point.Empty).Y - window.Bounds.Top;
         Console.WriteLine("FRAME {0} top={1} size={2}x{3}", step, offset, window.Width, window.Height);
         Check(offset == 0 && window.View.Size == window.ClientSize);
+        var shape = window.Region;
+        if (maximized) Check(shape == null);
+        else
+        {
+            int right = window.Width - 1, bottom = window.Height - 1;
+            Check(shape != null && !shape.IsVisible(0, 0) && !shape.IsVisible(right, 0) &&
+                !shape.IsVisible(0, bottom) && !shape.IsVisible(right, bottom));
+            Check(shape.IsVisible(right / 2, 0) && shape.IsVisible(right, bottom / 2) &&
+                shape.IsVisible(right / 2, bottom) && shape.IsVisible(0, bottom / 2));
+        }
     }
 
     static async Task Click(PotionWindow window, string id)
@@ -68,15 +78,15 @@ internal static class TestPotionWindow
         await Wait(window, "document.getElementById('status').textContent==='未保存の変更'");
     }
 
-    static void CloseTab(PotionWindow window)
+    static void Shortcut(PotionWindow window, Keys letter)
     {
         // WinFormsのキーイベントだけを模擬する。OSの物理キー入力は対象外。
         var down = typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
         var up = typeof(Control).GetMethod("OnKeyUp", BindingFlags.Instance | BindingFlags.NonPublic);
-        var key = new KeyEventArgs(Keys.Control | Keys.W);
+        var key = new KeyEventArgs(Keys.Control | letter);
         down.Invoke(window.View, new object[] { key });
         Check(key.Handled && key.SuppressKeyPress);
-        up.Invoke(window.View, new object[] { new KeyEventArgs(Keys.Control | Keys.W) });
+        up.Invoke(window.View, new object[] { new KeyEventArgs(Keys.Control | letter) });
     }
 
     static async Task Close(PotionWindow window)
@@ -187,6 +197,12 @@ internal static class TestPotionWindow
             await Frame(window, false);
             Check(window.Bounds == original);
         }
+        Console.WriteLine("PASS rounded corners on restore and square corners on maximize");
+        step = "Ctrl+K";
+        Shortcut(window, Keys.K);
+        await Wait(window, "document.querySelector('#page-search[open]') && document.activeElement.id==='search'");
+        await window.View.CoreWebView2.ExecuteScriptAsync("document.getElementById('page-search').close()");
+        Console.WriteLine("PASS native Ctrl+K opens page search");
         // 未入力のタブは切替時に破棄されるため、最初のタブにも文章を入れる。
         step = "initial-edit";
         await Edit(window, 0);
@@ -196,7 +212,7 @@ internal static class TestPotionWindow
         step = "edit-tab";
         await Edit(window, 2);
         step = "Ctrl+W";
-        CloseTab(window);
+        Shortcut(window, Keys.W);
         await Wait(window, "document.querySelectorAll('.document-tab').length===1 && " +
             "document.querySelector('#editor').textContent.includes('本文0')");
         Console.WriteLine("PASS native Ctrl+W event");

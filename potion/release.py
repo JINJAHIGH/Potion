@@ -12,13 +12,13 @@ from . import __version__
 from .config import load_config
 from .filesystem import inspect_path, ensure_directories
 
-NATIVE = Path(__file__).parent / 'native'
+LAUNCHER_SOURCE = Path(__file__).parent.parent / 'scripts' / 'PotionLauncher.cs'
 LAUNCHER = 'Potion_START.cmd'
 NOTICE = 'Potion_START.NOTICE.txt'
 
 
 def launcher_text(target=None, preview=False):
-    source = (NATIVE / 'PotionShell.cs').read_text(encoding='utf-8-sig')
+    source = LAUNCHER_SOURCE.read_text(encoding='utf-8-sig')
     png = base64.b64encode((Path(__file__).parent / 'web/potion.png').read_bytes()).decode('ascii')
     # CMD自身を読む方式はVBA2SRCと同じ。パスはコマンドに埋め込まず環境変数で渡す。
     value = str(target).replace('%', '%%') if target else '%~dp0Potion.exe'
@@ -33,7 +33,7 @@ def launcher_text(target=None, preview=False):
             'if errorlevel 1 pause\nexit /b %errorlevel%\n# POTION-SCRIPT\n'
             "$ErrorActionPreference='Stop'\nAdd-Type -AssemblyName System.Windows.Forms,System.Drawing\n"
             "Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Core -TypeDefinition @'\n" + source + "\n'@\n"
-            f"[PotionShell]::Launch($env:POTION_TARGET,[Convert]::FromBase64String('{png}'),${str(preview).lower()})\n").replace('\n','\r\n')
+            f"[PotionLauncher]::Launch($env:POTION_TARGET,[Convert]::FromBase64String('{png}'),${str(preview).lower()})\n").replace('\n','\r\n')
 
 
 def atomic_write(path, data):

@@ -153,7 +153,7 @@ internal sealed class PotionWindow : PotionFrame
     private readonly WindowSession session;
     internal readonly WebView2 View = new WebView2();
     internal readonly bool Popup;
-    private bool loaded, finished, held;
+    private bool loaded, finished, held, searchHeld;
 
     internal PotionWindow(WindowSession owner, bool popup)
     {
@@ -168,13 +168,24 @@ internal sealed class PotionWindow : PotionFrame
         Activated += delegate { State(); };
         View.KeyDown += delegate(object sender, KeyEventArgs e)
         {
+            if (e.KeyData == (Keys.Control | Keys.K))
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                if (!searchHeld) Post("{\"type\":\"search-page\"}");
+                searchHeld = true;
+                return;
+            }
             if (!e.Control || e.Shift || e.KeyCode != Keys.W) return;
             e.Handled = e.SuppressKeyPress = true;
             if (!held) Post("{\"type\":\"close-tab\"}");
             held = true;
         };
-        View.KeyUp += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.W) held = false; };
-        Deactivate += delegate { held = false; };
+        View.KeyUp += delegate(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.W) held = false;
+            if (e.KeyCode == Keys.K) searchHeld = false;
+        };
+        Deactivate += delegate { held = searchHeld = false; };
     }
 
     internal async Task Initialize()

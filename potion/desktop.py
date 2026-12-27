@@ -41,27 +41,26 @@ def notify_ready():
 
 
 class Desktop:
-    def __init__(self, root, animation):
+    def __init__(self, root):
         self.events = queue.Queue()
         executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         self.process = subprocess.Popen(
             [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-File", str(Path(__file__).parent / "native/shell.ps1")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
-            env={**os.environ, "POTION_SHOW_EVENT": show_event(root), "POTION_VERSION": __version__,
-                 "POTION_ANIMATION": "1" if animation else "0"})
+            env={**os.environ, "POTION_SHOW_EVENT": show_event(root), "POTION_VERSION": __version__})
         def read():
             for line in self.process.stdout:
                 self.events.put(line.rstrip("\r\n"))
             self.events.put("failed")
         self.reader = threading.Thread(target=read, daemon=True)
         self.reader.start()
+
+    def wait_ready(self):
         try:
             if self.events.get(timeout=30) != "ready":
-                self.close()
                 raise ValueError("通知領域を開始できません。PowerShellと.NET Frameworkの利用可否をご確認ください。")
         except queue.Empty as exc:
-            self.close()
             raise ValueError("通知領域の起動を確認できませんでした。") from exc
 
     def send(self, command):

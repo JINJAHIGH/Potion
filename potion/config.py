@@ -9,7 +9,7 @@ from .filesystem import inspect_path
 
 ROOT = Path(__file__).absolute().parents[1]
 DEFAULTS = {"保管庫フォルダ": "","保存先フォルダ": "", "共有保管庫フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
-            "ログ先フォルダ": "", "更新者名": "", "通知領域に常駐": True, "起動アニメーション": True, "更新確認間隔秒": 3600}
+            "ログ先フォルダ": "", "更新者名": "", "通知領域に常駐": True, "更新確認間隔秒": 3600}
 
 
 def user_root():
@@ -32,6 +32,8 @@ def load_runtime_config():
 
 def parse_config(text):
     values = {}
+    # 旧版の実設定は引き続き読み取れるよう、廃止項目も型検査した後で除外する。
+    known = {**DEFAULTS, "起動アニメーション": True}
     try:
         for node in ast.parse(text).body:
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
@@ -39,10 +41,10 @@ def parse_config(text):
             if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
                 raise ValueError()
             name = node.targets[0].id
-            if name not in DEFAULTS or name in values:
+            if name not in known or name in values:
                 raise ValueError()
             value = ast.literal_eval(node.value)
-            if type(value) is not type(DEFAULTS[name]):
+            if type(value) is not type(known[name]):
                 raise ValueError()
             if name.endswith("フォルダ") and value:
                 if not Path(value).is_absolute() or any(ord(c) < 32 or c == '"' for c in value):
@@ -53,6 +55,7 @@ def parse_config(text):
             values[name] = value
     except (SyntaxError, ValueError, TypeError) as exc:
         raise ValueError("既定設定を読み取れません。設定名・型・絶対パスを確認してください。") from exc
+    values.pop("起動アニメーション", None)
     return values
 
 

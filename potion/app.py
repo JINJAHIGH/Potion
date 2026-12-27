@@ -232,8 +232,8 @@ def main():
             updates_worker.start()
         url = server.origin + "/#" + server.token
         if config['通知領域に常駐'] and startup_preferences['closeToTray'] and not args.no_tray:
-            desktop = Desktop(root, config['起動アニメーション'] and startup_preferences['launchAnimation'] and not os.environ.get('POTION_READY_EVENT'))
-            refresh_explorer(desktop)
+            # 通知領域のPowerShellの準備中にも、WebView2の初期化を進める。
+            desktop = Desktop(root)
         initial = server.origin + "/?open=1#" + server.token if args.file else url
         try:
             host = open_host(initial, bool(args.data_dir))
@@ -241,9 +241,22 @@ def main():
             log.warning("WebView2 unavailable; using Edge")
         if host:
             log.info("native window ready")
-            if desktop:
-                desktop.send("native")
-        else:
+        if desktop:
+            # Edgeの代替起動時は、既存ウィンドウの列挙が終わるまで起動を待つ。
+            try:
+                desktop.wait_ready()
+            except ValueError:
+                if not host:
+                    raise
+                # 表示済みの画面を突然閉じず、この起動だけ常駐を無効にする。
+                log.warning("notification helper unavailable; continuing without tray")
+                desktop.close()
+                desktop = None
+            else:
+                if host:
+                    desktop.send("native")
+                refresh_explorer(desktop)
+        if not host:
             edge = find_edge()
             try:
                 server.window_bars = WindowBars(edge)

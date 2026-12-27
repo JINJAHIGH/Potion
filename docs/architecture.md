@@ -4,6 +4,14 @@
 
 `potion.py → potion/app.py → potion/server.py → potion/storage.py` が起動・通信・保存を担当する。ブラウザの `editor.js` はTiptapの文書編集だけ、`app.js` はページ管理と通信を担当する。Qt/QWebChannel、WebView2、SQL設定への依存はない。
 
+### アプリ画面のタブバー
+
+Edgeのアプリモードでのみ、`window-bar.js` が認可付きの `/api/window` を使って画面を登録する。`potion/window_bar.py` は一時的な照合用タイトルとEdgeの実行パス、ウィンドウクラス、描画領域を確認する。候補が一つに絞れない場合や既存の表示領域が設定されている場合は標準枠を残す。登録後の操作はクライアントごとのウィンドウ属性で照合し、ブラウザから任意のウィンドウ番号やWindowsメッセージを指定することはできない。
+
+Edgeが描画するタイトル部分だけをWindowsの表示領域から外す。最大化は本文領域をモニターの作業領域に合わせ、復元用に直前の位置とサイズを保持する。閉じる操作はその画面の通常の閉鎖要求として扱い、未保存の確認と下書き保護を通す。画面の離脱時とサーバー終了時に登録と表示領域の指定を解除する。
+
+### ファイル操作
+
 Windows環境でのファイル確認を統一するため、`potion/filesystem.py` へ存在・種類・サイズ・一覧・reparse point判定を集約した。Windows標準PowerShellの `Test-Path -LiteralPath` / `Get-Item` / `Get-ChildItem` で実行する。日本語・空白・角括弧・引用符・ドル記号を含むパスも、JSON環境変数からデータとして渡し、コマンドに展開しない。非表示・非対話・NoProfile、15秒の上限。ExecutionPolicy変更やBypassは付けない。失敗を不存在へ読み替えない。
 
 一覧取得はまとめて行い、その結果のメタデータを読込に使う。静的資材は存在判定を先に置かず直接読む。文書の書込み・同期・置換はPythonのまま。ログの世代判定もPowerShellを使い、Pythonで存在確認するRotatingFileHandlerには依存しない。

@@ -112,7 +112,7 @@ def main():
    driver.find_element(By.CSS_SELECTOR,'.color-dialog [aria-label="緑"]').click()
    wait.until(lambda d:'#4a996b' in str(server.tree.read(store.list())))
    print('次の検証へ',flush=True)
-   # ホバーで開かず、余白ダブルクリックで固定する。
+   # 手で閉じた直後は再展開しない。余白のダブルクリックで固定する。
    driver.find_element(By.ID,'sidebar-pin').click()
    ActionChains(driver).move_to_element(driver.find_element(By.CSS_SELECTOR,'.brand img')).perform()
    assert 'sidebar-collapsed' in driver.find_element(By.ID,'workspace').get_attribute('class')

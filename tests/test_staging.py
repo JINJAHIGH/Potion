@@ -35,12 +35,17 @@ class StagingTests(unittest.TestCase):
                  patch.object(build, 'ensure_directories', side_effect=lambda paths: [p.mkdir(parents=True, exist_ok=True) for p in paths]), \
                  patch.object(build, 'list_files', return_value=[]), \
                  patch.object(build, 'write_launcher', side_effect=launcher), \
+                 patch.object(build, 'build_webview', return_value=root/'build/defaults/window') as window, \
                  patch.object(build, 'verify_runtime_sources'), \
                  patch.object(build, 'verify_sources') as verify_sources, \
-                 patch.object(build.subprocess, 'run', return_value=SimpleNamespace(stdout='Potion 0.1.2\n')), \
+                 patch.object(build.subprocess, 'run', return_value=SimpleNamespace(stdout='Potion 0.1.2\n')) as run, \
                  patch.object(sys, 'argv', ['build', '--stage-only']):
                 build.main()
                 verify_sources.assert_called_once_with(root)
+                window.assert_called_once_with(root)
+                command = next(call.args[0] for call in run.call_args_list if 'PyInstaller' in call.args[0])
+                bundled = {arg for arg in command if arg.endswith(':window')}
+                self.assertEqual(bundled, {str(window.return_value/name) + ':window' for name in build.WINDOW_FILES})
             self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
             self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.1\n')
             self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')

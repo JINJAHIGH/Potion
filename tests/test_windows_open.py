@@ -73,6 +73,7 @@ class OpenFileTests(unittest.TestCase):
                 patch("potion.app.setup_log", return_value=logging.NullHandler()), \
                 patch("potion.app.load_runtime_config", return_value=DEFAULTS), \
                 patch("potion.app.Store"), patch("potion.app.Server") as server, \
+                patch("potion.app.open_host", return_value=None), \
                 patch("potion.app.find_edge", return_value="edge"), \
                 patch("potion.app.launch_edge") as launch, \
                 patch("potion.app.Desktop") as desktop, \

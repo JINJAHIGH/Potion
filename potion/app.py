@@ -14,6 +14,7 @@ from . import explorer
 from .file_requests import FileRequests, link_code
 from .server import Server
 from .window_bar import WindowBars
+from .window_host import open_host
 from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
 from .config import load_runtime_config, user_root
@@ -146,11 +147,12 @@ def main():
     worker = None
     handler = None
     desktop = None
+    host = None
     requests = None
     updates_stop = threading.Event()
     updates_worker = None
     def cleanup():
-        nonlocal server, store, desktop, requests
+        nonlocal server, store, desktop, requests, host
         if requests:
             requests.close()
             requests = None
@@ -160,6 +162,9 @@ def main():
         if desktop:
             desktop.close()
             desktop = None
+        if host:
+            host.close()
+            host = None
         if server:
             if worker:
                 server.shutdown()
@@ -200,15 +205,10 @@ def main():
                 return 0
             raise
         requests.start()
-        edge = find_edge()
         # --data-dir による隔離起動では実際の共有先を使わない。
         shared_root = root / '共有保管庫' if args.data_dir else config['共有保管庫フォルダ'] or None
         server = Server(store, local=user_root(), shared_root=shared_root)
         server.allow_registration = not args.data_dir
-        try:
-            server.window_bars = WindowBars(edge)
-        except (AttributeError, OSError):
-            log.info('using standard window controls')
         if args.file:
             server.open_external(args.file if args.open_link else args.file.absolute())
         try: startup_preferences = server.preferences.read()
@@ -234,7 +234,29 @@ def main():
         if config['通知領域に常駐'] and startup_preferences['closeToTray'] and not args.no_tray:
             desktop = Desktop(root, config['起動アニメーション'] and startup_preferences['launchAnimation'] and not os.environ.get('POTION_READY_EVENT'))
             refresh_explorer(desktop)
-        launch_edge(edge, server.origin + "/?open=1#" + server.token if args.file else url)
+        initial = server.origin + "/?open=1#" + server.token if args.file else url
+        try:
+            host = open_host(initial, bool(args.data_dir))
+        except OSError:
+            log.warning("WebView2 unavailable; using Edge")
+        if host:
+            log.info("native window ready")
+            if desktop:
+                desktop.send("native")
+        else:
+            edge = find_edge()
+            try:
+                server.window_bars = WindowBars(edge)
+            except (AttributeError, OSError):
+                log.info('using standard window controls')
+            launch_edge(edge, initial)
+
+        def display(action):
+            if host:
+                host.send(action)
+            else:
+                launch_edge(edge, url)
+
         log.info("started version=%s port=%s", __version__, server.server_port)
         stop = threading.Event()
         connected = False
@@ -247,7 +269,16 @@ def main():
                 files = []
             if server.life.clients and not connected:
                 connected = True
+                log.info("editor connected")
                 notify_ready()
+            if host:
+                state = host.poll()
+                if state == "failed":
+                    raise ValueError("アプリ画面が終了しました。Potionを開き直してください。")
+                if state == "open-failed":
+                    log.warning("could not open a new window")
+                    if desktop:
+                        desktop.send("file-error")
             if desktop:
                 # 再表示した画面も通知領域から識別できるように、従来の約250ms周期で通知する。
                 if server.life.clients:
@@ -255,8 +286,8 @@ def main():
                         desktop.send('ready')
                     ready_wait = (ready_wait + 1) % 5
                 event = desktop.poll()
-                if event == 'open':
-                    launch_edge(edge, url)
+                if event in ('show', 'open'):
+                    display(event)
                 elif event == 'restart':
                     if server.life.request_exit(restart=True):
                         desktop.send('restarting')
@@ -276,7 +307,7 @@ def main():
                     # 通知領域を失ったまま無期限に常駐させない。保存済みになるまで画面を残す。
                     log.warning('notification helper stopped')
                     server.life.request_exit()
-                    launch_edge(edge, url)
+                    display('show')
                 elif event:
                     tray_action(event, desktop, store.root, log_root)
                 if server.life.exit_cancelled:
@@ -291,13 +322,15 @@ def main():
                             desktop.send("file-error")
                         else:
                             ctypes.windll.user32.MessageBoxW(None, "ファイルを開けませんでした。形式と保存先を確認してください。", "Potion", 0x30)
-                if desktop and connected:
+                if host:
+                    display('show')
+                elif desktop and connected:
                     desktop.send("show")
                 elif connected:
                     with server.life.lock:
                         active = any(not closed for _, closed in server.life.clients.values())
                     if not active:
-                        launch_edge(edge, url)
+                        display('open')
             if server.life.can_exit():
                 if server.life.restart:
                     # 常駐の表示イベントと保管庫ロックを解放してから次の本体を起動する。
@@ -306,7 +339,7 @@ def main():
                 break
             if server.life.expired() and (not desktop or not connected):
                 if not server.life.clients:
-                    raise ValueError("Edgeから接続を確認できませんでした。管理ポリシーやローカル接続の許可を管理担当者にご確認ください。")
+                    raise ValueError("画面から接続を確認できませんでした。WebView2またはEdgeとローカル接続の許可をご確認ください。")
                 break
         log.info("server stopped")
         return 0

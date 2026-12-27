@@ -1,5 +1,5 @@
 import {tabWindows} from './tab-windows.js'
-import {initWindowBar} from './window-bar.js'
+import {initWindowBar,nativeHost} from './window-bar.js'
 import {createTabStrip} from './tab-strip.js'
 import {diagramPending,ownsDiagram,focusDiagram} from './diagram-window.js'
 import './editor.js'
@@ -466,7 +466,7 @@ async function closeTab(id,transferred=false) {
     if(!tabs.size){
       for(const pending of [...closingTabs.values()])await autosave.flush(pending)
       await deleteTail;await mutationTail;await creationTail;await tree.settled();await flushPreferences()
-      if(!tabs.size&&!hasUnsaved()){window.close();notice('タブを移動しました。このウィンドウは閉じられます。')}
+      if(!tabs.size&&!hasUnsaved()){await closeScreen();notice('タブを移動しました。このウィンドウは閉じられます。')}
     }
     return
   }
@@ -689,13 +689,20 @@ byId('tabs').addEventListener('keydown',event=>{
     navigate(()=>{activate(keys[next]);byId('tab-'+keys[next])?.focus()})
   }
 })
-// Edgeのアプリ画面で、従来のCtrl+Alt+WとCtrl+Wをタブの×と同じ処理に通す。
+// ネイティブ側で受け取ったキーには isComposing が付かないため、変換中は両方の経路を止める。
+let composing=false
+window.addEventListener('compositionstart',()=>{composing=true},true)
+window.addEventListener('compositionend',()=>{composing=false},true)
+window.addEventListener('blur',()=>{composing=false})
+function closeCurrentTab(){
+  if(current&&!composing&&!document.querySelector('dialog[open]'))requestClose(current)
+}
+// 従来のCtrl+Alt+WとCtrl+Wをタブの×と同じ処理に通す。
 window.addEventListener('keydown',event=>{
   if(!event.ctrlKey||event.metaKey||event.shiftKey||event.key.toLowerCase()!=='w')return
   event.preventDefault()
   event.stopPropagation()
-  if(!current||event.repeat||event.isComposing||event.keyCode===229||document.querySelector('dialog[open]'))return
-  requestClose(current)
+  if(!event.repeat&&!event.isComposing&&event.keyCode!==229)closeCurrentTab()
 },true)
 document.addEventListener('keydown',event=>{
   if(closing||event.target.closest?.('dialog[open]')||event.isComposing||window.noteEditor.view.composing)return
@@ -768,7 +775,7 @@ function closeWithoutSaving(){
   byId('connection-warning').hidden=true
   byId('workspace').inert=true
   notice('このウィンドウを閉じてください。')
-  window.close()
+  closeScreen()
 }
 async function forceAction(button){
   checkForce()
@@ -797,6 +804,7 @@ for(const button of forceDialog.querySelectorAll('[data-force]'))button.onclick=
 })
 addEventListener('beforeunload',event=>{if(!discardWindow&&hasUnsaved()){event.preventDefault();event.returnValue=''}})
 addEventListener('pagehide',()=>{
+  if(nativeHost&&!active)return
   active=false
   const body={token,client,drafts:[]};let size=0
   for(const tab of [...tabs.values(),...closingTabs.values()])if(!discardWindow&&!tab.loading&&!tab.discarded&&autosave.dirty(tab)){
@@ -844,6 +852,45 @@ async function watchIncoming(){
   }catch{delay=3000}
   if(active)setTimeout(watchIncoming,delay)
 }
+// ネイティブの×・Alt+F4でも、画面を破棄する前に保存と共有ロックの解放を確認する。
+async function closeScreen(){
+  if(!nativeHost){window.close();return}
+  active=false
+  if(!exitRequest){
+    try{await api('leave',{token,drafts:[]})}
+    catch(error){if(!discardWindow){active=true;throw error}}
+  }
+  nativeHost.postMessage('closed')
+}
+async function finishWindow(request,force){
+  if(diagramPending()){focusDiagram();throw Error('図の編集を閉じてから終了してください。')}
+  if(fileBusy||importBusy||windows?.busy||sharingBusy()||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
+  closing=true;await navigation;window.noteEditor.setEditable(false,false)
+  if(force){
+    if(closingTabs.size||[...tabs.values()].some(t=>t.pending||t.loading||t.change!==request.changes.get(t)))
+      throw Error('確認後に編集や保存状態が変わりました。もう一度操作してください。')
+    for(const tab of tabs.values())clearTimeout(tab.timer)
+  }else for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading){
+    if(tab.external){
+      if(!await finishExternal(tab))throw Error('終了をキャンセルしました。')
+    }else await autosave.flush(tab)
+  }
+  await deleteTail;await mutationTail;await creationTail;await tree.settled()
+  if(force)await flushPreferences().catch(()=>{})
+  else await flushPreferences()
+}
+function resumeWindow(error){
+  const state=tabs.get(current)?.shared
+  closing=false;window.noteEditor.setEditable(!state||state.editing&&!state.releasing,false);exitRequest=null
+  for(const tab of tabs.values())autosave.schedule(tab)
+  report(error)
+}
+if(nativeHost)nativeHost.addEventListener('message',async({data})=>{
+  if(data?.type!=='request-close'||closing||!active||exitRequest||document.querySelector('dialog[open]'))return
+  if(restoring||!current){if(!hasUnsaved())await closeScreen().catch(report);return}
+  try{await finishWindow(null,false);await closeScreen()}
+  catch(error){resumeWindow(error)}
+})
 async function heartbeat() {
   if(!active||heartbeatBusy)return
   heartbeatBusy=true
@@ -865,39 +912,22 @@ async function heartbeat() {
     if(result.external&&!result.exit&&canOpenIncoming()){
       openExternal().catch(report)
     }
-    if(result.exit && exitRequest!==result.exit){
+    if(result.exit && !closing && exitRequest!==result.exit){
       exitRequest=result.exit
       try {
         const request=await forceRequest
         forceRequest=null
         const force=request?.exit===result.exit
-        if(diagramPending()){focusDiagram();throw Error('図の編集を閉じてから終了してください。')}
-        if(fileBusy||importBusy||windows?.busy||sharingBusy()||window.noteEditor.view.composing)throw Error('入力や取込を終えてから終了してください。')
-        closing=true;await navigation;window.noteEditor.setEditable(false,false)
-        if(force){
-          if(closingTabs.size||[...tabs.values()].some(t=>t.pending||t.loading||t.change!==request.changes.get(t)))
-            throw Error('確認後に編集や保存状態が変わりました。もう一度操作してください。')
-          for(const tab of tabs.values())clearTimeout(tab.timer)
-        }else for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading){
-          if(tab.external){
-            if(!await finishExternal(tab))throw Error('終了をキャンセルしました。')
-          }else await autosave.flush(tab)
-        }
-        await deleteTail;await mutationTail;await creationTail;await tree.settled()
-        if(force)await flushPreferences().catch(()=>{})
-        else await flushPreferences()
+        await finishWindow(request,force)
         await api('exit-ready',{request:exitRequest})
         if(force){closeWithoutSaving();return}
         for(const tab of tabs.values())if(tab.external&&autosave.dirty(tab)){tab.discarded=true;tab.committed=tab.change}
         const status=result.restart?'再起動を待っています':'終了しました'
         byId('status').textContent=status;notice(status+'。このウィンドウは閉じてかまいません。')
-        active=false;window.close()
+        active=false;await closeScreen()
       } catch(error){
         await api('exit-ready',{request:exitRequest,cancel:true}).catch(()=>{})
-        const state=tabs.get(current)?.shared
-        closing=false;window.noteEditor.setEditable(!state||state.editing&&!state.releasing,false);exitRequest=null
-        for(const tab of tabs.values())autosave.schedule(tab)
-        report(error)
+        resumeWindow(error)
       }
     }
   } catch(error){report(error)}
@@ -988,5 +1018,5 @@ async function start(){
   }
   api('recoveries').then(renderRecoveries).catch(report)
 }
-initWindowBar(api,flushPreferences,report)
+initWindowBar(api,flushPreferences,report,closeCurrentTab)
 start().catch(error=>{byId('status').textContent='開けません';report(error)})

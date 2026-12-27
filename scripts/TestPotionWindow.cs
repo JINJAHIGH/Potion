@@ -1,0 +1,241 @@
+// テスト専用Main。配布用ホストには含めない。表示中の他アプリへは入力を送らない。
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+internal static class TestPotionWindow
+{
+    static string step = "startup";
+    static int result = 1;
+
+    static void Check(bool success)
+    {
+        if (!success) throw new InvalidOperationException();
+    }
+
+    static async Task Wait(PotionWindow window, string condition)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.ElapsedMilliseconds < 20000)
+        {
+            if (await window.View.CoreWebView2.ExecuteScriptAsync("!!(" + condition + ")") == "true") return;
+            await Task.Delay(60);
+        }
+        throw new TimeoutException();
+    }
+
+    static async Task Ready(PotionWindow window)
+    {
+        await Wait(window, @"window===top && location.hostname==='127.0.0.1' && window.chrome?.webview &&
+            window.noteEditor?.isEditable &&
+            document.querySelector('#status')?.textContent.match(/^(未入力|保存済み)$/) &&
+            document.querySelector('#tab-bar.integrated') && !document.querySelector('#window-controls').hidden");
+    }
+
+    static async Task Frame(PotionWindow window, bool maximized)
+    {
+        await Wait(window, @"document.querySelector('#tab-bar').getBoundingClientRect().top===0 &&
+            document.querySelector('#window-controls').classList.contains('maximized')===" +
+            (maximized ? "true" : "false"));
+        Check(window.Visible && window.Enabled && window.View.Enabled && window.Maximized == maximized);
+        int offset = window.View.PointToScreen(Point.Empty).Y - window.Bounds.Top;
+        Console.WriteLine("FRAME {0} top={1} size={2}x{3}", step, offset, window.Width, window.Height);
+        Check(offset == 0 && window.View.Size == window.ClientSize);
+    }
+
+    static async Task Click(PotionWindow window, string id)
+    {
+        // 実際に前面へ描画されたボタンの中央がクリック範囲に含まれることも調べる。
+        var script = @"(()=>{const b=document.getElementById('" + id + @"'),r=b.getBoundingClientRect();
+            if(!b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)) || b.disabled)return false;
+            b.click();return true})()";
+        Check(await window.View.CoreWebView2.ExecuteScriptAsync(script) == "true");
+    }
+
+    static async Task Edit(PotionWindow window, int number)
+    {
+        string script = @"(()=>{const n=" + number + @";
+            const auto=document.getElementById('auto-save');
+            if(auto.checked)auto.click();
+            return noteEditor.commands.setContent({type:'doc',content:[
+                {type:'pageTitle',content:[{type:'text',text:'試験'+n}]},
+                {type:'paragraph',content:[{type:'text',text:'本文'+n}]}]})})()";
+        Check(await window.View.CoreWebView2.ExecuteScriptAsync(script) == "true");
+        await Wait(window, "document.getElementById('status').textContent==='未保存の変更'");
+    }
+
+    static void CloseTab(PotionWindow window)
+    {
+        // WinFormsのキーイベントだけを模擬する。OSの物理キー入力は対象外。
+        var down = typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+        var up = typeof(Control).GetMethod("OnKeyUp", BindingFlags.Instance | BindingFlags.NonPublic);
+        var key = new KeyEventArgs(Keys.Control | Keys.W);
+        down.Invoke(window.View, new object[] { key });
+        Check(key.Handled && key.SuppressKeyPress);
+        up.Invoke(window.View, new object[] { new KeyEventArgs(Keys.Control | Keys.W) });
+    }
+
+    static async Task Close(PotionWindow window)
+    {
+        await Click(window, "window-close");
+        var elapsed = Stopwatch.StartNew();
+        while (!window.IsDisposed && elapsed.ElapsedMilliseconds < 30000) await Task.Delay(60);
+        Check(window.IsDisposed);
+    }
+
+    static async Task CheckRows(PotionWindow window, bool maximized)
+    {
+        await Frame(window, maximized);
+        string minimum = maximized ? "1" : "2";
+        await Wait(window, @"(()=>{
+            const list=document.getElementById('tabs'), area=list.getBoundingClientRect();
+            const tabs=[...list.querySelectorAll('.document-tab')];
+            const visible=tabs.map(t=>t.getBoundingClientRect())
+                .filter(r=>r.top>=area.top-1 && r.bottom<=area.bottom+1);
+            const rows=new Set(visible.map(r=>Math.round(r.top))).size;
+            const current=list.querySelector('[aria-selected=true]')?.getBoundingClientRect();
+            return tabs.length===5 && rows>=" + minimum + @" && rows<=2 && current &&
+                current.top>=area.top-1 && current.bottom<=area.bottom+1 &&
+                list.clientHeight<=2*tabs[0].offsetHeight+4;
+        })()");
+    }
+
+    static async Task MultipleRows(PotionWindow window)
+    {
+        step = "multiple-rows";
+        // 画面の広さによらず2行に折り返す幅を作る。
+        window.Width = Math.Min(window.Width, 760);
+        for (int n = 3; n <= 5; n++)
+        {
+            await Click(window, "new-tab");
+            await Wait(window, "document.querySelectorAll('.document-tab').length===" + n);
+            await Edit(window, n);
+        }
+        Rectangle original = window.Bounds;
+        await CheckRows(window, false);
+        step = "multiple-rows-maximize";
+        await Click(window, "window-maximize");
+        await CheckRows(window, true);
+        step = "multiple-rows-restore";
+        await Click(window, "window-maximize");
+        await CheckRows(window, false);
+        Check(window.Bounds == original);
+        Console.WriteLine("PASS two tab rows and selected tab visible after restore");
+    }
+
+    static async Task Detach(PotionWindow parent)
+    {
+        step = "detach";
+        // 実際の右クリックメニューから、ローカルURLのwindow.openとタブ移動を通す。
+        Check(await parent.View.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+            const tab=document.querySelector('#tabs [aria-selected=true]').closest('.document-tab');
+            tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+            document.querySelector('#tab-window-menu button').click();
+            return true;
+        })()") == "true");
+        var elapsed = Stopwatch.StartNew();
+        PotionWindow child = null;
+        while (elapsed.ElapsedMilliseconds < 15000 && child == null)
+        {
+            await Task.Delay(75);
+            foreach (Form form in Application.OpenForms)
+            {
+                var candidate = form as PotionWindow;
+                if (candidate != null && candidate.Popup && candidate != parent &&
+                    candidate.View.CoreWebView2 != null) child = candidate;
+            }
+        }
+        Check(child != null && child.Handle != parent.Handle);
+        step = "detached-tab-ready";
+        await Ready(child);
+        step = "detached-received";
+        await Wait(child, "document.querySelector('#editor').textContent.includes('本文5') && " +
+            "document.querySelectorAll('.document-tab').length===1");
+        await Frame(child, false);
+        await Wait(parent, "document.querySelectorAll('.document-tab').length===4 && " +
+            "!document.querySelector('#editor').textContent.includes('本文5')");
+        step = "detached-tab-close";
+        await Close(child);
+        await Ready(parent);
+        await Wait(parent, "document.querySelectorAll('.document-tab').length===4");
+        await Frame(parent, false);
+        Console.WriteLine("PASS detached window received tab and closed independently");
+    }
+
+    static async Task Run(WindowSession session, string url)
+    {
+        var window = await session.Start(url);
+        await Ready(window);
+        Rectangle original = window.Bounds;
+        await Frame(window, false);
+        for (int i = 1; i <= 3; i++)
+        {
+            step = "maximize-" + i;
+            await Click(window, "window-maximize");
+            await Frame(window, true);
+            step = "restore-" + i;
+            await Click(window, "window-maximize");
+            await Frame(window, false);
+            Check(window.Bounds == original);
+        }
+        // 未入力のタブは切替時に破棄されるため、最初のタブにも文章を入れる。
+        step = "initial-edit";
+        await Edit(window, 0);
+        step = "new-tab";
+        await Click(window, "new-tab");
+        await Wait(window, "document.querySelectorAll('.document-tab').length===2");
+        step = "edit-tab";
+        await Edit(window, 2);
+        step = "Ctrl+W";
+        CloseTab(window);
+        await Wait(window, "document.querySelectorAll('.document-tab').length===1 && " +
+            "document.querySelector('#editor').textContent.includes('本文0')");
+        Console.WriteLine("PASS native Ctrl+W event");
+        step = "edit-window";
+        await Edit(window, 1);
+        step = "window-close";
+        await Close(window);
+        step = "reopen";
+        window = await session.Open(url, false);
+        await Ready(window);
+        await Frame(window, false);
+        await Wait(window, "document.querySelector('#editor').textContent.includes('本文1')");
+        step = "reopen-closed-tab";
+        await Wait(window, "document.querySelector('#pages .page-row[title=\"試験2\"]')");
+        await window.View.CoreWebView2.ExecuteScriptAsync(
+            "document.querySelector('#pages .page-row[title=\"試験2\"]').click()");
+        await Wait(window, "document.querySelector('#editor').textContent.includes('本文2')");
+        Console.WriteLine("PASS window close and reopen");
+        await MultipleRows(window);
+        await Detach(window);
+        step = "parent-close";
+        await Close(window);
+    }
+
+    [STAThread]
+    static int Main()
+    {
+        PotionFrame.EnableDpi();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        var url = Console.ReadLine();
+        var profile = Encoding.UTF8.GetString(Convert.FromBase64String(Console.ReadLine()));
+        using (var session = new WindowSession(url, profile))
+        using (var starter = new Control())
+        {
+            starter.CreateControl();
+            starter.BeginInvoke(new Action(async delegate
+            {
+                try { await Run(session, url); result = 0; }
+                catch (Exception ex) { Console.WriteLine("FAIL " + step + " " + ex.GetType().Name); }
+                finally { session.Stop(); }
+            }));
+            Application.Run(session);
+        }
+        return result;
+    }
+}

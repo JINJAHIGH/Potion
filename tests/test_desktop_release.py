@@ -19,6 +19,7 @@ class ExitTests(unittest.TestCase):
              patch.dict(os.environ, {'LOCALAPPDATA': folder}), \
              patch.object(sys, 'argv', ['potion', '--data-dir', folder]), \
              patch('potion.app.load_runtime_config', return_value=DEFAULTS), \
+             patch('potion.app.open_host', return_value=None), \
              patch('potion.app.find_edge', return_value='edge'), \
              patch('potion.app.launch_edge'), patch('potion.app.Desktop') as desktop, \
              patch('potion.app.Store') as store, patch('potion.app.Server') as server, \
@@ -57,6 +58,7 @@ class ExitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, \
              patch.dict(os.environ, {'LOCALAPPDATA':temporary}), \
              patch.object(sys,'argv',['potion','--data-dir',temporary]), \
+             patch('potion.app.open_host', return_value=None), \
              patch('potion.app.find_edge',return_value='edge'), \
              patch('potion.app.launch_edge'), \
              patch('potion.app.Server',side_effect=server), \

@@ -10,6 +10,8 @@ REQUIRED = ('LICENSE', 'licenses/Python.txt', 'licenses/python-dependencies.txt'
             'licenses/PyInstaller.txt', 'licenses/Pillow.txt', 'licenses/Emojibase.txt',
             'licenses/cryptography-LICENSE.txt', 'licenses/cryptography-LICENSE.BSD.txt',
             'licenses/cryptography-LICENSE.APACHE.txt', 'licenses/animation-NOTICE.txt',
+            'licenses/WebView2-LICENSE.txt', 'licenses/WebView2-NOTICE.txt',
+            'scripts/build_webview.py', 'scripts/PotionWindow.cs', 'scripts/PotionFrame.cs', 'scripts/PotionOpen.cs',
             'assets/potion.ico', 'potion/web/THIRD_PARTY_LICENSES.txt',
             'potion.py', 'potion/native/shell.ps1', 'potion/native/PotionShell.cs',
             'editor/src/index.html', 'editor/vendor/vendor.js', 'editor/vendor/mermaid.js')

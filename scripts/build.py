@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).absolute().parents[1]
 sys.path.insert(0, str(ROOT))
 from build_runtime import build_environment, verify_runtime_sources
+from build_webview import WINDOW_FILES, build_webview
 from check_build_sources import verify_sources
 from potion import __version__
 from potion.config import load_config, config_text
@@ -46,6 +47,7 @@ def main():
         raise ValueError('同じ版の配布ZIPがあります。バージョンを更新してください。')
     (build / 'defaults/potion_config.py').write_text(config_text(config), encoding='utf-8')
     build_opener(build / 'defaults/PotionOpen.exe')
+    window = build_webview(ROOT)
     number = tuple(map(int, __version__.split('.'))) + (0,)
     version = f"""VSVersionInfo(ffi=FixedFileInfo(filevers={number}, prodvers={number}, mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), kids=[StringFileInfo([StringTable('041104B0',[StringStruct('FileDescription','Potion'),StringStruct('ProductName','Potion'),StringStruct('FileVersion','{__version__}'),StringStruct('ProductVersion','{__version__}'),StringStruct('OriginalFilename','Potion.exe')])]),VarFileInfo([VarStruct('Translation',[1041,1200])])])"""
     (build / 'version-info.txt').write_text(version, encoding='utf-8')
@@ -54,6 +56,9 @@ def main():
         '--specpath', 'build', '--distpath', 'build/package', '--workpath', 'build/pyinstaller',
         '--version-file', str(build / 'version-info.txt'), '--icon', str(ROOT / 'assets/potion.ico')]
     if args.clean: command.append('--clean')
+    # 以前のビルドの残りやSDK本体を持ち込まないように、対象を4ファイルに限定する。
+    for name in WINDOW_FILES:
+        command += ['--add-data', str(window / name) + ':window']
     for source, destination in [('potion/web','potion/web'),('potion/native','potion/native'),
                                 ('build/defaults/PotionOpen.exe','.'),
                                 ('build/defaults/potion_config.py','.'),('licenses','licenses'),('LICENSE','.')]:

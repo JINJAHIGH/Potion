@@ -273,6 +273,7 @@ class AppTests(unittest.TestCase):
                 return 1
             with patch.dict(os.environ, {'LOCALAPPDATA': folder}), \
                  patch.object(sys, 'argv', ['potion', '--data-dir', str(root), '--no-tray']), \
+                 patch('potion.app.open_host', side_effect=OSError), \
                  patch('potion.app.find_edge', return_value='test-edge.exe'), \
                  patch('potion.app.launch_edge', side_effect=OSError), \
                  patch('potion.app.ctypes.windll.user32.MessageBoxW', side_effect=dialog) as message:

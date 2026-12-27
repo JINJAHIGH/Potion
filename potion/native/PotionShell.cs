@@ -425,7 +425,9 @@ public static class PotionShell
         try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch(EntryPointNotFoundException) { }
         Application.EnableVisualStyles();
         var baseline = Windows(); IntPtr owned=IntPtr.Zero;
+        bool native = false;
         Action reveal = delegate {
+            if (native) { Send("show"); return; }
             if(owned!=IntPtr.Zero && Windows().Contains(owned)) { ShowWindow(owned,9); SetForegroundWindow(owned); }
             else { baseline=Windows(); Send("open"); }
         };
@@ -449,6 +451,7 @@ public static class PotionShell
                 string command;
                 while(commands.TryDequeue(out command)) {
                     if(command=="stop") { context.ExitThread(); break; }
+                    if(command=="native") native=true;
                     if(command=="show") reveal();
                     if(command=="explorer-add" || command=="explorer-update" || command=="explorer-remove" || command=="explorer-unavailable") menu.ExplorerStatus(command);
                     if(command=="explorer-added") tray.ShowBalloonTip(4000,"Potion","ファイルの右クリックに「Potionで開く」を追加しました。Windows 11では「その他のオプションを確認」もご覧ください。",ToolTipIcon.Info);
@@ -457,7 +460,7 @@ public static class PotionShell
                     if(command=="folder-error") tray.ShowBalloonTip(4000,"Potion","フォルダーを開けませんでした。保存先を確認してください。",ToolTipIcon.Warning);
                     if(command=="file-error") tray.ShowBalloonTip(4000,"Potion","ファイルを開けませんでした。形式と保存先を確認してください。",ToolTipIcon.Warning);
                     if(command=="ready") {
-                        foreach(var window in Windows()) if(!baseline.Contains(window)) { owned=window; break; }
+                        if (!native) foreach(var window in Windows()) if(!baseline.Contains(window)) { owned=window; break; }
                         if(intro!=null) { intro.Dispose(); intro=null; }
                     }
                     if(command=="waiting") tray.ShowBalloonTip(4000,"Potion","保存を確認してから終了します。応答がない場合は画面を開いて確認してください。",ToolTipIcon.Info);

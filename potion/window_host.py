@@ -1,0 +1,79 @@
+"""同梱のWinForms画面を起動する。起動URLをコマンドラインに出さない。"""
+import base64
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from .config import user_root
+
+
+class WindowHost:
+    def __init__(self, executable, url, profile):
+        self.events = queue.Queue()
+        self.process = subprocess.Popen(
+            [str(executable)], cwd=executable.parent, creationflags=subprocess.CREATE_NO_WINDOW,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="ascii")
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        try:
+            self._write(url)
+            self._write(base64.b64encode(str(profile).encode("utf-8")).decode("ascii"))
+            if self.events.get(timeout=30) != "ready":
+                raise OSError("アプリ画面を初期化できません。")
+        except (OSError, queue.Empty, ValueError):
+            self.close()
+            raise OSError("WebView2を開始できません。") from None
+
+    def _read(self):
+        try:
+            for line in self.process.stdout:
+                if line.strip() in ("failed", "ready", "open-failed"):
+                    self.events.put(line.strip())
+        finally:
+            self.events.put("failed")
+
+    def _write(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
+    def send(self, command):
+        if command not in ("show", "open"):
+            raise ValueError("画面の操作が不正です。")
+        try:
+            self._write(command)
+        except (OSError, ValueError):
+            self.events.put("failed")
+
+    def poll(self):
+        try:
+            return self.events.get_nowait()
+        except queue.Empty:
+            return None
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            # 起動失敗または本体の終了確定後に、当該の補助プロセスだけを回収する。
+            self.process.terminate()
+            self.process.wait(timeout=5)
+        self.reader.join(timeout=2)
+        self.process.stdout.close()
+
+
+def open_host(url, testing=False):
+    folder = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False)
+              else Path(__file__).resolve().parents[1] / 'build' / 'defaults')
+    executable = folder / 'window' / 'PotionWindow.exe'
+    if not executable.is_file():
+        return None
+    # 実行ファイルや保管庫が共有先にあっても、WebView2の一時データは端末側に置く。
+    profile = user_root() / ('WebView2-test' if testing else 'WebView2')
+    return WindowHost(executable, url, profile)

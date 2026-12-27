@@ -1,4 +1,4 @@
-/* Edgeのアプリ画面で枠を統合できたときだけ右端を確保する。 */
+/* ウィンドウ操作を統合できたときだけ右端を確保する。 */
 #tab-bar.integrated {
   padding-right:0;
   user-select:none;
@@ -27,10 +27,20 @@
 #window-close:hover {background:#c42b1c!important;color:white}
 #window-close:active {background:#a92619!important}
 #window-controls:not(.maximized) .restore,#window-controls.maximized .maximize {display:none}
-#window-resize {position:fixed;inset:0 0 auto;height:4px;cursor:ns-resize;z-index:40}
-#window-resize::before,#window-resize::after {content:'';position:absolute;top:0;width:8px;height:100%}
-#window-resize::before {left:0;cursor:nwse-resize}
-#window-resize::after {right:0;cursor:nesw-resize}
+#window-resize {
+  position:fixed;
+  inset:0 0 auto;
+  display:grid;
+  grid-template:4px / 8px 1fr 8px;
+  pointer-events:none;
+  z-index:40;
+}
+#window-resize.all-edges {bottom:0;grid-template:4px 1fr 4px / 4px 1fr 4px}
+#window-resize [data-edge] {pointer-events:auto;touch-action:none;cursor:ns-resize}
+#window-resize [data-edge=left],#window-resize [data-edge=right] {cursor:ew-resize}
+#window-resize [data-edge=right] {grid-column:3}
+#window-resize [data-edge=top-left],#window-resize [data-edge=bottom-right] {cursor:nwse-resize}
+#window-resize [data-edge=top-right],#window-resize [data-edge=bottom-left] {cursor:nesw-resize}
 @media(max-width:680px){
   #window-controls {padding-left:18px}
   #window-controls button {width:34px}

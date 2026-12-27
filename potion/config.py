@@ -8,7 +8,7 @@ from pathlib import Path
 from .filesystem import inspect_path
 
 ROOT = Path(__file__).absolute().parents[1]
-DEFAULTS = {"保管庫フォルダ": "","保存先フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
+DEFAULTS = {"保管庫フォルダ": "","保存先フォルダ": "", "共有保管庫フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
             "ログ先フォルダ": "", "更新者名": "", "通知領域に常駐": True, "起動アニメーション": True, "更新確認間隔秒": 3600}
 
 

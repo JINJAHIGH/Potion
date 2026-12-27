@@ -11,6 +11,7 @@ SETTINGS = {'autoSave': True, 'recentPageCount': 5, 'restoreTabs': True, 'closeT
             'animations': True, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
             'textFont': 'sans', 'season': 'none'}
 DEFAULTS.update(SETTINGS)
+DEFAULTS['sharedCollapsed'] = False
 
 
 def validate(values):
@@ -31,7 +32,7 @@ def validate(values):
             import re
             if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
                 raise ValueError('色の指定が不正です。')
-        if key in ('sidebarPinned', 'dark', 'recentCollapsed', 'pagesCollapsed') and type(value) is not bool:
+        if key in ('sidebarPinned', 'dark', 'recentCollapsed', 'pagesCollapsed', 'sharedCollapsed') and type(value) is not bool:
             raise ValueError('画面設定が不正です。')
         if key == 'sidebarWidth' and (type(value) is not int or not 206 <= value <= 360):
             raise ValueError('サイドバーの幅が不正です。')

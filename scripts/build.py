@@ -1,6 +1,7 @@
 """固定依存でEXE・ランチャー・ZIPを作る。リリース時だけ指定先へ配置する。"""
 import argparse
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -14,6 +15,14 @@ from potion import __version__
 from potion.config import load_config, config_text
 from potion.filesystem import inspect_path, ensure_directories, list_files
 from potion.release import atomic_write, check_release, publish, write_launcher
+
+
+def build_opener(target):
+    """展開済みの常駐プロセスへ転送する小さな起動用EXEを同梱する。"""
+    compiler = Path(os.environ['SystemRoot']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    subprocess.run([str(compiler), '/nologo', '/target:winexe', '/optimize+', '/codepage:65001',
+                    '/out:' + str(target), '/win32icon:' + str(ROOT / 'assets/potion.ico'),
+                    '/reference:System.Windows.Forms.dll', str(ROOT / 'scripts/PotionOpen.cs')], check=True)
 
 
 def main():
@@ -36,6 +45,7 @@ def main():
     if inspect_path(dist / f'Potion-{__version__}.zip')['exists']:
         raise ValueError('同じ版の配布ZIPがあります。バージョンを更新してください。')
     (build / 'defaults/potion_config.py').write_text(config_text(config), encoding='utf-8')
+    build_opener(build / 'defaults/PotionOpen.exe')
     number = tuple(map(int, __version__.split('.'))) + (0,)
     version = f"""VSVersionInfo(ffi=FixedFileInfo(filevers={number}, prodvers={number}, mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), kids=[StringFileInfo([StringTable('041104B0',[StringStruct('FileDescription','Potion'),StringStruct('ProductName','Potion'),StringStruct('FileVersion','{__version__}'),StringStruct('ProductVersion','{__version__}'),StringStruct('OriginalFilename','Potion.exe')])]),VarFileInfo([VarStruct('Translation',[1041,1200])])])"""
     (build / 'version-info.txt').write_text(version, encoding='utf-8')
@@ -45,6 +55,7 @@ def main():
         '--version-file', str(build / 'version-info.txt'), '--icon', str(ROOT / 'assets/potion.ico')]
     if args.clean: command.append('--clean')
     for source, destination in [('potion/web','potion/web'),('potion/native','potion/native'),
+                                ('build/defaults/PotionOpen.exe','.'),
                                 ('build/defaults/potion_config.py','.'),('licenses','licenses'),('LICENSE','.')]:
         command += ['--add-data', str(ROOT / source) + ':' + destination]
     subprocess.run(command + ['potion.py'], cwd=ROOT, check=True, env=build_environment())

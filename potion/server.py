@@ -13,11 +13,13 @@ from . import __version__
 from .storage import MAX_DOCUMENT, ConflictError, fingerprint, image_info, validate as validate_page
 from .external import ExternalFiles, convert_local, potion_file
 from .diagram_export import DiagramExports, DiagramExportError
-from .filesystem import FileCheckError
+from .filesystem import FileCheckError, LocalReader, local_reader
 from .preferences import Preferences, SETTINGS, validate
 from .tree import PageTree
+from .shared import Shared, SharedError
 from .image_references import ImageReferences
 from .importing import ImportFailure
+from .file_requests import link_code
 
 WEB_ROOT = Path(__file__).parent / "web"
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -99,7 +101,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, store, *, local=None):
+    def __init__(self, store, *, local=None, shared_root=None):
         self.window_bars = None
         self.page_credentials = {}
         self.slots = threading.BoundedSemaphore(32)
@@ -113,15 +115,32 @@ class Server(ThreadingHTTPServer):
         self.update_version = None
         self.preferences = Preferences(store.root)
         self.tree = PageTree(store)
+        self.shared = Shared(store, root=shared_root)
         self.images = ImageReferences(store)
         self.diagram_exports = DiagramExports(store)
-        self.external = ExternalFiles(store.root, store.author, local)
+        self.external = ExternalFiles(store.root, store.author, local, shared_root=self.shared.root)
+        self.incoming = threading.Event()
+        self.listeners = threading.BoundedSemaphore(4)
+        self.reader = LocalReader()
 
     def open_external(self, path):
-        self.external.enqueue(path)
+        with self.external.lock:
+            if isinstance(path, str) and path.lower().startswith('potion:'):
+                if len(self.external.queue) >= 100:
+                    raise ValueError('起動要求が多すぎます。')
+                self.external.queue.append(link_code(path))
+            else:
+                self.external.enqueue(path)
+            self.incoming.set()
 
     def server_close(self):
+        if hasattr(self, 'incoming'):
+            self.incoming.set()
         super().server_close()
+        if hasattr(self, 'reader'):
+            self.reader.close()
+        if hasattr(self, 'shared'):
+            self.shared.close()
         if self.window_bars:
             self.window_bars.release()
 
@@ -137,9 +156,11 @@ class Server(ThreadingHTTPServer):
             raise
 
     def process_request_thread(self, request, address):
+        context = local_reader.set(self.reader)
         try:
             super().process_request_thread(request, address)
         finally:
+            local_reader.reset(context)
             self.slots.release()
 
     def shutdown_request(self, request):
@@ -189,6 +210,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self.guard():
             self.send(403, {"error": "この接続は許可されていません。"})
             return
+        # 起動要求の有無だけを通知する。保存用の同時POST枠や共有先は使わない。
+        if self.path == '/api/incoming':
+            if self.headers.get("X-Potion-Token") != self.server.token:
+                self.send(403, {"error": "認証が必要です。"})
+                return
+            if not self.server.listeners.acquire(blocking=False):
+                self.send(200, {"busy": True})
+                return
+            try:
+                self.send(200, {"pending": self.server.incoming.wait(8)})
+            except ConnectionError:
+                pass
+            finally:
+                self.server.listeners.release()
+            return
         name = "index.html" if self.path == "/" or self.path.startswith("/?") else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
         if name not in {
@@ -196,7 +232,8 @@ class Handler(BaseHTTPRequestHandler):
             "diagram-editor.js", "diagram-window.js", "diagram-window.css", "diagram-selection.css",
             "diagram-catalog.js", "diagram-data.js", "diagram-data.css", "diagram-fields.js",
             "diagram-export.js", "diagrams.js", "tab-windows.js", "tab-strip.js", "window-bar.js",
-            "window-bar.css", "toc.js", "save-worker.js",
+            "window-bar.css", "toc.js", "save-worker.js", "shared.js", "shared.css", "shared-page.js",
+            "shared-dialogs.js", "history.js",
             "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
             "sidebar.js", "block-menu.js", "block-selection.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
             *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
@@ -252,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.dispatch(body)
             finally:
                 protection.credentials.reset(context)
+                if self.path == "/api/leave":
+                    self.server.shared.close(body['client'])
             if self.path == "/api/leave":
                 if self.server.window_bars:
                     self.server.window_bars.release(body['client'])
@@ -262,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, result)
         except protection.PasswordRequired as exc:
             self.send(423, {'error':str(exc), 'passwordRequired':True})
-        except (ImportFailure, DiagramExportError) as exc:
+        except (ImportFailure, DiagramExportError, SharedError) as exc:
             self.send(400, {"error": str(exc)})
         except ConflictError as exc:
             self.send(409, {"error": str(exc)})
@@ -278,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, body):
         store = self.server.store
+        if self.path == '/api/shared':
+            return self.server.shared.dispatch(body)
         if self.path == '/api/window':
             if not self.server.window_bars:
                 return {'enabled': False}
@@ -285,7 +326,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/diagram-export':
             return self.server.diagram_exports.dispatch(body)
         if self.path == '/api/external-open':
-            return self.server.external.open(body)
+            try:
+                return self.server.external.open(body)
+            finally:
+                with self.server.external.lock:
+                    if not self.server.external.queue:
+                        self.server.incoming.clear()
         if self.path == '/api/external-recent':
             return self.server.external.recent.items()
         if self.path == '/api/external-remember':
@@ -317,6 +363,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.server.preferences.read()
         if self.path == '/api/settings':
             action = body.get('action', 'info')
+            if action == 'register-handlers':
+                from .explorer import register_handlers
+                if not getattr(self.server, 'allow_registration', False):
+                    raise ImportFailure('通常起動した配布用のPotion.exeから登録してください。')
+                try:
+                    register_handlers(store.root, settings=True)
+                except (OSError, ValueError):
+                    raise ImportFailure('起動先を登録できません。配布版の配置先・同名の登録と管理設定をご確認ください。') from None
+                return {'ok': True}
             if action == 'info':
                 return {'defaults': {**SETTINGS, 'sidebarPinned': True}, 'version': __version__,
                         'updateConfigured': bool(getattr(self.server, 'update_folder', '')),

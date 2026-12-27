@@ -7,18 +7,21 @@ import tempfile
 import json
 import os
 import subprocess
+import threading
+from contextvars import ContextVar
 from pathlib import Path
 
-# パスは環境変数のJSONで渡し、コマンド文字列には埋め込まない。
+# パスは標準入力のJSONで渡し、コマンド文字列には埋め込まない。
 _SCRIPT = r'''
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+while ($null -ne ($message = [Console]::In.ReadLine())) {
 try {
-    $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    $request = $message | ConvertFrom-Json
     $result = @()
     if ($request.mode -eq 'read') {
         $item = Get-Item -LiteralPath $request.path -Force
-        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 50331648) { throw 'invalid file' }
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt $request.limit) { throw 'invalid file' }
         $result += @{data=[Convert]::ToBase64String([IO.File]::ReadAllBytes($request.path))}
     } elseif ($request.mode -eq 'write') {
         $temp = Join-Path ([IO.Path]::GetDirectoryName($request.path)) ('.potion-' + [Guid]::NewGuid().ToString('N') + '.tmp')
@@ -68,10 +71,14 @@ try {
             $result += @{exists=$exists; file=$file; length=$length; reparse=$reparse}
         }
     }
-    @{items=@($result)} | ConvertTo-Json -Compress -Depth 4
+    [Console]::Out.WriteLine((@{items=@($result)} | ConvertTo-Json -Compress -Depth 4))
+    $result = $null
+    $request = $null
+    $message = $null
 } catch {
     [Console]::Out.WriteLine('{"error":true}')
     exit 1
+}
 }
 '''
 
@@ -80,17 +87,63 @@ class FileCheckError(ValueError):
     pass
 
 
+local_reader = ContextVar('local_reader', default=None)
+
+
+class LocalReader:
+    """画面からのローカル読込みで同じPowerShellを再利用する。書込みは従来どおり単発。"""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.process = None
+
+    def read(self, command, message):
+        with self.lock:
+            if self.process is None:
+                self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
+            process = self.process
+            timer = threading.Timer(60, process.kill)
+            timer.start()
+            try:
+                process.stdin.write(message + '\n')
+                process.stdin.flush()
+                response = process.stdout.readline()
+                return json.loads(response.lstrip('\ufeff'))['items']
+            except (OSError, ValueError, KeyError, TypeError):
+                self.close()
+                raise
+            finally:
+                timer.cancel()
+
+    def close(self):
+        with self.lock:
+            process, self.process = self.process, None
+            if process:
+                try:
+                    process.stdin.close()
+                    process.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    process.kill()
+                    process.wait()
+                finally:
+                    process.stdout.close()
+
+
 def _request(payload):
     if not os.environ.get('SystemRoot'):
         raise FileCheckError('WindowsのSystemRootを取得できません。')
     executable = Path(os.environ['SystemRoot']) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    env = os.environ.copy()
+    command = [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT]
+    message = json.dumps(payload, ensure_ascii=True)
     try:
-        result = subprocess.run([str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT],
-                                capture_output=True, input=json.dumps(payload, ensure_ascii=True), encoding="utf-8", env=env, timeout=60,
+        reader = local_reader.get()
+        if reader and payload['mode'] in ('read', 'inspect', 'names', 'list'):
+            return reader.read(command, message)
+        result = subprocess.run(command, capture_output=True, input=message, encoding="utf-8", timeout=60,
                                 creationflags=subprocess.CREATE_NO_WINDOW, check=True)
         return json.loads(result.stdout.lstrip('\ufeff'))["items"]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         raise FileCheckError("PowerShellでファイルを操作できません。保存先とPowerShellの利用可否を管理担当者にご確認ください。") from exc
 
 
@@ -191,15 +244,18 @@ def remove_file(path):
     _request({'mode': 'remove', 'path': str(path)})
 
 
-def read_file(path):
+def read_file(path, limit=50331648):
     if is_shared(path):
         info = _inspect(path)
-        if not info['file'] or info['reparse'] or info['length'] > 50331648:
+        if not info['file'] or info['reparse'] or info['length'] > limit:
             raise FileCheckError('読み込めないファイルです。')
         with Path(path).open('rb') as stream:
-            data = stream.read(50331649)
-        if len(data) > 50331648:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
             raise FileCheckError('ファイルが大きすぎます。')
         return data
     import base64
-    return base64.b64decode(_request({'mode':'read', 'path':str(path)})[0]['data'], validate=True)
+    data = base64.b64decode(_request({'mode':'read', 'path':str(path), 'limit':limit})[0]['data'], validate=True)
+    if len(data) > limit:
+        raise FileCheckError('ファイルが大きすぎます。')
+    return data

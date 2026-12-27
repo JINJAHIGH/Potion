@@ -47,13 +47,24 @@ export async function showSettings({read,save,api,preview,exported}){
  field(0,'restoreTabs','前回のタブを復元する','checkbox')
  field(0,'saveIdle','入力が止まってから保存（ミリ秒）','number',[500,10000,500])
  field(0,'saveInterval','編集中の保存間隔（ミリ秒）','number',[5000,60000,1000])
- panels[0].append(el('p','自動保存は常に有効です。保存中も編集を続けられます。文字の変換中は確定を待ちます。'))
+ panels[0].append(el('p','自動保存はページ上部で切り替えられます。日本語入力の変換中は確定を待ちます。'))
  field(0,'openExport','書き出した後の動作','select',[['none','何もしない'],['file','ファイルを開く'],['folder','フォルダを開く']])
  const transfer=el('div');transfer.className='settings-transfer';const load=el('button','設定を読み込む'),output=el('button','設定を書き出す'),file=el('input');file.type='file';file.accept='.json';file.hidden=true
  load.onclick=()=>file.click();file.onchange=async()=>{const chosen=file.files[0];file.value='';if(!chosen)return;try{if(chosen.size>65536)throw Error('64KB以下の設定ファイルを選んでください。');const data=JSON.parse(await chosen.text());if(data.potionSettings!==1||Object.keys(data).some(k=>!['potionSettings','values'].includes(k)))throw Error('Potionの設定ファイルではありません。');const imported=await api('settings',{action:'validate',values:data.values});if(!dialog.open)return;Object.assign(draft,imported);refresh();status.textContent='読み込みました。内容を確認して「保存」を押してください。'}catch(error){status.textContent=error.message}}
  const values=()=>Object.fromEntries([...Object.keys(info.defaults)].map(key=>[key,draft[key]??info.defaults[key]]))
  output.onclick=async()=>{output.disabled=true;try{const result=await api('settings',{action:'export',values:values()});if(result.cancelled)return;exported(result);status.textContent='設定を書き出しました。ページやパス、履歴は含みません。'}catch(error){status.textContent=error.message}finally{output.disabled=false}}
  transfer.append(load,output,file);panels[0].append(transfer)
+ const handlers=el('button','Markdown と起動リンクを登録')
+ const registration=el('div');registration.className='settings-transfer'
+ registration.append(handlers);panels[0].append(registration,el('p','このPCの利用者に .md と potion:// を登録します。既定にするには、開いたWindowsの設定で Potion を選択してください。'))
+ handlers.onclick=async()=>{
+   handlers.disabled=true
+   try{
+     await api('settings',{action:'register-handlers'})
+     status.textContent='登録しました。Windowsの「既定のアプリ」で .md を選んでください。'
+   }catch(error){status.textContent=error.message}
+   finally{handlers.disabled=false}
+ }
  field(1,'sidebarPinned','サイドバーの展開を固定する','checkbox')
  field(1,'theme','テーマ','select',[['light','ライト'],['dark','ダーク'],['system','Windowsに合わせる']])
  field(1,'season','季節の配色','select',[['none','なし'],['auto','季節に合わせる'],['spring','春'],['summer','夏'],['autumn','秋'],['winter','冬']])

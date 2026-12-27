@@ -4,6 +4,7 @@ import base64
 import csv
 import io
 import json
+import os
 import re
 import threading
 from collections import deque
@@ -11,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from .filesystem import ensure_directories, inspect_path, read_file, write_file
+from .filesystem import ensure_directories, FileCheckError, read_file, write_file
 from .importing import ImportFailure, MAX_IMPORT, convert_request
 from .markdown import markdown, plain
 from .recent import RecentFiles
@@ -26,10 +27,11 @@ MAX_TEXT = 1024 * 1024
 
 
 def read_original(path):
-    info = inspect_path(path)
-    if not info['file'] or info['reparse'] or info['length'] > MAX_IMPORT:
-        raise ImportFailure('元のファイルを確認できません。16MB以下の通常のファイルを選んでください。')
-    return read_file(path)
+    # 事前検査と読込みを1回の要求にまとめ、VDIのPowerShell起動回数も抑える。
+    try:
+        return read_file(path, limit=MAX_IMPORT)
+    except (FileCheckError, OSError):
+        raise ImportFailure('元のファイルを確認できません。16MB以下の通常のファイルを選んでください。') from None
 
 
 def decode(raw):
@@ -135,7 +137,8 @@ class External:
 
 
 class ExternalFiles:
-    def __init__(self, root, author='この端末', local=None):
+    def __init__(self, root, author='この端末', local=None, *, shared_root=None):
+        self.shared_root = shared_root
         self.recent = RecentFiles(root, local)
         self.pending_recent = {}
         self.backups = root / 'external-backups'
@@ -156,17 +159,22 @@ class ExternalFiles:
     def open(self, body):
         if 'recent' in body:
             path = self.recent.resolve(body['recent'])
-            name, raw = path.name, read_original(path)
         elif body.get('queued') is True:
             with self.lock:
                 if not self.queue:
                     return {}
                 path = self.queue.popleft()
-            name, raw = path.name, read_original(path)
+            if isinstance(path, str):
+                return {'code': path}
         else:
             path = None
             name = Path(body['name']).name
             raw = base64.b64decode(body['data'], validate=True)
+        if path is not None:
+            # 外部ファイルとしての上書きで共有ページのロックを迂回しない。
+            if self.shared_root and Path(os.path.abspath(path)).is_relative_to(self.shared_root):
+                raise ImportFailure('共有保管庫のファイルは「共有ページ」または起動リンクから開いてください。')
+            name, raw = path.name, read_original(path)
         if not name or len(raw) > MAX_IMPORT:
             raise ImportFailure('16MB以下のファイルを選んでください。')
         result = self.convert(body, path, name, raw)

@@ -11,6 +11,24 @@ from potion.server import Server
 from potion.storage import Store
 from potion import export_dialog
 
+
+def opening_targets(server):
+    """最初の1件は起動時、残りはテスト側から指示された時点でキューへ入れる。"""
+    from potion.storage import blank
+
+    folder = server.store.root
+    startup, file = folder / '起動時.md', folder / '追加分.md'
+    startup.write_text('# 起動時の文書\n\n本文\n', encoding='utf-8')
+    file.write_text('# 常駐中の文書\n\n追記\n', encoding='utf-8')
+    team = server.shared.dispatch({'client': 'setup', 'action': 'create', 'name': '試験チーム'})
+    document = blank()
+    document['content'][0]['content'] = [{'type': 'text', 'text': 'リンク先のページ'}]
+    tree = server.shared.dispatch({'client': 'setup', 'action': 'create-page',
+                                   'workspace': team['id'], 'document': document})
+    server.open_external(startup)
+    return {'file': file, 'link': 'potion://open/' + tree['nodes'][0]['code']}
+
+
 def run(folder):
     store = Store(folder)
     store.acquire()
@@ -58,11 +76,16 @@ print('test')
         # 1回目は取り消し、同じ文書の2回目は安全な読み込みを選ぶ。
         server.open_external(example)
         server.open_external(example)
+    targets = opening_targets(server) if '--opening' in sys.argv else {}
     worker = threading.Thread(target=server.serve_forever)
     worker.start()
     print(json.dumps({'url': server.origin + '/#' + server.token, 'root': folder}), flush=True)
     try:
-        return sys.stdin.readline().strip() == 'restart'
+        while True:
+            command = sys.stdin.readline().strip()
+            if command not in targets:
+                return command == 'restart'
+            server.open_external(targets[command])
     finally:
         server.shutdown()
         worker.join()
@@ -70,7 +93,40 @@ print('test')
         store.close()
 
 
+def run_shared(folder):
+    """同じ一時共有先を使う2人を別の保管庫・サーバー・認可情報で試す。"""
+    from contextlib import ExitStack
+    from unittest.mock import patch
+    from potion.shared import Shared
+
+    urls = {}
+    with ExitStack() as cleanup:
+        if '--simulate-nas' in sys.argv:
+            # 一時ディレクトリ内で共有用の読み書きだけを選ぶ。実NASには接続しない。
+            cleanup.enter_context(patch('potion.filesystem.is_shared', return_value=True))
+        for login in ('user1', 'user2'):
+            home = Path(folder) / login
+            store = Store(home, login)
+            store.acquire()
+            cleanup.callback(store.close)
+            server = Server(store, local=home)
+            cleanup.callback(server.server_close)
+            server.shared = Shared(store, root=Path(folder) / '共有保管庫', login=login)
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            cleanup.callback(worker.join)
+            cleanup.callback(server.shutdown)
+            urls[login] = server.origin + '/#' + server.token
+        print(json.dumps(urls), flush=True)
+        sys.stdin.readline()
+
+
 with tempfile.TemporaryDirectory(prefix='potion-test-') as folder:
-    if run(folder):
+    if '--shared' in sys.argv:
+        run_shared(folder)
+    elif '--opening' in sys.argv:
+        # 個人保管庫と、その隣の共有保管庫を同じ一時領域で破棄する。
+        run(str(Path(folder) / 'user1'))
+    elif run(folder):
         # 保管庫だけを残し、サーバーとストアを作り直して保存後の復元を調べる。
         run(folder)

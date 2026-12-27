@@ -1,0 +1,332 @@
+import {icon,iconButton} from './icons.js'
+import {el,formDialog,roleLabels,manageMembers,manageAccess,trashPage,restoreTrash} from './shared-dialogs.js'
+
+const byId=id=>document.getElementById(id)
+const canWrite=item=>['editor','owner'].includes(item.role)
+
+// フォーカスを持つ操作メニューはサイドバーのスクロール領域の外で表示する。
+function actionMenu(report){
+  const menu=byId('shared-menu')
+  let trigger,origin
+  function hide(restore=false){
+    if(menu.hidden)return
+    menu.hidden=true
+    trigger.setAttribute('aria-expanded','false')
+    if(restore)trigger.focus({preventScroll:true})
+    menu.dispatchEvent(new Event('dismiss'))
+  }
+  document.addEventListener('pointerdown',event=>{
+    if(!menu.contains(event.target)&&!trigger?.contains(event.target))hide()
+  })
+  document.addEventListener('focusin',event=>{
+    if(!menu.contains(event.target)&&!trigger?.contains(event.target))hide()
+  })
+  window.addEventListener('resize',()=>hide())
+  // 押された行を表示範囲へスクロールした通知が、メニュー表示後に届くことがある。
+  byId('sidebar').addEventListener('scroll',()=>{
+    if(!menu.hidden&&Math.abs(trigger.getBoundingClientRect().top-origin)>1)hide()
+  },true)
+  menu.oncontextmenu=event=>event.stopPropagation()
+  menu.onkeydown=event=>{
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();hide(true);return}
+    if(!['ArrowDown','ArrowUp'].includes(event.key))return
+    event.preventDefault()
+    const buttons=[...menu.children],delta=event.key==='ArrowUp'?-1:1
+    buttons[(buttons.indexOf(event.target)+delta+buttons.length)%buttons.length].focus()
+  }
+  return (anchor,actions)=>{
+    if(!menu.hidden&&anchor===trigger){hide(true);return}
+    hide()
+    trigger=anchor
+    trigger.setAttribute('aria-expanded','true')
+    menu.replaceChildren()
+    for(const [id,symbol,title,run] of actions){
+      const button=el('button',title)
+      button.prepend(icon(symbol));button.dataset.action=id
+      button.onclick=async()=>{
+        hide(true)
+        try{await run()}catch(error){report(error)}
+      }
+      menu.append(button)
+    }
+    const rect=(anchor.offsetWidth?anchor:anchor.parentElement).getBoundingClientRect()
+    origin=rect.top
+    menu.hidden=false
+    menu.style.left=Math.max(8,Math.min(rect.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+'px'
+    menu.style.top=Math.max(8,rect.bottom+menu.offsetHeight+12>innerHeight?rect.top-menu.offsetHeight-4:rect.bottom+4)+'px'
+    menu.firstChild.focus({preventScroll:true})
+  }
+}
+
+export async function copyCode(code){
+  const label=code.startsWith('potion://')?'起動リンク':'共有コード'
+  try{await navigator.clipboard.writeText(code);window.Note.error(label+'をコピーしました')}
+  catch{
+    const dialog=formDialog(label,'Ctrl+C でコピーしてください。')
+    const input=dialog.field('code',label)
+    input.readOnly=true;input.value=code;dialog.show();input.select()
+  }
+}
+
+export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed}){
+  const label=byId('shared-label'),nav=byId('shared-pages'),search=byId('search')
+  const report=error=>notice(error.message),menu=actionMenu(report)
+  const workspaces=new Map(),expanded=new Set(),loading=new Set()
+  const visiblePages=new Map()
+  let busy=0,selected
+  const read=workspace=>api('shared',{action:'tree',workspace})
+  function remember(tree){
+    const previous=workspaces.get(tree.id)?.nodes
+    workspaces.set(tree.id,tree)
+    if(!previous)return
+    const visible=new Set(tree.nodes.map(node=>node.id))
+    const hidden=previous.filter(node=>node.kind==='page'&&!visible.has(node.id))
+    if(hidden.length)removed(tree.id,hidden.map(node=>node.id))
+  }
+
+  // 起動時は個人の参加一覧だけを読む。共有先のツリーは展開時に取得する。
+  async function refresh(id){
+    if(loading.has(id))return
+    const before=workspaces.get(id)
+    loading.add(id);draw()
+    try{
+      const tree=await read(id)
+      if(workspaces.get(id)===before)remember(tree)
+    }catch(error){
+      if(workspaces.get(id)===before)workspaces.set(id,{id,name:before.name})
+      throw error
+    }finally{loading.delete(id);draw()}
+  }
+  function showSection(show){
+    nav.hidden=!show
+    label.setAttribute('aria-expanded',String(show))
+    if(!!preferences.sharedCollapsed!==nav.hidden)savePreferences({sharedCollapsed:nav.hidden})
+  }
+  function reveal(tree){
+    remember(tree)
+    expanded.add(tree.id)
+    showSection(true)
+    const target=tree.nodes.find(node=>node.id===tree.target)
+    for(let item=target;item;item=tree.nodes.find(n=>n.id===item.parent)){
+      if(item.kind==='folder')expanded.add(item.id)
+    }
+    if(search.value){search.value='';search.dispatchEvent(new Event('input'))}
+    else draw()
+    nav.querySelector(`[data-id="${tree.target||tree.id}"]`)?.scrollIntoView({block:'nearest'})
+    if(target?.kind==='page')open(tree.id,target.id,tree.name)
+  }
+  async function update(action,values){
+    busy++
+    try{reveal(await api('shared',{action,...values}))}
+    finally{busy--}
+  }
+  function create(action,tree,parent=null){
+    const join=action==='join',page=action==='create-page'
+    const title={create:'ワークスペースを作成',join:'共有コードで参加',folder:'新しいフォルダ', 'create-page':'新しい共有ページ'}[action]
+    const hint=join?'同じ共有先を使うメンバーから受け取ったコードを貼り付けてください。':
+      tree?'作成先　'+tree.name+(parent?' / '+parent.name:''):
+      '共有先を使える人はコードで参加して閲覧できます。作成後は「参加範囲」で対象を限定できます。'
+    const dialog=formDialog(title,hint,join?'参加':'作成')
+    const input=dialog.field(join?'code':'name',join?'共有コード':page?'ページ名':tree?'フォルダ名':'ワークスペース名')
+    input.maxLength=join?100:120
+    dialog.show(()=>{
+      const name=input.value.trim()
+      if(!name)throw Error(join?'共有コードを入力してください。':'名前を入力してください。')
+      if(join)return update(action,{code:name})
+      if(!tree)return update(action,{name})
+      const data=page?{document:window.Note.fromText('',name),assets:{}}:{name}
+      return update(action,{workspace:tree.id,parent:parent?.id??null,...data})
+    })
+  }
+  function publish(document,assets){
+    if(!workspaces.size){notice('先に「共有ページ」の＋からワークスペースを作成するか、共有コードで参加してください。');return}
+    const dialog=formDialog('共有ページにコピー','個人ページを残し、コピー先のアクセス権が適用される共有ページを作成します。','コピー')
+    const workspace=dialog.field('workspace','ワークスペース',[...workspaces.values()].map(t=>[t.id,t.name]))
+    const parent=dialog.field('parent','フォルダ',[])
+    parent.required=false
+    let sequence=0
+    workspace.onchange=async()=>{
+      const request=++sequence
+      const id=workspace.value
+      dialog.submit.disabled=parent.disabled=true
+      parent.replaceChildren()
+      dialog.status.textContent='一覧を読み込んでいます…'
+      try{
+        const tree=await read(id)
+        if(request!==sequence)return
+        if(canWrite(tree))parent.add(new Option('最上位',''))
+        const folders=new Map(tree.nodes.filter(n=>n.kind==='folder').map(n=>[n.id,n]))
+        for(const entry of folders.values()){
+          if(!canWrite(entry))continue
+          const path=[]
+          for(let item=entry;item;item=folders.get(item.parent))path.unshift(item.name)
+          parent.add(new Option(path.join(' / '),entry.id))
+        }
+        if(!parent.length)throw Error('このワークスペースでは閲覧のみ可能です。')
+        dialog.submit.disabled=parent.disabled=false;dialog.status.textContent=''
+      }catch(error){if(request===sequence)dialog.status.textContent=error.message}
+    }
+    dialog.show(()=>update('create-page',{workspace:workspace.value,parent:parent.value||null,document,assets}))
+    workspace.onchange()
+  }
+
+  const actions=[
+    ['create','cubes','ワークスペースを作成',()=>create('create')],
+    ['join','link','共有コードで参加',()=>create('join')]
+  ]
+  function nodeMenu(trigger,tree,node){
+    const group=!node||node.kind==='folder',items=[]
+    if(group&&canWrite(node||tree)){
+      items.push(['create-page','file','新しい共有ページ',()=>create('create-page',tree,node)],
+        ['folder','folder','新しいフォルダ',()=>create('folder',tree,node)])
+    }
+    const code=node?.code||tree.code
+    items.push(['copy','copy','共有コードをコピー',()=>copyCode(code)],
+      ['link','link','起動リンクをコピー',()=>link(code)])
+    if(tree.role==='owner'){
+      if(node)items.push(['permissions','person','アクセス権を変更',()=>manageMembers(tree,node,update)])
+      else items.push(
+        ['members','person','メンバー管理',()=>manageMembers(tree,null,update)],
+        ['access','layout','参加範囲',()=>manageAccess(tree,update)],
+        ['trash','trash','ゴミ箱',async()=>restoreTrash(await read(tree.id),update)]
+      )
+    }
+    items.push(['refresh','redo','一覧を更新',()=>refresh(tree.id)])
+    if(node&&tree.role==='owner')items.push(['delete','trash','ゴミ箱へ移動',()=>trashPage(tree,node,update)])
+    menu(trigger,items)
+  }
+
+  function appendRow(tree,node,depth,unread){
+    const item=node||tree,kind=node?.kind||'workspace',page=kind==='page',shown=expanded.has(item.id)
+    const row=el('div'),button=el('button'),more=el('button'),text=el('span',item.name)
+    row.className='tree-row';row.dataset.id=item.id;row.dataset.kind=kind
+    row.style.setProperty('--depth',Math.min(depth,4))
+    text.className='tree-label';button.title=item.name
+    button.className=page?'page-row':'folder-row'
+    if(page){
+      const glyph=item.icon?el('span',item.icon):icon('file')
+      glyph.classList.add('page-symbol')
+      button.append(glyph,text)
+      visiblePages.set('shared:'+tree.id+':'+item.id,button)
+      button.onclick=()=>open(tree.id,item.id,tree.name)
+    }else{
+      button.append(icon(shown?'down':'right'),icon(!node?'cubes':shown?'folderOpen':'folder'),text)
+      button.setAttribute('aria-expanded',String(shown))
+      button.onclick=()=>{
+        if(shown)expanded.delete(item.id)
+        else expanded.add(item.id)
+        if(!node&&!shown)refresh(tree.id).catch(report)
+        else draw()
+      }
+    }
+    if(item.role)button.title+=' · '+roleLabels[item.role]
+    if(unread){
+      const badge=el('span',page?'':String(unread))
+      badge.className='shared-unread'
+      badge.setAttribute('aria-hidden','true')
+      button.append(badge)
+      button.title+=page?' · 未読':' · 未読 '+unread+'件'
+      button.setAttribute('aria-label',button.title)
+      row.dataset.unread='true'
+    }
+    more.className='shared-more';more.setAttribute('aria-expanded','false')
+    iconButton(more,'more',item.name+' の操作')
+    more.onclick=async()=>{
+      let workspace=workspaces.get(tree.id)
+      if(!workspace.nodes){
+        // 未展開のワークスペースにも、実際の権限に応じたメニューを出す。
+        if(more.hasAttribute('aria-busy'))return
+        more.focus({preventScroll:true})
+        more.setAttribute('aria-busy','true')
+        try{workspace=await read(tree.id)}
+        catch(error){report(error);return}
+        finally{more.removeAttribute('aria-busy')}
+        if(!more.isConnected||document.activeElement!==more)return
+        workspaces.set(tree.id,workspace)
+      }
+      nodeMenu(more,workspace,node)
+    }
+    row.oncontextmenu=event=>{event.stopPropagation();event.preventDefault();more.click()}
+    row.append(button,more);nav.append(row)
+  }
+  function render(){
+    const button=visiblePages.get(current())
+    if(selected===button)return
+    selected?.removeAttribute('aria-current')
+    selected=button
+    selected?.setAttribute('aria-current','true')
+  }
+  function draw(){
+    const focus=document.activeElement?.closest('#shared-pages .tree-row')
+    visiblePages.clear();nav.replaceChildren()
+    const query=search.value.trim().toLocaleLowerCase()
+    if(!workspaces.size){
+      const join=el('button','共有コードで参加')
+      join.className='shared-empty';join.prepend(icon('link'));join.onclick=()=>create('join');nav.append(join)
+    }
+    for(const tree of workspaces.values()){
+      // 子は必ず親の後ろに並ぶ。本文を開かず、子から親へ未読数を集計する。
+      const unread=new Map()
+      for(let i=(tree.nodes?.length||0)-1;i>=0;i--){
+        const node=tree.nodes[i],count=node.kind==='page'?Number(node.unread):unread.get(node.id)
+        if(count){
+          unread.set(node.id,count)
+          unread.set(node.parent,(unread.get(node.parent)||0)+count)
+        }
+      }
+      appendRow(tree,null,0,unread.get(null))
+      if(!expanded.has(tree.id))continue
+      if(loading.has(tree.id)||!tree.nodes){
+        const text=el('span',loading.has(tree.id)?'一覧を読み込んでいます…':'一覧を再取得してください')
+        text.className='shared-empty';nav.append(text);continue
+      }
+      if(!tree.nodes.length){
+        const canCreate=canWrite(tree)
+        const empty=el(canCreate?'button':'span',canCreate?'新しい共有ページ':'共有ページはありません')
+        empty.className='shared-empty'
+        if(canCreate){empty.prepend(icon('plus'));empty.onclick=()=>create('create-page',tree)}
+        nav.append(empty)
+      }
+      const children=new Map()
+      for(const node of tree.nodes){
+        if(!children.has(node.parent))children.set(node.parent,[])
+        children.get(node.parent).push(node)
+      }
+      function branch(parent,depth){
+        for(const node of children.get(parent)||[]){
+          if(query&&node.kind==='page'&&!node.name.toLocaleLowerCase().includes(query))continue
+          appendRow(tree,node,depth,unread.get(node.id))
+          if(node.kind==='folder'&&(query||expanded.has(node.id)))branch(node.id,depth+1)
+        }
+      }
+      branch(null,1)
+    }
+    render()
+    if(focus)nav.querySelector(`[data-id="${focus.dataset.id}"] button`)?.focus({preventScroll:true})
+  }
+  byId('new-page-menu').onclick=event=>menu(event.currentTarget,[['private-folder','folder','新しいフォルダ',folder],...actions])
+  byId('shared-add').onclick=event=>menu(event.currentTarget,actions)
+  label.onclick=()=>showSection(nav.hidden)
+  showSection(!preferences.sharedCollapsed)
+  for(const area of [label.parentElement,nav])area.oncontextmenu=event=>{
+    event.preventDefault();event.stopPropagation();menu(byId('shared-add'),actions)
+  }
+  search.addEventListener('input',draw)
+  api('shared',{action:'list'}).then(result=>{
+    for(const tree of result.workspaces)if(!workspaces.has(tree.id))workspaces.set(tree.id,tree)
+    draw()
+  }).catch(report)
+  function saved(workspace,id,name,icon,revision,previousRevision){
+    const page=workspaces.get(workspace)?.nodes?.find(node=>node.id===id)
+    if(!page)return
+    // 読込みの途中で一覧の方が先に更新された場合、新しい版の未読を消さない。
+    if(page.revision!==revision&&page.revision!==previousRevision){
+      if(expanded.has(workspace))refresh(workspace).catch(report)
+      return
+    }
+    const changed=page.unread||page.name!==name||page.icon!==icon
+    Object.assign(page,{name,icon,revision,unread:false})
+    if(changed)draw()
+  }
+  return {render,publish,saved,join:code=>update('join',{code}),get busy(){return busy>0}}
+}

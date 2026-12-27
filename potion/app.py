@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from . import explorer
-from .file_requests import FileRequests
+from .file_requests import FileRequests, link_code
 from .server import Server
 from .window_bar import WindowBars
 from .storage import Store
@@ -106,10 +106,27 @@ def main():
     parser.add_argument("--data-dir", type=Path, help="試験用保存先（通常は保管庫/WindowsログインID）")
     parser.add_argument("--no-tray", action="store_true", help="通知領域に常駐しない（診断用）")
     commands = parser.add_mutually_exclusive_group()
+    commands.add_argument("--open-link", help="共有ページの起動リンクを開く")
+    commands.add_argument("--register-handlers", action="store_true", help="Markdownと起動リンクのアプリ候補に登録")
     commands.add_argument("--register-open-with", action="store_true", help="このユーザーに「Potionで開く」を追加または更新")
     commands.add_argument("--unregister-open-with", action="store_true", help="このEXEの「Potionで開く」を解除")
     parser.add_argument("file", nargs="?", type=Path, help="新しいタブで開くファイル")
     args = parser.parse_args()
+    if args.open_link is not None:
+        if args.file:
+            parser.error('ファイルと起動リンクは同時に指定できません。')
+        try:
+            args.file = 'potion://open/' + link_code(args.open_link)
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.register_handlers:
+        if args.file or args.data_dir:
+            parser.error('登録には通常の保管庫を使用してください。')
+        try:
+            explorer.register_handlers(Path(load_runtime_config()['保存先フォルダ']))
+            return 0
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc) if isinstance(exc, ValueError) else 'Windowsへ登録できませんでした。')
     if args.register_open_with or args.unregister_open_with:
         if args.file:
             parser.error('右クリックメニューの設定とファイルを開く操作は別々に実行してください。')
@@ -184,13 +201,16 @@ def main():
             raise
         requests.start()
         edge = find_edge()
-        server = Server(store, local=user_root())
+        # --data-dir による隔離起動では実際の共有先を使わない。
+        shared_root = root / '共有保管庫' if args.data_dir else config['共有保管庫フォルダ'] or None
+        server = Server(store, local=user_root(), shared_root=shared_root)
+        server.allow_registration = not args.data_dir
         try:
             server.window_bars = WindowBars(edge)
         except (AttributeError, OSError):
             log.info('using standard window controls')
         if args.file:
-            server.open_external(args.file.absolute())
+            server.open_external(args.file if args.open_link else args.file.absolute())
         try: startup_preferences = server.preferences.read()
         except (OSError, ValueError):
             startup_preferences = dict(PREFERENCE_DEFAULTS)
@@ -214,11 +234,12 @@ def main():
         if config['通知領域に常駐'] and startup_preferences['closeToTray'] and not args.no_tray:
             desktop = Desktop(root, config['起動アニメーション'] and startup_preferences['launchAnimation'] and not os.environ.get('POTION_READY_EVENT'))
             refresh_explorer(desktop)
-        launch_edge(edge, url)
+        launch_edge(edge, server.origin + "/?open=1#" + server.token if args.file else url)
         log.info("started version=%s port=%s", __version__, server.server_port)
         stop = threading.Event()
         connected = False
-        while not stop.wait(0.25):
+        ready_wait = 0
+        while not stop.wait(0.05):
             try:
                 files = requests.take()
             except (OSError, ValueError):
@@ -228,8 +249,11 @@ def main():
                 connected = True
                 notify_ready()
             if desktop:
+                # 再表示した画面も通知領域から識別できるように、従来の約250ms周期で通知する。
                 if server.life.clients:
-                    desktop.send('ready')
+                    if not ready_wait:
+                        desktop.send('ready')
+                    ready_wait = (ready_wait + 1) % 5
                 event = desktop.poll()
                 if event == 'open':
                     launch_edge(edge, url)

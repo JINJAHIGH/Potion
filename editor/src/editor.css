@@ -414,3 +414,24 @@ body.dark #force-dialog [data-force]{color:#ffaca7}
 #force-dialog footer{text-align:right;margin-top:14px}
 #force-dialog #rescue{background:var(--selected);color:var(--fg)}
 body:has(#connection-warning:not([hidden])) #notice-force{display:none}
+#shared-bar{display:flex;align-items:center;gap:6px;flex:none;padding:5px clamp(8px,2vw,28px);background:var(--code);border-bottom:1px solid var(--line);font-size:12px}
+#shared-bar>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#shared-bar>.fa-icon{color:var(--blue);margin-right:2px}
+#shared-bar button{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;font-size:12px}
+#shared-edit{background:var(--selected);color:var(--fg);font-weight:600}
+#shared-edit:enabled:hover{box-shadow:inset 0 0 0 1px var(--blue)}
+.shared-view :is(#status,.auto-save,#save,#page-options,.image-actions,.resize-handle,.columns-tools,.mermaid-edit,.code-actions>button:nth-of-type(-n+2)){display:none!important}
+.shared-view :is(#emoji,.image-caption,.code-bar select){pointer-events:none}
+.shared-view #end-space{cursor:default}
+.shared-view .image-caption:placeholder-shown{visibility:hidden}
+#history-dialog{width:min(840px,94vw)}
+.history-body{display:grid;grid-template-columns:minmax(145px,30%) minmax(0,1fr);gap:12px;height:min(50vh,540px)}
+.history-body :is(nav,section){overflow:auto;overflow-wrap:anywhere}
+.history-version{display:block;width:100%;text-align:left;padding:10px;font-size:13px}
+.history-version[aria-current=true],#history-restore{background:var(--selected)}
+#history-preview{border:1px solid var(--line);border-radius:6px;padding:14px;white-space:pre-wrap}
+#history-preview img{max-width:100%}
+#history-preview :is(th,td){padding:4px;border:1px solid var(--line)}
+#history-dialog footer{display:flex;justify-content:flex-end;gap:8px}
+#history-dialog footer button{padding:8px 14px}
+@media(max-width:560px){.history-body{grid-template-columns:1fr;grid-template-rows:30% 1fr}}

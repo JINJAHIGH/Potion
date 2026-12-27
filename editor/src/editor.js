@@ -72,7 +72,14 @@ function applyPageStyle() {
   $('emoji').hidden = !attrs.icon; $('emoji').textContent = attrs.icon || ''; $('add-icon').hidden = !!attrs.icon
 }
 
-const Root = TiptapNode.create({ name: 'doc', topNode: true, content: 'pageTitle block+', addAttributes() { return { icon: { default: '' }, wide: { default: false }, small: { default: false }, font: { default: 'sans' } } } })
+const Root = TiptapNode.create({
+  name: 'doc', topNode: true, content: 'pageTitle block+',
+  addAttributes() { return { icon: { default: '' }, wide: { default: false }, small: { default: false }, font: { default: 'sans' } } },
+  // 閲覧時は本文の選択やコピーを保ち、ブロック操作やショートカット経由の変更も止める。
+  dispatchTransaction({transaction,next}){
+    if(!transaction.docChanged||this.editor.options.editable)next(transaction)
+  },
+})
 const PageTitle = TiptapNode.create({
   name: 'pageTitle', priority: 1000, content: 'inline*', marks: '', defining: true,
   parseHTML: () => [{ tag: 'h1[data-page-title]' }], renderHTML: ({ HTMLAttributes }) => ['h1', mergeAttributes(HTMLAttributes, { 'data-page-title': '', class: 'page-title' }), 0],
@@ -336,6 +343,7 @@ function updateOverlays() {
   if (!editor || loading) return
   const { selection } = editor.state
   const bubble = $('bubble'); bubble.hidden = true; $('table-tools').hidden = true
+  if(!editor.isEditable)return
   if (menuMode === 'context'||blockPanel||blocks.active()) return
   if (!selection.empty && !(selection instanceof NodeSelection) && !editor.isActive('codeBlock') && !editor.isActive('rawBlock') && selection.$from.parent.type.name !== 'pageTitle' && !editor.view.composing) {
     const a = editor.view.coordsAtPos(selection.from), b = editor.view.coordsAtPos(selection.to)
@@ -364,6 +372,7 @@ function hoveredBlock(target) {
   return found
 }
 function showHandle(target, x, y) {
+  if(!editor?.isEditable)return
   if (dragBlock || menuMode || blocks.selecting() || target.closest('#handles')) return
   const block = hoveredBlock(target)
   if (!block) {
@@ -434,6 +443,7 @@ document.addEventListener('drop', event => {
 }, true)
 
 async function importFiles(files, pos = editor.state.selection.from) {
+  if(!editor.isEditable)return
   const session = generation
   for (const file of files) {
     if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 8 * 1024 * 1024) { toast('8MB以下のPNG・JPEGを選んでください'); continue }
@@ -449,6 +459,7 @@ async function importFiles(files, pos = editor.state.selection.from) {
   }
 }
 function imageMenu(){
+ if(Note.sharedPage?.()){closeMenu();$('image-file').click();return}
  const rect=editor.view.coordsAtPos(imagePosition??editor.state.selection.from);menuMode='image'
  renderMenu([
   {symbol:'image',label:'画像を埋め込む',description:'ページ内に保存します。',run:()=>{closeMenu();$('image-file').click()}},
@@ -468,7 +479,7 @@ function pageMenu(section='page') {
     title='書き出す';items=[back,...[['markdown','Markdown'],['html','HTML'],['text','テキストファイル'],['pdf','PDF']].map(([format,label])=>({symbol:'file',label,run:run({type:section,format})}))]
   }else items=[
     {symbol:'copy',label:'ページのコンテンツをコピー',run:run('copy')},
-    {symbol:'copy',label:'複製',run:run('duplicate')},
+    {symbol:'copy',label:Note.sharedPage?.()?'個人ページにコピー':'複製',run:run('duplicate')},
     {symbol:'layout',label:'外観とレイアウト',shortcut:'›',run:()=>pageMenu('appearance')},
     {symbol:'import',label:'開く',shortcut:'Ctrl+O',run:run('open')},
     {symbol:'export',label:'書き出す',shortcut:'›',run:()=>pageMenu('export')},
@@ -479,8 +490,13 @@ function pageMenu(section='page') {
     {symbol:'exit',label:'保存してPotionを終了',run:run('exit')},
     {symbol:'exit',label:'強制実行…',run:run('force')},
   ]
-  if(section==='page'&&window.Note.externalFile?.())items=items.filter(item=>item.label!=='パスワード保護')
+  if(section==='page'){
+    if(Note.externalFile?.()||Note.sharedPage?.())items=items.filter(item=>item.label!=='パスワード保護')
+    else items.splice(2,0,{id:'shared-publish',symbol:'link',label:'共有ページにコピー',run:run('publish')})
+    if(!editor.isEditable)items=items.filter(item=>!['外観とレイアウト','保存'].includes(item.label))
+  }
   renderMenu(items,title,r.right-290,r.bottom+6,{compact:true})
+  items.forEach((item,i)=>{if(item.id)$('menu').querySelectorAll('.menu-item')[i].id=item.id})
   if(section==='appearance'){
     const options=el('div','font-options')
     for(const [id,label] of [['sans','標準'],['serif','明朝'],['mono','等幅']]){
@@ -574,6 +590,7 @@ document.addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey) {
     const key = event.key.toLowerCase()
     if (['s', 'o', 'n'].includes(key)) { event.preventDefault(); event.stopPropagation(); sendAction(key === 's' ? (event.shiftKey ? 'saveAs' : 'save') : key === 'o' ? 'open' : 'new') }
+    if(!editor.isEditable)return
     if (key === 'k') { event.preventDefault(); event.stopPropagation(); linkMenu() }
     if (key === 'd' && document.activeElement === editor.view.dom) { event.preventDefault(); const { $from } = editor.state.selection; if ($from.depth > 0 && $from.parent.type.name !== 'pageTitle') editor.chain().insertContentAt($from.after(), $from.parent.toJSON()).run() }
   }
@@ -602,7 +619,24 @@ function createEditor(content) {
 }
 window.Note = {
   imagesReady:()=>Promise.all([...editor.view.dom.querySelectorAll('.image-block,.mermaid-preview:not([hidden])')].map(dom=>imageJobs.get(dom))),
-  setTabsEditable:(ids,value)=>{for(const id of ids){const target=id===activeTab?editor:tabEditors.get(id)?.editor;target?.setEditable(value,false)}},
+  setTabsEditable:(ids,value)=>{
+    for(const id of ids){
+      const target=id===activeTab?editor:tabEditors.get(id)?.editor
+      target?.setEditable(value,false)
+      if(id===activeTab&&!value){
+        closeMenu();closeEmojiPicker();clearDrag();blocks.reset()
+        $('bubble').hidden=$('table-tools').hidden=true
+      }
+    }
+  },
+  reloadTab(id,payload,editable){
+    if(id!==activeTab)throw Error('表示中のページを確認してください。')
+    const scroll=$('scroll').scrollTop
+    Note.load(payload)
+    Note.setTabsEditable([id],editable)
+    tabEditors.set(id,{editor,assets,revision,savedJSON,currentPath,warning,scroll})
+    $('scroll').scrollTop=scroll
+  },
   refreshOutline:()=>{updateStatus()},
   copy:(format='markdown',whole=false)=>copyContent(editor,format,whole),
   clipboardContent:whole=>clipboardContent(editor,whole),

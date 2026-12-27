@@ -5,8 +5,9 @@ self.onmessage=async({data})=>{
     const assets={...(cache.get(data.id)||{}),...data.assets}; cache.set(data.id,assets)
     const body={client:data.client,id:data.id,revision:data.revision,document:data.document,
       assets:Object.fromEntries(data.used.map(key=>[key,assets[key]]))}
-    const response=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json','X-Potion-Token':data.token},
-      body:JSON.stringify(body),signal:AbortSignal.timeout(30000)})
+    if(data.workspace)Object.assign(body,{action:'save',workspace:data.workspace,id:data.pageId})
+    const response=await fetch(data.workspace?'/api/shared':'/api/save',{method:'POST',headers:{'Content-Type':'application/json','X-Potion-Token':data.token},
+      body:JSON.stringify(body),signal:AbortSignal.timeout(data.workspace?130000:30000)})
     const result=await response.json()
     if(!response.ok) throw Error(result.error||'保存できませんでした。')
     self.postMessage({request:data.request,result})

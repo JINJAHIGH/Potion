@@ -69,7 +69,7 @@ export function saveTransport(token,client) {
     known.set(value.id,cached)
     const request=++sequence; requests.set(request,{resolve,reject})
     // 画像は初回だけ複製。JSON化とfetchは別スレッドで行う。
-    try {worker.postMessage({request,token,client,id:value.id,revision:value.revision,document:value.document,assets:fresh,used:Object.keys(value.assets)})}
+    try {worker.postMessage({request,token,client,id:value.id,workspace:value.workspace,pageId:value.pageId,revision:value.revision,document:value.document,assets:fresh,used:Object.keys(value.assets)})}
     catch(error){requests.delete(request);known.delete(value.id);reject(error)}
   })
   send.forget=id=>{known.delete(id);worker?.postMessage({forget:id})}

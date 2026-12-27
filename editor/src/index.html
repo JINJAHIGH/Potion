@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="diagram-window.css"><link rel="stylesheet" href="diagram-selection.css">
 <link rel="stylesheet" href="diagram-data.css">
 <link rel="stylesheet" href="window-bar.css">
+<link rel="stylesheet" href="shared.css">
 </head>
 <body><div id="workspace">
 <aside id="sidebar" aria-label="ページ一覧">
@@ -16,11 +17,19 @@
   <div class="sidebar-scroll">
     <button id="sidebar-search" aria-label="ページを検索"></button>
     <input id="search" type="search" placeholder="ページを検索" aria-label="ページ名を検索">
-    <button id="new-page" title="新しいページ">＋ 新しいページ</button>
+    <div class="new-page-group">
+      <button id="new-page" title="新しいページ">＋ 新しいページ</button>
+      <button id="new-page-menu" title="フォルダやワークスペースを作成" aria-label="フォルダやワークスペースを作成" aria-controls="shared-menu" aria-expanded="false">▼</button>
+    </div>
     <button id="recent-label" class="section-label" aria-expanded="true" title="最近開いたページ">最近開いたページ</button>
     <nav id="recent-pages" aria-label="最近開いたページ"></nav>
     <button id="pages-label" class="section-label" aria-expanded="true" title="ページ">ページ</button>
     <nav id="pages"></nav>
+    <div class="shared-heading">
+      <button id="shared-label" class="section-label" aria-controls="shared-pages" aria-expanded="true" title="共有ページ">共有ページ</button>
+      <button id="shared-add" aria-controls="shared-menu" aria-expanded="false" title="ワークスペースを追加" aria-label="ワークスペースを追加">＋</button>
+    </div>
+    <nav id="shared-pages" aria-label="共有ページ"></nav>
     <div id="recovery"></div>
   </div>
   <div class="sidebar-bottom">
@@ -45,6 +54,7 @@
   </div>
 </div>
 <header><div class="breadcrumb"><button id="sidebar-toggle" aria-label="ページ一覧を表示">☰</button><span class="page-glyph">▤</span><span id="page-kind">ページ</span><span class="crumb-slash">/</span><span id="crumb">無題</span><label class="auto-save"><input id="auto-save" type="checkbox" checked>自動保存</label></div><div class="page-actions"><span id="status" role="status">読み込み中…</span><button id="open" title="開く (Ctrl+O)">開く</button><button id="save" title="保存 (Ctrl+S)">保存</button><button id="page-menu" class="icon-button" title="ページの設定と操作" aria-label="ページの設定と操作">•••</button></div></header>
+<div id="shared-bar" hidden></div>
 <div id="connection-warning" role="alert" hidden>
   <span>Potion本体に接続できません。画面を閉じずにお待ちください。<span id="restart-help"></span></span>
   <button id="reconnect">接続を再試行</button><button id="restart">再起動</button><button id="connection-force">強制実行…</button>
@@ -68,5 +78,6 @@
 <div id="bubble" class="popover" hidden role="toolbar" aria-label="文字の書式"><button data-format="type">テキスト ▾</button><i></i><button data-format="bold" title="太字 (Ctrl+B)"><b>B</b></button><button data-format="italic" title="斜体 (Ctrl+I)"><em>I</em></button><button data-format="underline" title="下線 (Ctrl+U)"><u>U</u></button><button data-format="strike" title="取り消し線"><s>S</s></button><button data-format="code" title="インラインコード">&lt;&gt;</button><i></i><button data-format="color" title="文字色">文字色</button><button data-format="highlight" title="薄黄色で強調">ハイライト</button><button data-format="link" title="リンク (Ctrl+K)">リンク</button></div>
 <div id="menu" class="popover" hidden></div><div id="table-tools" class="popover" hidden></div><div id="drop-line" hidden></div><div id="toast" role="status" hidden></div>
 <div id="sidebar-menu" class="popover" hidden><button data-mode="closed">折りたたむ</button></div><input id="image-file" type="file" accept="image/png,image/jpeg" multiple hidden>
+<div id="shared-menu" class="popover" hidden></div>
 <script type="module" src="app.js"></script>
 </body></html>

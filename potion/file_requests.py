@@ -2,11 +2,20 @@
 
 import ctypes
 import mmap
+import re
 from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
 
 from .desktop import show_event
+
+
+def link_code(value):
+    """URLからは固定長の共有IDだけを受け取り、任意のパスを解決しない。"""
+    match = re.fullmatch(r'potion://open/(pot-[0-9a-f]{32}(?:-[0-9a-f]{32})?)/?', value, re.I | re.ASCII)
+    if not match:
+        raise ValueError("Potionの起動リンクが正しくありません。")
+    return 'POT-' + match[1][4:].lower()
 
 
 class FileRequests:
@@ -45,7 +54,7 @@ class FileRequests:
             self.owner = True
 
     def forward(self, path):
-        value = str(path.absolute())
+        value = 'potion://open/' + link_code(path) if isinstance(path, str) else str(path.absolute())
         if any(ord(char) < 32 for char in value):
             raise ValueError("ファイル名が不正です。")
         data = value.encode("utf-8") + b"\n\0"
@@ -65,8 +74,16 @@ class FileRequests:
             end = self.buffer.find(b"\0", 1)
             data = self.buffer[1:end]
             self.buffer[1:end] = bytes(len(data))
-        return [path for name in data.split(b"\n")[:32]
-                if name and (path := Path(name.decode("utf-8"))).is_absolute()]
+        requests = []
+        for name in data.split(b"\n")[:32]:
+            if not name:
+                continue
+            value = name.decode("utf-8")
+            if value.lower().startswith('potion:'):
+                requests.append('potion://open/' + link_code(value))
+            elif Path(value).is_absolute():
+                requests.append(Path(value))
+        return requests
 
     def close(self):
         try:

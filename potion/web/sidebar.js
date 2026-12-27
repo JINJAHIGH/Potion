@@ -5,6 +5,7 @@ export function initSidebar(preferences, save) {
   const workspace=document.getElementById('workspace'),sidebar=document.getElementById('sidebar')
   const toggle=document.getElementById('sidebar-toggle'),pin=document.getElementById('sidebar-pin'),grip=document.getElementById('sidebar-resize')
   const menu=document.getElementById('sidebar-menu'),search=document.getElementById('search'),quickSearch=document.getElementById('sidebar-search')
+  const sharedMenu=document.getElementById('shared-menu')
   const narrow=matchMedia('(max-width:680px)')
   let pinned=preferences.sidebarPinned,width=preferences.sidebarWidth
   let preview=false,drawer=false,over=false,dragging=false,timer
@@ -47,6 +48,8 @@ export function initSidebar(preferences, save) {
   pin.onclick=toggleOpen
   document.getElementById('recent-label').prepend(icon('undo'))
   document.getElementById('pages-label').prepend(icon('list'))
+  document.getElementById('shared-label').prepend(icon('link'))
+  iconButton(document.getElementById('shared-add'),'plus')
   iconButton(quickSearch,'search','ページを検索')
   quickSearch.onclick=()=>{change(true);search.focus()}
   sidebar.addEventListener('dblclick',event=>{
@@ -58,7 +61,7 @@ export function initSidebar(preferences, save) {
   // 一時表示は幅・固定設定を書き換えず、入力中やメニュー操作中は折りたたまない。
   function schedulePreview() {
     clearTimeout(timer)
-    if(narrow.matches||pinned||over===preview||dragging||!menu.hidden||document.activeElement===search)return
+    if(narrow.matches||pinned||over===preview||dragging||!menu.hidden||!sharedMenu.hidden||document.activeElement===search)return
     timer=setTimeout(()=>{
       if(over&&document.querySelector('dialog[open]'))return
       preview=over
@@ -85,13 +88,14 @@ export function initSidebar(preferences, save) {
   })
   for(const button of menu.querySelectorAll('button'))button.onclick=()=>{change(button.dataset.mode==='pinned');menu.hidden=true}
   menu.addEventListener('click',schedulePreview)
+  sharedMenu.addEventListener('dismiss',schedulePreview)
   document.addEventListener('pointerdown',event=>{
-    if(menu.contains(event.target))return
+    if(menu.contains(event.target)||sharedMenu.contains(event.target)||event.target.closest('.shared-dialog'))return
     if(!menu.hidden){menu.hidden=true;schedulePreview()}
     if(drawer&&!sidebar.contains(event.target)&&!toggle.contains(event.target))change(false)
   })
   document.addEventListener('keydown',event=>{
-    if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||document.querySelector('dialog[open]'))return
+    if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!sharedMenu.hidden||document.querySelector('dialog[open]'))return
     if(!menu.hidden){menu.hidden=true;schedulePreview();return}
     if(preview||drawer){
       const trigger=drawer?toggle:pin

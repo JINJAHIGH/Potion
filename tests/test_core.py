@@ -167,6 +167,19 @@ class ServerTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_window_controls_require_authorization_and_belong_to_one_client(self):
+        self.assertEqual(self.request('/api/window', {'action': 'prepare'}), (200, {'enabled': False}))
+        with patch.object(self.server, 'window_bars') as bars:
+            bars.dispatch.return_value = {'enabled': True}
+            for headers in [{'X-Potion-Token': ''}, {'Origin': 'http://example.invalid'}, {'Host': 'evil.invalid'}]:
+                self.assertEqual(self.request('/api/window', {'action': 'close'}, **headers)[0], 403)
+            bars.dispatch.assert_not_called()
+            self.assertEqual(self.request('/api/window', {'action': 'toggle', 'hwnd': 123})[0], 200)
+            bars.dispatch.assert_called_once_with('test', 'toggle')
+            self.assertIsNone(self.server.life.exit_id)
+            self.request('/api/leave', {'token': self.server.token})
+            bars.release.assert_called_once_with('test')
+
     def test_restart_requires_authorization_and_all_windows(self):
         for headers in [{'X-Potion-Token': ''}, {'Origin': 'http://example.invalid'}, {'Host': 'evil.invalid'}]:
             self.assertEqual(self.request('/api/restart', {}, **headers)[0], 403)

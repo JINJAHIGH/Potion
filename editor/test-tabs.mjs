@@ -13,7 +13,8 @@ try{
   page=await context.newPage();page.setDefaultTimeout(15000)
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
   await page.goto(session.url)
-  const saved=()=>page.waitForFunction(()=>document.getElementById('status').textContent==='保存済み')
+  // タブを離れたときの保存と、Undo/Redo後の保存が直列に完了するまで待つ。
+  const saved=()=>page.waitForFunction(()=>document.getElementById('status').textContent==='保存済み',null,{timeout:35000})
   await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
   await page.locator('.page-title').click();await page.keyboard.insertText('タブA');await page.keyboard.press('Enter');await page.keyboard.insertText('最初の本文')
   await saved()
@@ -68,10 +69,12 @@ try{
   await page.mouse.move(30,160);assert.equal(await page.locator('#workspace').evaluate(el=>el.classList.contains('sidebar-collapsed')),true)
   await page.mouse.move(900,80);await page.waitForTimeout(1200)
   assert.equal(await page.locator('#workspace').evaluate(el=>el.classList.contains('sidebar-collapsed')),true)
+  const pinned=page.waitForResponse(r=>r.url().endsWith('/api/preferences')&&r.ok()&&r.request().postDataJSON().patch?.sidebarPinned===true)
   await page.locator('#sidebar-toggle').dblclick()
   assert.equal(await page.locator('#workspace').evaluate(el=>el.classList.contains('sidebar-pinned')),true)
-  await page.waitForTimeout(800)
+  await pinned
   await page.reload();await saved()
+  await page.locator('.document-tab').nth(1).waitFor()
   assert.equal(await page.locator('.document-tab').count(),2)
   await page.locator('#emoji').click();assert.match(await page.locator('#emoji-group-recent').innerText(),/😀/);await page.keyboard.press('Escape')
 

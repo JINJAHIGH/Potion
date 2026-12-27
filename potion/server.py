@@ -100,6 +100,7 @@ class Server(ThreadingHTTPServer):
     block_on_close = True
 
     def __init__(self, store, *, local=None):
+        self.window_bars = None
         self.page_credentials = {}
         self.slots = threading.BoundedSemaphore(32)
         self.request_queue_size = 32
@@ -118,6 +119,11 @@ class Server(ThreadingHTTPServer):
 
     def open_external(self, path):
         self.external.enqueue(path)
+
+    def server_close(self):
+        super().server_close()
+        if self.window_bars:
+            self.window_bars.release()
 
     def process_request(self, request, address):
         if not self.slots.acquire(blocking=False):
@@ -189,7 +195,8 @@ class Handler(BaseHTTPRequestHandler):
             "index.html", "app.js", "editor.js", "editor.css", "vendor.js", "mermaid.js",
             "diagram-editor.js", "diagram-window.js", "diagram-window.css", "diagram-selection.css",
             "diagram-catalog.js", "diagram-data.js", "diagram-data.css", "diagram-fields.js",
-            "diagram-export.js", "diagrams.js", "tab-windows.js", "toc.js", "save-worker.js",
+            "diagram-export.js", "diagrams.js", "tab-windows.js", "tab-strip.js", "window-bar.js",
+            "window-bar.css", "toc.js", "save-worker.js",
             "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
             "sidebar.js", "block-menu.js", "block-selection.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
             *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
@@ -246,6 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 protection.credentials.reset(context)
             if self.path == "/api/leave":
+                if self.server.window_bars:
+                    self.server.window_bars.release(body['client'])
                 self.server.life.touch(body.get("client"), True)
                 self.server.page_credentials.pop(body["client"], None)
                 self.server.external.close(body["client"])
@@ -269,6 +278,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, body):
         store = self.server.store
+        if self.path == '/api/window':
+            if not self.server.window_bars:
+                return {'enabled': False}
+            return self.server.window_bars.dispatch(body['client'], body.get('action'))
         if self.path == '/api/diagram-export':
             return self.server.diagram_exports.dispatch(body)
         if self.path == '/api/external-open':

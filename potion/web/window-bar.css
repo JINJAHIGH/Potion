@@ -1,0 +1,38 @@
+/* Edgeのアプリ画面で枠を統合できたときだけ右端を確保する。 */
+#tab-bar.integrated {
+  padding-right:0;
+  user-select:none;
+  border-top:1px solid var(--line);
+}
+.integrated #new-tab {height:34px}
+#window-controls {
+  display:flex;
+  flex:none;
+  margin:-5px 0 -4px auto;
+  padding-left:clamp(24px,4vw,64px);
+}
+#window-controls button {
+  display:grid;
+  place-items:center;
+  width:46px;
+  height:43px;
+  padding:0;
+  border-radius:0;
+  outline-offset:-3px;
+  transform:none;
+}
+#window-controls svg {width:12px;height:12px;fill:none;stroke:currentColor;pointer-events:none}
+#window-controls button:hover {background:var(--line)}
+#window-controls button:active {background:var(--selected)}
+#window-close:hover {background:#c42b1c!important;color:white}
+#window-close:active {background:#a92619!important}
+#window-controls:not(.maximized) .restore,#window-controls.maximized .maximize {display:none}
+#window-resize {position:fixed;inset:0 0 auto;height:4px;cursor:ns-resize;z-index:40}
+#window-resize::before,#window-resize::after {content:'';position:absolute;top:0;width:8px;height:100%}
+#window-resize::before {left:0;cursor:nwse-resize}
+#window-resize::after {right:0;cursor:nesw-resize}
+@media(max-width:680px){
+  #window-controls {padding-left:18px}
+  #window-controls button {width:34px}
+}
+@media print {#window-resize{display:none}}

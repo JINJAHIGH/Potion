@@ -51,7 +51,18 @@ export function createTree({api,pages,current,title,openPage,protection,createPa
       const label=document.createElement('span');label.className='tree-label';label.textContent=button.title
       if(node.kind==='folder'){
         const expanded=!collapsed.has(node.id);button.append(icon(expanded?'down':'right'),icon(expanded?'folderOpen':'folder'),label);button.querySelectorAll('svg')[1].style.color=node.color||'';row.setAttribute('aria-expanded',String(expanded));button.onclick=()=>{parent=node.id;toggle(node.id)}
-      }else{button.append(...(pageMap.get(node.id)?.protected?[document.createTextNode('🔒 ')]:[]),(window.Note.tabInfo(node.id).icon||pageMap.get(node.id)?.icon)?document.createTextNode((window.Note.tabInfo(node.id).icon||pageMap.get(node.id).icon)+' '):icon('file'),label);button.setAttribute('aria-current',String(current()===node.id));button.onclick=()=>{parent=node.parent;openPage(node.id)}}
+      }else{
+        const page=pageMap.get(node.id),emoji=window.Note.tabInfo(node.id).icon||page.icon
+        if(page.protected){
+          const lock=document.createElement('span');lock.className='page-lock';lock.textContent='🔒';button.append(lock)
+        }
+        const symbol=emoji?document.createElement('span'):icon('file')
+        if(emoji)symbol.textContent=emoji
+        symbol.classList.add('page-symbol')
+        button.append(symbol,label)
+        button.setAttribute('aria-current',String(current()===node.id))
+        button.onclick=()=>{parent=node.parent;openPage(node.id)}
+      }
       row.append(button);row.ondragstart=event=>{dragged=node.id;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-potion-tree',node.id);row.classList.add('tree-dragging')}
       row.ondragend=()=>{dragged=null;for(const item of nav.querySelectorAll('[data-drop]'))delete item.dataset.drop;row.classList.remove('tree-dragging')}
       row.ondragover=event=>{if(!dragged)return;event.preventDefault();event.stopPropagation();const rect=row.getBoundingClientRect(),ratio=(event.clientY-rect.top)/rect.height;row.dataset.drop=node.kind==='folder'&&ratio>.25&&ratio<.75?'inside':ratio<.5?'before':'after';event.dataTransfer.dropEffect='move'}

@@ -4,8 +4,46 @@
 <title>Potion</title><link rel="icon" href="favicon.ico"><link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="diagram-window.css"><link rel="stylesheet" href="diagram-selection.css">
 <link rel="stylesheet" href="diagram-data.css">
+<link rel="stylesheet" href="window-bar.css">
 </head>
-<body><div id="workspace"><aside id="sidebar" aria-label="ページ一覧"><div class="sidebar-scroll"><div class="brand"><img src="potion.png" width="32" height="32" alt=""><div class="brand-name"><strong>Potion</strong><small id="version"></small></div><button id="sidebar-pin" aria-label="折りたたむ">«</button></div><input id="search" type="search" placeholder="ページを検索" aria-label="ページ名を検索"><button id="new-page">＋ 新しいページ</button><button id="recent-label" class="section-label" aria-expanded="true">最近開いたページ</button><nav id="recent-pages" aria-label="最近開いたページ"></nav><button id="pages-label" class="section-label" aria-expanded="true">ページ</button><nav id="pages"></nav><div id="recovery"></div></div><div class="sidebar-bottom"><button id="settings">設定</button><button id="theme" aria-label="明るい表示と暗い表示を切り替え">◐ 外観モード切替</button></div><div id="sidebar-resize" role="separator" tabindex="0" aria-label="ページ一覧の幅" aria-orientation="vertical"></div></aside><div id="main-pane"><div id="tab-bar"><div id="tabs" role="tablist" aria-label="開いているページ"></div><button id="new-tab" aria-label="新しいタブ" title="新しいページをタブで開く">＋</button></div>
+<body><div id="workspace">
+<aside id="sidebar" aria-label="ページ一覧">
+  <div class="brand">
+    <button id="sidebar-pin" aria-label="折りたたむ" aria-controls="sidebar">«</button>
+    <img src="potion.png" width="32" height="32" alt="">
+    <div class="brand-name"><strong>Potion</strong><small id="version"></small></div>
+  </div>
+  <div class="sidebar-scroll">
+    <button id="sidebar-search" aria-label="ページを検索"></button>
+    <input id="search" type="search" placeholder="ページを検索" aria-label="ページ名を検索">
+    <button id="new-page" title="新しいページ">＋ 新しいページ</button>
+    <button id="recent-label" class="section-label" aria-expanded="true" title="最近開いたページ">最近開いたページ</button>
+    <nav id="recent-pages" aria-label="最近開いたページ"></nav>
+    <button id="pages-label" class="section-label" aria-expanded="true" title="ページ">ページ</button>
+    <nav id="pages"></nav>
+    <div id="recovery"></div>
+  </div>
+  <div class="sidebar-bottom">
+    <button id="settings" title="設定">設定</button>
+    <button id="theme" title="外観モード切替" aria-label="明るい表示と暗い表示を切り替え">◐ 外観モード切替</button>
+  </div>
+  <div id="sidebar-resize" role="separator" tabindex="0" aria-label="ページ一覧の幅" aria-orientation="vertical"></div>
+</aside>
+<div id="main-pane"><div id="tab-bar">
+  <div id="tabs" role="tablist" aria-label="開いているページ"></div>
+  <button id="new-tab" aria-label="新しいタブ" title="新しいページをタブで開く">＋</button>
+  <div id="window-controls" role="group" aria-label="ウィンドウ操作" hidden>
+    <button id="window-minimize" aria-label="最小化" title="最小化">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10"/></svg>
+    </button>
+    <button id="window-maximize" aria-label="最大化" title="最大化">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path class="maximize" d="M1.5 1.5h9v9h-9z"/><path class="restore" d="M3.5 3.5v-2h7v7h-2m-7-5h7v7h-7z"/></svg>
+    </button>
+    <button id="window-close" aria-label="ウィンドウを閉じる" title="ウィンドウを閉じる">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1 1 10 10m0-10L1 11"/></svg>
+    </button>
+  </div>
+</div>
 <header><div class="breadcrumb"><button id="sidebar-toggle" aria-label="ページ一覧を表示">☰</button><span class="page-glyph">▤</span><span id="page-kind">ページ</span><span class="crumb-slash">/</span><span id="crumb">無題</span><label class="auto-save"><input id="auto-save" type="checkbox" checked>自動保存</label></div><div class="page-actions"><span id="status" role="status">読み込み中…</span><button id="open" title="開く (Ctrl+O)">開く</button><button id="save" title="保存 (Ctrl+S)">保存</button><button id="page-menu" class="icon-button" title="ページの設定と操作" aria-label="ページの設定と操作">•••</button></div></header>
 <div id="connection-warning" role="alert" hidden>
   <span>Potion本体に接続できません。画面を閉じずにお待ちください。<span id="restart-help"></span></span>

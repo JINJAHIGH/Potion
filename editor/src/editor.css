@@ -31,7 +31,7 @@ body,#sidebar{transition:background-color var(--motion-normal),color var(--motio
 button{transition:background-color var(--motion-fast),color var(--motion-fast),box-shadow var(--motion-fast)}
 button:not([draggable]):active{transform:scale(.97)}
 .popover:not([hidden]){transform-origin:top left;animation:potion-pop var(--motion-fast) var(--motion-ease)}
-#handles{padding:0 4px 0 0;z-index:30}#handles button{touch-action:none}
+#handles{padding:0 4px 0 0;z-index:20}#handles button{touch-action:none}
 #handles:not([hidden]){animation:potion-fade 100ms ease-out}
 #notice:not([hidden]),#toast:not([hidden]),.recovery-row{animation:potion-slide var(--motion-normal) var(--motion-ease)}
 .page-row[aria-current=true]{animation:potion-select var(--motion-normal) ease-out}
@@ -50,26 +50,113 @@ button:not([draggable]):active{transform:scale(.97)}
 @media(max-width:680px){#workspace.sidebar-open #sidebar{animation:potion-sidebar var(--motion-normal) var(--motion-ease)}}
 @keyframes potion-sidebar{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
 
-/* タブとページ一覧 */
-#workspace{grid-template-columns:var(--sidebar-width,236px) minmax(0,1fr);transition:grid-template-columns 220ms cubic-bezier(.65,0,.35,1)}
-#workspace.sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}
-#sidebar{position:relative;overflow:hidden;padding-top:18px;min-width:0}
-.brand{padding:0 0 14px;gap:6px;white-space:nowrap}.brand strong{font-size:20px}.brand #version{font-size:9px}
-#sidebar-pin{flex:none;font-size:20px;padding:2px 5px}
+/* 一時表示中は左列を広げずに、ページ一覧だけを本文の上に重ねる。 */
+#workspace {
+  --rail-width:68px;
+  --sidebar-width:236px;
+  --sidebar-motion:var(--motion-normal) cubic-bezier(.65,0,.35,1);
+  grid-template-columns:var(--sidebar-width) minmax(0,1fr);
+  transition:grid-template-columns var(--sidebar-motion);
+}
+#workspace:is(.sidebar-collapsed,.sidebar-preview){grid-template-columns:var(--rail-width) minmax(0,1fr)}
+#sidebar {
+  position:relative;z-index:25;min-width:0;width:var(--sidebar-width);
+  overflow:hidden;padding:6px 8px 12px;
+  transition:width var(--sidebar-motion),row-gap var(--sidebar-motion),box-shadow var(--motion-normal),
+    background-color var(--motion-normal),color var(--motion-normal);
+}
+.sidebar-collapsed #sidebar{width:var(--rail-width);row-gap:6px}
+.sidebar-preview #sidebar{box-shadow:8px 0 24px #16082b18}
+.sidebar-resizing #sidebar{transition:none}
 #sidebar-toggle{display:block}
-.sidebar-collapsed #sidebar{padding-left:13px;padding-right:13px}
-.sidebar-collapsed .brand>*:not(img),.sidebar-collapsed #sidebar>.workspace-label,.sidebar-collapsed #search,.sidebar-collapsed .section-label,.sidebar-collapsed #recovery,.sidebar-collapsed .sidebar-bottom{display:none}
-.sidebar-collapsed #new-page{font-size:0;padding:6px}.sidebar-collapsed #new-page:before{content:'＋';font-size:22px}
-.sidebar-collapsed .page-row{font-size:0;padding:10px}.sidebar-collapsed .page-row:before{font-size:18px;padding:0}
+
+/* 展開ボタンはスクロールの外に置き、一時表示でも同じ場所で固定できる。 */
+.brand{position:relative;flex:none;height:72px;padding:0 10px;white-space:nowrap}
+.brand-name{min-width:0;overflow:hidden}
+.brand strong{font-size:20px;line-height:1.4}
+.brand img,.brand-name{transition:transform var(--sidebar-motion),opacity var(--motion-fast)}
+#sidebar-pin {
+  position:absolute;right:4px;top:20px;display:flex;align-items:center;
+  width:32px;height:32px;padding:0 6px;font-size:20px;color:var(--muted);
+}
+:is(.sidebar-collapsed,.sidebar-preview) .brand img,
+.sidebar-preview .brand-name{transform:translateY(20px)}
+:is(.sidebar-collapsed,.sidebar-preview) #sidebar-pin{top:0;left:10px;right:auto}
+.sidebar-collapsed #sidebar-pin svg{transform:rotate(180deg)}
+.sidebar-preview #sidebar-pin{font-size:14px;width:calc(100% - 20px);padding-left:9px;gap:12px}
+.sidebar-preview #sidebar-pin:after{content:attr(aria-label);font-size:12px}
+#sidebar-search{display:none}
+#search,#sidebar-search{height:36px}
+
+/* 幅と同じ進み方で上下の余白も詰める。アイコン自体のサイズは変えない。 */
+#sidebar .sidebar-scroll{transition:row-gap var(--sidebar-motion)}
+#sidebar .sidebar-bottom{transition:padding-top var(--sidebar-motion)}
+#sidebar :is(#new-page,.section-label,.page-row,.folder-row,.sidebar-bottom button){
+  transition:min-height var(--sidebar-motion),height var(--sidebar-motion),padding-block var(--sidebar-motion),
+    margin-block var(--sidebar-motion),background-color var(--motion-fast),color var(--motion-fast),box-shadow var(--motion-fast);
+}
+.sidebar-collapsed #sidebar .sidebar-scroll{row-gap:3px}
+.sidebar-collapsed #sidebar .sidebar-bottom{padding-top:6px}
+
+/* スクロールバーの有無で中心をずらさない。 */
+#sidebar :is(.sidebar-scroll,#pages,#recent-pages,#recovery) {
+  overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable both-edges;
+}
+#sidebar ::-webkit-scrollbar{width:4px;height:4px}
+#sidebar ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted) 40%,transparent);border-radius:4px}
+#sidebar ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+#sidebar :is(#new-page,.section-label,.sidebar-bottom button,#recent-pages .page-row){
+  display:flex;align-items:center;white-space:nowrap;overflow:hidden;
+}
+#sidebar :is(#new-page,.sidebar-bottom button,#recent-pages .page-row){min-height:34px;gap:9px;padding:6px 14px}
+#sidebar #recent-pages .page-row{padding-inline:10px}
+.sidebar-collapsed #sidebar :is(#new-page,.sidebar-bottom button,.page-row,.folder-row){min-height:30px;padding-block:3px}
+.sidebar-collapsed #sidebar #recent-pages .page-row{margin-block:1px}
+#sidebar :is(#new-page,.sidebar-bottom button,#sidebar-search,#recent-pages .page-row)>.fa-icon{width:16px;height:16px;margin:0}
+#sidebar .section-label{height:26px}
+#sidebar .section-label:before{font-size:12px}
+#sidebar .section-label .fa-icon{display:none}
+.sidebar-collapsed #sidebar .section-label{position:relative;height:24px;padding-block:0}
+.sidebar-collapsed #sidebar .section-label:before{position:absolute;right:1px;font-size:10px}
+.sidebar-collapsed #sidebar .section-label .fa-icon{display:block;width:14px;height:14px;margin:0}
+.sidebar-collapsed .tree-row .page-lock + .page-symbol{display:none}
+#sidebar :is(.tree-label,#recent-pages span){transition:opacity var(--motion-fast)}
+.sidebar-collapsed :is(.brand-name,.tree-label,#recent-pages span){opacity:0;pointer-events:none}
+.sidebar-collapsed :is(#search,#recovery,.empty-list,.folder-row>.fa-icon:first-child){display:none}
+.sidebar-collapsed :is(.sidebar-scroll,.sidebar-bottom){max-width:calc(var(--rail-width) - 17px)}
+.sidebar-collapsed #sidebar :is(#new-page,#sidebar-search,.section-label,.sidebar-bottom button,.page-row,.folder-row) {
+  display:flex;align-items:center;justify-content:center;gap:0;padding-inline:0;
+}
+.sidebar-collapsed #sidebar :is(#new-page,.section-label,.sidebar-bottom button){font-size:0}
+.sidebar-collapsed #sidebar-search{color:var(--muted)}
+.sidebar-collapsed .tree-row{padding-left:0}
+.sidebar-collapsed :is(.tree-label,#recent-pages span){max-width:0}
 #sidebar-resize{position:absolute;right:0;top:0;bottom:0;width:5px;cursor:ew-resize;touch-action:none}
 #sidebar-resize:hover,#sidebar-resize:focus-visible{background:var(--blue)}
 #workspace.sidebar-resizing{transition:none;user-select:none}
 #sidebar-menu{width:190px;z-index:60}#sidebar-menu button{display:block;text-align:left;width:100%;padding:8px}
 #tab-bar{display:flex;align-items:center;flex:none;height:40px;border-bottom:1px solid var(--line);background:var(--panel);padding:4px 8px;gap:4px}
-#tabs{display:flex;align-items:center;gap:3px;overflow-x:auto;min-width:0;scrollbar-width:thin}
-.document-tab{display:flex;align-items:center;flex:none;max-width:230px;border-radius:5px;border:1px solid transparent;height:30px;position:relative;font-size:12px}
-.document-tab:has([aria-selected=true]){background:var(--selected);border-color:var(--line)}
-.tab-select{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:65px;max-width:180px;text-align:left;padding:5px 8px}
+#tabs{
+  --tab-height:34px;--tab-gap:3px;position:relative;isolation:isolate;flex:1;min-width:0;
+  display:grid;grid-template-columns:repeat(var(--tab-columns,1),minmax(0,1fr));grid-auto-rows:var(--tab-height);
+  align-items:center;gap:var(--tab-gap);overflow:clip
+}
+#tabs.tab-scrollable{max-height:calc(5 * var(--tab-height) + 4 * var(--tab-gap));overflow:hidden auto;scrollbar-width:thin;overflow-anchor:none}
+#tabs[data-selected]::before{
+  content:"";position:absolute;z-index:-1;pointer-events:none;inset:0 auto auto 0;box-sizing:border-box;
+  height:var(--tab-height);width:calc((100% + var(--tab-gap)) / var(--tab-columns) - var(--tab-gap));
+  background:var(--selected);border:1px solid var(--line);border-radius:5px;
+  transform:translate(calc((100% + var(--tab-gap)) * var(--tab-column)),calc((100% + var(--tab-gap)) * var(--tab-row)))
+}
+#tabs.tab-glide::before{transition:transform 160ms cubic-bezier(.333333,1,.666667,1)}
+@media(forced-colors:active){#tabs[data-selected]::before{transition:none;border:2px solid Highlight}}
+.document-tab,.tab-leaving{min-width:0;height:var(--tab-height);border-radius:5px;border:1px solid transparent;font-size:12px;mask-repeat:no-repeat;mask-size:100% 100%}
+.document-tab{display:flex;align-items:center;position:relative;cursor:grab}
+.tab-leaving{position:absolute;pointer-events:none;opacity:0;overflow:hidden;white-space:nowrap;padding:0 8px;line-height:32px}
+.tab-leaving>.fa-icon{margin-right:6px}
+.document-tab[data-insert]::after{content:"";position:absolute;top:2px;bottom:2px;left:-1px;width:3px;background:var(--blue);border-radius:3px;pointer-events:none}
+.document-tab[data-insert=after]::after{left:auto;right:-1px}
+.tab-select{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;text-align:left;padding:5px 8px}
 .tab-state{font-size:10px;color:var(--muted);min-width:9px}.tab-close{font-size:17px;padding:0 6px;color:var(--muted)}
 #new-tab{flex:none;font-size:18px;padding:0 6px}
 #scroll,body:has(#notice:not([hidden])) #scroll{height:auto;min-height:0;flex:1}
@@ -89,11 +176,11 @@ body.dark #connection-warning{background:#3c3427;color:#f2d3a0}
 .emoji-categories{border-top:1px solid var(--line);display:flex;justify-content:space-between;margin-top:7px;padding-top:6px}.emoji-categories button{padding:2px 5px;color:var(--muted);font-size:17px}
 .drag-preview{position:fixed;left:0;top:0;z-index:80;pointer-events:none;background:var(--panel);color:var(--fg);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:6px;padding:10px 14px;opacity:.92;max-height:260px;overflow:hidden;will-change:transform;line-height:1.6}
 .drag-preview>*{margin:0}.drag-preview img{max-width:100%;max-height:230px;object-fit:contain}.drag-preview .image-actions,.drag-preview .resize-handle{display:none}.drag-preview table{border-collapse:collapse;width:100%}.drag-preview td,.drag-preview th{border:1px solid var(--line);padding:4px}.drag-preview pre{white-space:pre-wrap}.drag-source{opacity:.35}
-@media(max-width:680px){#workspace,#workspace.sidebar-collapsed{grid-template-columns:1fr}#sidebar{display:none}#workspace.sidebar-open #sidebar{display:flex;width:var(--sidebar-width,236px)}#tabs{max-width:calc(100vw - 50px)}.tab-select{max-width:145px}.emoji-grid button{font-size:21px}#sidebar-resize{display:none}}
+@media(max-width:680px){#workspace,#workspace.sidebar-collapsed{grid-template-columns:1fr}#sidebar{display:none}#workspace.sidebar-open #sidebar{display:flex;width:var(--sidebar-width,236px)}.emoji-grid button{font-size:21px}#sidebar-resize{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}button:active{transform:none}}
 .fa-icon{display:inline-block;width:1em;height:1em;fill:currentColor;vertical-align:-.12em;flex:none;pointer-events:none}
-button>.fa-icon{margin-right:.45em}button>.fa-icon:only-child{margin:0}.menu-icon .fa-icon{width:16px;height:16px}.tab-select>.fa-icon{margin-right:6px}
-.page-glyph{display:none}.page-row:before,.sidebar-collapsed .page-row:before,.sidebar-collapsed #new-page:before{content:none}
+button>.fa-icon{margin-right:.45em}button>.fa-icon:only-child{margin:0}.menu-icon .fa-icon{width:16px;height:16px}.tab-select>.fa-icon:only-child{margin-right:6px}
+.page-glyph{display:none}.page-row:before{content:none}
 .tree-row{--indent:14px;position:relative;padding-left:calc(var(--depth)*var(--indent));border:2px solid transparent;border-radius:5px}
 .tree-row:before{
   content:"";position:absolute;pointer-events:none;left:12px;top:-2px;bottom:-2px;width:calc(var(--depth)*var(--indent));
@@ -103,7 +190,6 @@ button>.fa-icon{margin-right:.45em}button>.fa-icon:only-child{margin:0}.menu-ico
 .tree-row>.page-row,.tree-row>.folder-row{display:flex;align-items:center;gap:7px;width:100%;font-size:13px;text-align:left;padding:6px 8px;margin:0;min-height:34px}
 .tree-row button>.fa-icon{margin:0;color:var(--muted);width:15px;height:15px}.tree-row .tree-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.folder-row>.fa-icon:first-child{width:9px}
 .tree-row[data-drop=before]{border-top-color:var(--blue)}.tree-row[data-drop=after]{border-bottom-color:var(--blue)}.tree-row[data-drop=inside]{background:var(--selected);border-color:var(--blue)}.tree-dragging{opacity:.4}
-.sidebar-collapsed .tree-row{padding-left:0}.sidebar-collapsed .tree-label,.sidebar-collapsed .folder-row>.fa-icon:first-child{display:none}.sidebar-collapsed #new-page .fa-icon{font-size:20px}.sidebar-collapsed .tree-row button{justify-content:center;padding:7px 0}.sidebar-collapsed .tree-row button>.fa-icon{width:19px;height:19px}
 #sidebar-menu button[hidden]{display:none!important}
 .emoji-pagination{display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:8px 2px}.emoji-categories .fa-icon{width:16px;height:16px}.emoji-categories button[aria-pressed=true]{color:var(--blue)}
 .page-metadata{white-space:pre-line;font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding:10px 12px}
@@ -197,8 +283,7 @@ body.no-motion .settings-tabs:before,body.no-motion .settings-tabs button{transi
 @media(prefers-reduced-motion:reduce){#outline-bar{transition:none}}
 
 /* 即時切替、折り畳み、印刷 */
-#tabs{flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));grid-auto-rows:34px;max-height:182px;overflow-y:hidden;overflow-x:auto;align-content:start}
-#tab-bar{height:auto;min-height:42px;align-items:flex-start}.document-tab{min-width:0;height:34px}.tab-select{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tab-bar{height:auto;min-height:42px;align-items:flex-start}
 .section-label{text-align:left;display:flex;gap:6px}.section-label:before{content:'▾'}.section-label[aria-expanded=false]:before{content:'▸'}
 #scroll{position:relative}#page-loading{position:absolute;inset:0;z-index:15;display:grid;place-items:center;background:color-mix(in srgb,var(--code) 88%,transparent);color:var(--muted);font-size:18px}.page-is-loading{opacity:.25;pointer-events:none}
 #updated-at{position:absolute;font-size:12px;color:var(--muted);font-weight:400;line-height:1.5}.tiptap .page-title{margin-bottom:40px}
@@ -254,12 +339,11 @@ body.no-motion .diagram-toggle:before{transition:none}
 
 #end-space{min-height:85vh}
 
-#tabs{overflow-x:hidden;overflow-y:auto;scrollbar-gutter:auto}.document-tab{max-width:none;cursor:grab}.document-tab.tab-moving{opacity:.55;cursor:progress}.document-tab.tab-dragging{opacity:.5}#tab-bar.tab-drop-target{outline:2px solid var(--blue);outline-offset:-2px;background:var(--selected)}#tab-window-menu{z-index:100}#tab-window-menu button{padding:8px 12px}
+.document-tab.tab-moving{opacity:.55;cursor:progress}.document-tab.tab-dragging{opacity:.5}#tab-bar.tab-drop-target{outline:2px solid var(--blue);outline-offset:-2px;background:var(--selected)}#tab-window-menu{z-index:100}#tab-window-menu button{padding:8px 12px}
 /* コードの空白処理はProseMirrorの既定スタイルより優先する。 */
 .tiptap .code-content pre,.tiptap .code-content pre code{white-space:pre;overflow-wrap:normal}
 .tiptap .code-block.wrap pre,.tiptap .code-block.wrap pre code{white-space:pre-wrap;overflow-wrap:anywhere}
 .tiptap .line-numbers>div{flex:none;min-height:0}
-#sidebar-pin{margin-left:auto;font-weight:400}
 .diagram-shape-preview{display:block;width:100%;height:64px;object-fit:contain;pointer-events:none}.diagram-layout-preview>svg{display:block;max-width:none;flex:none;margin-inline:auto}
 .diagram-part-preview{display:block;width:100%;height:80px;object-fit:contain;pointer-events:none}.diagram-part small{display:block}
 .import-kinds button[aria-selected=true]{color:var(--blue);background:var(--selected);font-weight:600}

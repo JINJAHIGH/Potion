@@ -1,7 +1,7 @@
 import {ownsDiagram} from './diagram-window.js'
 // 本文はチャンネルに流さず、保存完了・読込完了の応答でタブの所有を移す。
 const mime='application/x-potion-tab'
-export function tabWindows({client,token,launch,tabs,current,flush,empty,open,create,close,freeze,report,notice,render}){
+export function tabWindows({client,token,launch,tabs,current,flush,empty,open,create,close,freeze,report,notice,render,reorder}){
   const channel=new BroadcastChannel('potion-tabs'),outgoing=new Map(),incoming=new Map()
   const valid=value=>value&&/^[a-f0-9]{32}$/.test(value.id)&&typeof value.source==='string'&&typeof value.nonce==='string'
   function release(item){clearTimeout(item.timer);outgoing.delete(item.nonce);const tab=tabs.get(item.id);if(tab?.moveNonce===item.nonce){tab.moving=false;delete tab.moveNonce;freeze(item.id,false)}render()}
@@ -59,6 +59,7 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
       element.dataset.transfer=item.nonce;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData(mime,JSON.stringify({id,source:client,nonce:item.nonce}));element.classList.add('tab-dragging')
     }
     element.ondragend=event=>{
+      clearTarget()
       element.classList.remove('tab-dragging');const item=outgoing.get(element.dataset.transfer);delete element.dataset.transfer
       // 別のタブバーで受け取られた場合は、その応答を待つ。
       if(item&&event.dataTransfer.dropEffect==='none'&&!item.target&&event.screenX!==0&&event.screenY!==0&&(event.screenX<window.screenX||event.screenY<window.screenY||event.screenX>window.screenX+outerWidth||event.screenY>window.screenY+outerHeight))detach(id,item)
@@ -73,9 +74,36 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
     const dismiss=event=>{if(!menu.contains(event.target)){menu.remove();document.removeEventListener('pointerdown',dismiss,true)}};document.addEventListener('pointerdown',dismiss,true);menu.onkeydown=event=>{if(event.key==='Escape')menu.remove()}
   }
   const bar=document.getElementById('tab-bar')
-  bar.ondragover=event=>{if(event.dataTransfer.types.includes(mime)){event.preventDefault();event.dataTransfer.dropEffect='move';bar.classList.add('tab-drop-target')}}
-  bar.ondragleave=event=>{if(!bar.contains(event.relatedTarget))bar.classList.remove('tab-drop-target')}
-  bar.ondrop=event=>{if(!event.dataTransfer.types.includes(mime))return;event.preventDefault();bar.classList.remove('tab-drop-target');try{request(JSON.parse(event.dataTransfer.getData(mime)))}catch{report(Error('このタブは移動できません。'))}}
+  function clearTarget(){
+    bar.classList.remove('tab-drop-target')
+    bar.querySelector('[data-insert]')?.removeAttribute('data-insert')
+  }
+  function afterTab(event,tab){
+    const rect=tab.getBoundingClientRect()
+    return event.clientX>=rect.left+rect.width/2
+  }
+  bar.ondragover=event=>{
+    if(!event.dataTransfer.types.includes(mime))return
+    event.preventDefault();event.dataTransfer.dropEffect='move';clearTarget()
+    const source=bar.querySelector('.tab-dragging'),target=event.target.closest('.document-tab')
+    if(!source)bar.classList.add('tab-drop-target')
+    else if(target&&target!==source)target.dataset.insert=afterTab(event,target)?'after':'before'
+  }
+  bar.ondragleave=event=>{if(!bar.contains(event.relatedTarget))clearTarget()}
+  bar.ondrop=event=>{
+    if(!event.dataTransfer.types.includes(mime))return
+    event.preventDefault();clearTarget()
+    try{
+      const data=JSON.parse(event.dataTransfer.getData(mime))
+      if(data.source!==client)return request(data)
+      const item=outgoing.get(data.nonce),target=event.target.closest('.document-tab')
+      if(!item||item.id!==data.id||item.target)return
+      // 挿入先によっては移動元のDOMが付け替わり、dragendが届かない。
+      bar.querySelector('.tab-dragging')?.classList.remove('tab-dragging')
+      if(target)reorder(item.id,target.dataset.id,afterTab(event,target))
+      release(item)
+    }catch{report(Error('このタブは移動できません。'))}
+  }
   addEventListener('pagehide',()=>{for(const item of outgoing.values())clearTimeout(item.timer);for(const item of incoming.values()){clearTimeout(item.timer);channel.postMessage({...item,timer:undefined,target:client,type:'rejected',error:'移動先のウィンドウが閉じられました。'})}channel.close()})
   return {bind,detach,get busy(){return incoming.size>0||[...outgoing.values()].some(item=>item.target)},start(){if(launch.nonce)request({id:launch.id,source:launch.source,nonce:launch.nonce})}}
 }

@@ -1,4 +1,6 @@
 import {tabWindows} from './tab-windows.js'
+import {initWindowBar} from './window-bar.js'
+import {createTabStrip,tabColumns} from './tab-strip.js'
 import {diagramPending,ownsDiagram,focusDiagram} from './diagram-window.js'
 import './editor.js'
 import {showSettings,applyAppearance} from './settings.js'
@@ -129,32 +131,22 @@ function renderUpdated(){
   label.title=exact;label.style.top=(title.getBoundingClientRect().bottom-byId('paper').getBoundingClientRect().top+4)+'px'
   label.style.left=(title.getBoundingClientRect().left-byId('paper').getBoundingClientRect().left)+'px'
 }
-setInterval(renderUpdated,10000);addEventListener('resize',()=>{renderTabs();renderUpdated()})
+setInterval(renderUpdated,10000);addEventListener('resize',renderUpdated)
 for(const [button,key] of [['recent-label','recentCollapsed'],['pages-label','pagesCollapsed']])byId(button).onclick=()=>{queuePreferences({[key]:!preferences[key]});renderRecent()}
-function renderTabs() {
-  const list=byId('tabs'); list.replaceChildren()
-  const count=[...tabs.values()].filter(t=>!t.deleting).length
-  list.style.gridTemplateColumns=`repeat(${Math.max(1,Math.floor((list.clientWidth+3)/163),Math.ceil(count/5))},minmax(0,1fr))`
-  for(const tab of tabs.values()) {
-    if(tab.deleting)continue
-    const item=document.createElement('div'); item.className='document-tab'; item.dataset.id=tab.id
-    const button=document.createElement('button'); button.className='tab-select'; button.setAttribute('role','tab')
-    button.id='tab-'+tab.id; button.setAttribute('aria-controls','paper'); button.setAttribute('aria-selected',String(tab.id===current))
-    button.tabIndex=tab.id===current?0:-1; button.title=titleFor(tab.id)
-    const info=Note.tabInfo(tab.id)
-    button.append(...(tab.protected?[document.createTextNode('🔒 ')]:[]),info.icon?document.createTextNode(info.icon+' '):icon('file'),document.createTextNode(titleFor(tab.id)))
-    button.onclick=()=>navigate(()=>activate(tab.id))
-    const state=document.createElement('span'); state.className='tab-state'
-    state.textContent=tab.error?'!':tab.saving?'◌':autosave.dirty(tab)?'●':''
-    state.title=tab.error?'保存に失敗':tab.saving?'保存中':autosave.dirty(tab)?'未保存の変更':''
-    const close=document.createElement('button'); close.className='tab-close'; close.append(icon('close'));close.setAttribute('aria-label',titleFor(tab.id)+'のタブを閉じる')
-    close.onclick=()=>requestClose(tab.id); item.onauxclick=e=>{if(e.button===1){e.preventDefault();requestClose(tab.id)}}
-    item.classList.toggle('tab-moving',!!tab.moving)
-    if(tab.external)item.classList.add('external-tab')
-    else windows?.bind(item,tab.id)
-    item.append(button,state,close);list.append(item)
-  }
+const drawTabs=createTabStrip(byId('tabs'),{
+  select:id=>navigate(()=>activate(id)),close:requestClose,bind:(item,id)=>windows?.bind(item,id),
+  titleFor,info:id=>Note.tabInfo(id),dirty:tab=>autosave.dirty(tab)
+})
+function renderTabs(quiet=false){
+  drawTabs(tabs,current,quiet)
   byId('paper').setAttribute('aria-labelledby',current?'tab-'+current:'')
+}
+function reorderTab(id,target,after){
+  if(id===target||!tabs.has(id)||!tabs.has(target))return
+  const order=[...tabs.values()].filter(tab=>tab.id!==id)
+  order.splice(order.indexOf(tabs.get(target))+(after?1:0),0,tabs.get(id))
+  tabs.clear()
+  for(const tab of order)tabs.set(tab.id,tab)
 }
 const recentFiles=new Map()
 function rememberPage(id){
@@ -269,7 +261,11 @@ function renderRecoveries(info){
     recovery.append(button)
   }
 }
-function checkCapacity() { const columns=Math.max(1,Math.floor((byId('tabs').clientWidth+3)/163));if([...tabs.values()].filter(t=>!t.deleting).length>=Math.min(100,columns*5)) throw Error('タブは5行までです。タブを閉じてから開いてください。') }
+function checkCapacity(automatic=false){
+  const count=[...tabs.values()].filter(t=>!t.deleting).length
+  if(count>=100)throw Error('タブは100件までです。タブを閉じてから開いてください。')
+  if(!automatic&&count>=tabColumns(byId('tabs'))*5)throw Error('タブは5行までです。タブを閉じてから開いてください。')
+}
 function navigate(action,propagate=false) {
   if(closing||restoring) return
   navigation=navigation.catch(()=>{}).then(()=>{
@@ -313,7 +309,7 @@ function activate(id) {
   if(!tabs.get(id).loading)Note.openTab(id);current=id;loadingState()
   renderPages();updateState(tabs.get(id));notice('')
   if(tabs.get(id).error) updateState(tabs.get(id))
-  rememberPage(id);rememberTabs();byId('workspace').classList.remove('sidebar-open')
+  rememberPage(id);rememberTabs();sidebar?.closeDrawer()
 }
 function loadingState(){
   const loading=!!tabs.get(current)?.loading
@@ -341,13 +337,15 @@ async function readPage(id,automatic=false){
     while(true){const password=await passwordDialog();if(password===null)throw Error('ページを開く操作をキャンセルしました。');try{return await foreground(async()=>{await api('unlock',{id,password});return api('read',{id})},'ページを復号しています')}catch(error){if(!error.passwordRequired)throw error;report(error)}}
   }
 }
-async function openPage(id,background=false,automatic=false) {
+async function openPage(id,background=false,automatic=false,before=null) {
   if(closingTabs.has(id)){tabs.set(id,closingTabs.get(id));closingTabs.delete(id);activate(id);return}
   if(tabs.has(id)){if(!background)activate(id);return}
-  checkCapacity();const previous=current
+  checkCapacity(automatic);const previous=current
   if(!background&&tabs.get(previous)&&!tabs.get(previous).loading)leavePage(tabs.get(previous))
   const tab={id,loading:true,change:0,committed:0,error:null,metadata:{}}
-  tabs.set(id,tab);if(!background){current=id;openSequence++;loadingState()}renderTabs()
+  tabs.set(id,tab)
+  if(before)reorderTab(id,before,false)
+  if(!background){current=id;openSequence++;loadingState()}renderTabs(automatic)
   try{
     const page=await readPage(id,automatic)
     if(!page){tabs.delete(id);if(current===id)current=null;const summary=pages.find(p=>p.id===id);if(summary)Object.assign(summary,{protected:true,title:'保護されたページ'});renderPages();return false}
@@ -847,7 +845,8 @@ async function start(){
   restoring=false
   const initial=restore.includes(selected)?selected:restore[0]||pages.find(p=>!p.invalid)?.id
   // 一覧を表示した直後から、クリックされたページを通常の読込みキューへ入れる。
-  windows=tabWindows({client,token,launch,tabs,current:()=>current,flush:tab=>autosave.flush(tab),empty:isEmptyPage,open:id=>openPage(id),create:()=>newPage(null),close:id=>closeTab(id,true),freeze:(id,locked)=>Note.setTabsEditable([id],!locked),report,notice,render:renderTabs})
+  windows=tabWindows({client,token,launch,tabs,current:()=>current,flush:tab=>autosave.flush(tab),empty:isEmptyPage,open:id=>openPage(id),create:()=>newPage(null),close:id=>closeTab(id,true),freeze:(id,locked)=>Note.setTabsEditable([id],!locked),report,notice,render:renderTabs,
+    reorder(id,target,after){reorderTab(id,target,after);rememberTabs()}})
   if(detachedWindow){await newPage(null);windows.start()}
   else if(openSequence===startupSequence)await navigate(async()=>{
     const candidates=[...new Set([initial,...restore,...pages.filter(p=>!p.invalid&&!p.protected).map(p=>p.id)])].filter(Boolean)
@@ -857,7 +856,12 @@ async function start(){
   rememberTabs();if(current)updateState(tabs.get(current))
   heartbeat()
   if(settingsError)notice('画面設定は読み込めませんでした。元の設定ファイルは残しています。')
-  for(const id of restore)if(!tabs.has(id)&&tabs.size<100&&!pages.find(p=>p.id===id)?.protected){await navigation;try{await openPage(id,true,true)}catch(error){report(error)}}
+  // 選択ページを先に読み込んでも、左側のタブを保存した順に戻す。
+  const firstIndex=restore.indexOf(initial)
+  for(const [index,id] of restore.entries())if(!tabs.has(id)&&tabs.size<100&&!pages.find(p=>p.id===id)?.protected){
+    await navigation
+    try{await openPage(id,true,true,index<firstIndex?initial:null)}catch(error){report(error)}
+  }
   for(const page of [...pages]){
     if(!active)break
     await navigation
@@ -865,4 +869,5 @@ async function start(){
   }
   api('recoveries').then(renderRecoveries).catch(report)
 }
+initWindowBar(api,flushPreferences,report)
 start().catch(error=>{byId('status').textContent='開けません';report(error)})

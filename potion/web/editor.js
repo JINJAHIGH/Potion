@@ -1,4 +1,5 @@
 import {blockSelection} from './block-selection.js'
+import {setPageTitle} from './window-bar.js'
 import {openBlockMenu} from './block-menu.js'
 import {renderDiagram} from './diagrams.js'
 import {editDiagram} from './diagram-editor.js'
@@ -59,7 +60,7 @@ function toast(text) { $('toast').textContent = text; $('toast').hidden = false;
 function place(panel, x, y, above = false) { panel.hidden = false; const r = panel.getBoundingClientRect(); panel.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 10))}px`; panel.style.top = `${Math.max(48, Math.min(above ? y - r.height - 8 : y, innerHeight - r.height - 10))}px` }
 function sendAction(action) { closeMenu(); window.dispatchEvent(new CustomEvent('potion-action', {detail: action})) }
 function dirtyState() { return JSON.stringify(editor.getJSON()) !== savedJSON }
-function updateStatus() { requestAnimationFrame(()=>refreshOutline(editor)); const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'; $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/'); document.title = title + ' — Potion' }
+function updateStatus() { requestAnimationFrame(()=>refreshOutline(editor)); const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'; $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/'); setPageTitle(title + ' — Potion') }
 function setDocAttr(name, value) { const tr = editor.state.tr.setDocAttribute(name, value); editor.view.dispatch(closeHistory(tr)); applyPageStyle() }
 function applyPageStyle() {
   const attrs = editor.state.doc.attrs, paper = $('paper')

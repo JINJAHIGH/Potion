@@ -13,6 +13,7 @@ from . import __version__
 from . import explorer
 from .file_requests import FileRequests
 from .server import Server
+from .window_bar import WindowBars
 from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
 from .config import load_runtime_config, user_root
@@ -184,6 +185,10 @@ def main():
         requests.start()
         edge = find_edge()
         server = Server(store, local=user_root())
+        try:
+            server.window_bars = WindowBars(edge)
+        except (AttributeError, OSError):
+            log.info('using standard window controls')
         if args.file:
             server.open_external(args.file.absolute())
         try: startup_preferences = server.preferences.read()

@@ -1,5 +1,6 @@
 // 隔離した試験用Edgeによる自動試験。既定プロファイルでの実操作とは区別する。
 import { chromium } from 'playwright'
+import {checkSidebar} from './test-sidebar31.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises'
@@ -132,6 +133,7 @@ try {
   await page.locator('#search').fill('取込')
   assert.equal(await page.locator('#pages button').count(),1)
   await page.locator('#search').fill('')
+  await checkSidebar(page)
   await page.screenshot({path:path.join(root,'output/full-editor.png'),fullPage:true})
   await page.locator('#theme').click()
   await page.screenshot({path:path.join(root,'output/dark-editor.png'),fullPage:true})

@@ -1,6 +1,6 @@
 import {tabWindows} from './tab-windows.js'
 import {initWindowBar} from './window-bar.js'
-import {createTabStrip,tabColumns} from './tab-strip.js'
+import {createTabStrip} from './tab-strip.js'
 import {diagramPending,ownsDiagram,focusDiagram} from './diagram-window.js'
 import './editor.js'
 import {showSettings,applyAppearance} from './settings.js'
@@ -79,9 +79,14 @@ const sharedControls=sharedPageControls({api,active:()=>tabs.get(current),autosa
 const sharingBusy=()=>shared?.busy||[...tabs.values()].some(tab=>tab.shared?.busy)
 function hasUnsaved() { return [...tabs.values(),...closingTabs.values()].some(tab=>autosave.dirty(tab)||tab.pending)||importBusy>0||fileBusy>0||tree?.busy||windows?.busy||sharingBusy()||diagramPending() }
 
+function previewAppearance(value) {
+  applyAppearance(value)
+  tabStrip.setRows(value.tabRows)
+  sidebar?.apply(value)
+}
 function applySettings(value) {
   autosave.enabled=value.autoSave!==false;byId('auto-save').checked=autosave.automatic(tabs.get(current))
-  applyAppearance(value);sidebar?.apply(value);renderRecent()
+  previewAppearance(value);renderRecent()
   autosave.idle=value.saveIdle||1500;autosave.interval=value.saveInterval||10000
   for(const tab of tabs.values())autosave.schedule(tab)
 }
@@ -151,12 +156,12 @@ function renderUpdated(){
 }
 setInterval(renderUpdated,10000);addEventListener('resize',renderUpdated)
 for(const [button,key] of [['recent-label','recentCollapsed'],['pages-label','pagesCollapsed']])byId(button).onclick=()=>{queuePreferences({[key]:!preferences[key]});renderRecent()}
-const drawTabs=createTabStrip(byId('tabs'),{
+const tabStrip=createTabStrip(byId('tabs'),{
   select:id=>navigate(()=>activate(id)),close:requestClose,bind:(item,id)=>windows?.bind(item,id),
   titleFor,info:id=>Note.tabInfo(id),dirty:tab=>autosave.dirty(tab)
 })
 function renderTabs(quiet=false){
-  drawTabs(tabs,current,quiet)
+  tabStrip.render(tabs,current,quiet)
   byId('paper').setAttribute('aria-labelledby',current?'tab-'+current:'')
 }
 function reorderTab(id,target,after){
@@ -279,10 +284,9 @@ function renderRecoveries(info){
     recovery.append(button)
   }
 }
-function checkCapacity(automatic=false){
+function checkCapacity(){
   const count=[...tabs.values()].filter(t=>!t.deleting).length
   if(count>=100)throw Error('タブは100件までです。タブを閉じてから開いてください。')
-  if(!automatic&&count>=tabColumns(byId('tabs'))*5)throw Error('タブは5行までです。タブを閉じてから開いてください。')
 }
 function navigate(action,propagate=false) {
   if(closing||restoring) return
@@ -368,7 +372,7 @@ function closeRemoved(workspace,pageIds){
 async function openPage(id,background=false,automatic=false,before=null,location=null) {
   if(closingTabs.has(id)){tabs.set(id,closingTabs.get(id));closingTabs.delete(id);activate(id);return}
   if(tabs.has(id)){if(!background)activate(id);return}
-  checkCapacity(automatic);const previous=current
+  checkCapacity();const previous=current
   if(!background&&tabs.get(previous)&&!tabs.get(previous).loading)leavePage(tabs.get(previous))
   const tab={id,loading:true,change:0,committed:0,error:null,metadata:{},shared:location}
   tabs.set(id,tab)
@@ -676,7 +680,7 @@ byId('theme').onclick=async()=>{
  await transition.ready
  document.documentElement.animate({clipPath:['circle(0px at 0% 100%)',`circle(${Math.hypot(innerWidth,innerHeight)}px at 0% 100%)`]}, {duration:550,easing:'ease-out',pseudoElement:'::view-transition-new(root)'})
 }
-byId('settings').onclick=()=>showSettings({read:()=>({...preferences}),api,preview:value=>{applyAppearance(value);sidebar?.apply(value)},exported:showExport,save:async patch=>{if(!preferencesReady)throw Error('既存の設定を読み込めないため上書きできません。');await flushPreferences();const result=await api('preferences',{patch});Object.assign(preferences,result);applySettings(preferences)}}).catch(report)
+byId('settings').onclick=()=>showSettings({read:()=>({...preferences}),api,preview:previewAppearance,exported:showExport,save:async patch=>{if(!preferencesReady)throw Error('既存の設定を読み込めないため上書きできません。');await flushPreferences();const result=await api('preferences',{patch});Object.assign(preferences,result);applySettings(preferences)}}).catch(report)
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>applyAppearance(preferences))
 byId('tabs').addEventListener('keydown',event=>{
   const keys=[...tabs.keys()],index=keys.indexOf(current)
@@ -685,9 +689,16 @@ byId('tabs').addEventListener('keydown',event=>{
     navigate(()=>{activate(keys[next]);byId('tab-'+keys[next])?.focus()})
   }
 })
+// Edgeのアプリ画面で、従来のCtrl+Alt+WとCtrl+Wをタブの×と同じ処理に通す。
+window.addEventListener('keydown',event=>{
+  if(!event.ctrlKey||event.metaKey||event.shiftKey||event.key.toLowerCase()!=='w')return
+  event.preventDefault()
+  event.stopPropagation()
+  if(!current||event.repeat||event.isComposing||event.keyCode===229||document.querySelector('dialog[open]'))return
+  requestClose(current)
+},true)
 document.addEventListener('keydown',event=>{
   if(closing||event.target.closest?.('dialog[open]')||event.isComposing||window.noteEditor.view.composing)return
-  if(event.ctrlKey && event.altKey && event.key.toLowerCase()==='w'){event.preventDefault();navigate(()=>closeTab(current))}
   if(event.ctrlKey && event.key==='Tab'){
     event.preventDefault();const keys=[...tabs.keys()],index=keys.indexOf(current)
     navigate(()=>activate(keys[(index+(event.shiftKey?-1:1)+keys.length)%keys.length]))

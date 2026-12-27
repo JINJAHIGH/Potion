@@ -4,6 +4,20 @@ from pathlib import Path
 from potion.preferences import Preferences, validate, SETTINGS
 
 class SettingsTests(unittest.TestCase):
+ def test_tab_rows_default_range_and_persistence(self):
+  with tempfile.TemporaryDirectory() as folder:
+   preferences=Preferences(folder)
+   preferences.path.write_text('{"version":1,"values":{"theme":"dark"}}',encoding='utf-8')
+   self.assertEqual(preferences.read()['tabRows'],2)
+   self.assertEqual(SETTINGS['tabRows'],2)
+   for rows in range(1,6):
+    validate({'tabRows':rows})
+   preferences.update({'tabRows':5})
+   self.assertEqual(Preferences(folder).read()['tabRows'],5)
+   for invalid in [0,6,True,1.5,'2',None]:
+    with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+     preferences.update({'tabRows':invalid})
+   self.assertEqual(preferences.read()['tabRows'],5)
  def test_persistence_and_invalid_preserves_file(self):
   with tempfile.TemporaryDirectory() as folder:
    preferences=Preferences(folder)

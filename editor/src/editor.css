@@ -141,7 +141,10 @@ button:not([draggable]):active{transform:scale(.97)}
   display:grid;grid-template-columns:repeat(var(--tab-columns,1),minmax(0,1fr));grid-auto-rows:var(--tab-height);
   align-items:center;gap:var(--tab-gap);overflow:clip
 }
-#tabs.tab-scrollable{max-height:calc(5 * var(--tab-height) + 4 * var(--tab-gap));overflow:hidden auto;scrollbar-width:thin;overflow-anchor:none}
+#tabs.tab-scrollable{
+  max-height:calc(var(--tab-rows,2) * (var(--tab-height) + var(--tab-gap)) - var(--tab-gap));
+  overflow:hidden auto;scrollbar-width:thin;overflow-anchor:none
+}
 #tabs[data-selected]::before{
   content:"";position:absolute;z-index:-1;pointer-events:none;inset:0 auto auto 0;box-sizing:border-box;
   height:var(--tab-height);width:calc((100% + var(--tab-gap)) / var(--tab-columns) - var(--tab-gap));

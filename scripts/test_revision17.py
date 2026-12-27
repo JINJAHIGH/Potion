@@ -16,12 +16,17 @@ from selenium.webdriver.common.keys import Keys
 
 with tempfile.TemporaryDirectory(prefix='potion-17-') as folder:
  store=Store(folder);server=Server(store)
- a=store.create();doc=blank();doc['content'][0]['content']=[{'type':'text','text':'読込試験'}];b=store.create(doc)
+ # ページ切替時に空のタブが片付けられないよう、両方にタイトルを入れておく。
+ doc=blank();doc['content'][0]['content']=[{'type':'text','text':'開始ページ'}];a=store.create(doc)
+ doc=blank();doc['content'][0]['content']=[{'type':'text','text':'読込試験'}];b=store.create(doc)
  thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
  options=webdriver.EdgeOptions();options.add_argument('--headless=new');options.add_argument('--window-size=1280,900')
  driver=webdriver.Edge(options=options);wait=WebDriverWait(driver,40);js=driver.execute_script
  def saved():wait.until(lambda d:d.find_element(By.ID,'status').text=='保存済み')
- def click(selector):driver.find_element(By.CSS_SELECTOR,selector).click()
+ def click(selector):
+  element=driver.find_element(By.CSS_SELECTOR,selector)
+  if selector.endswith('.tab-close'):ActionChains(driver).move_to_element(element).perform()
+  element.click()
  def current():return js("return document.querySelector('.tab-select[aria-selected=true]').id.slice(4)")
  try:
   driver.get(server.origin+'/#'+server.token);saved()
@@ -29,9 +34,9 @@ with tempfile.TemporaryDirectory(prefix='potion-17-') as folder:
   click('#pages-label');assert not driver.find_element(By.ID,'pages').is_displayed();click('#pages-label')
   target=b['id'] if current()!=b['id'] else a['id']
   original_read=store.read;gate=threading.Event()
-  def slow_read(key,*args):
+  def slow_read(key,*args,**kwargs):
    if key==target:gate.wait(10)
-   return original_read(key,*args)
+   return original_read(key,*args,**kwargs)
   store.read=slow_read
   click('#pages .page-row[data-id="'+target+'"]')
   WebDriverWait(driver,2).until(lambda d:d.find_element(By.ID,'page-loading').is_displayed())
@@ -126,16 +131,15 @@ with tempfile.TemporaryDirectory(prefix='potion-17-') as folder:
   js("window.print=()=>window.printCalled=true;window.dispatchEvent(new CustomEvent('potion-action',{detail:'print'}))")
   wait.until(lambda d:js('return window.printCalled===true'))
   driver.set_window_size(500,900)
-  capacity=js("return Math.max(1,Math.floor(document.getElementById('tabs').clientWidth/160))*5")
-  while len(driver.find_elements(By.CSS_SELECTOR,'.document-tab'))<capacity:
+  # 行数の設定は表示領域だけに適用し、狭くてもタブを追加できる。
+  target=js("return 1+Math.max(1,Math.floor((document.getElementById('tabs').offsetWidth+3)/115))*5")
+  while len(driver.find_elements(By.CSS_SELECTOR,'.document-tab'))<target:
    before=len(driver.find_elements(By.CSS_SELECTOR,'.document-tab'));click('#new-tab')
    WebDriverWait(driver,3).until(lambda d:len(d.find_elements(By.CSS_SELECTOR,'.document-tab'))>before)
-  click('#new-tab')
-  wait.until(lambda d:'5行まで' in d.find_element(By.ID,'notice').text)
-  assert len(driver.find_elements(By.CSS_SELECTOR,'.document-tab'))==capacity
-  assert js("return new Set([...document.querySelectorAll('.document-tab')].map(e=>Math.round(e.getBoundingClientRect().top))).size")==5
+   js("noteEditor.commands.insertContent('タブ行数の検証')")
+  assert js("const tabs=document.getElementById('tabs');return tabs.clientHeight===71 && tabs.scrollHeight>tabs.clientHeight && tabs.scrollTop>0")
   driver.set_window_size(1280,900)
-  print('PASS five tab rows and capacity limit',flush=True)
+  print('PASS two visible rows and scrollable overflow',flush=True)
   (ROOT/'output').mkdir(exist_ok=True);driver.save_screenshot(str(ROOT/'output/revision17.png'))
   print('PASS PDF print command',flush=True)
  finally:

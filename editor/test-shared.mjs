@@ -204,7 +204,7 @@ try{
   await member.keyboard.press('Control+s')
   await status(member,'保存済み')
   await append(member,'閉じる直前')
-  assert.ok((await responseTo(member,'release',()=>closeCurrent(member))).ok())
+  assert.ok((await responseTo(member,'release',()=>member.keyboard.press('Control+w'))).ok())
   await owner.locator('#shared-refresh').click()
   await owner.locator('#editor').getByText('自動保存の確認手動保存閉じる直前').waitFor()
   await owner.locator('#shared-edit').click()

@@ -35,7 +35,7 @@ export async function showSettings({read,save,api,preview,exported}){
   const row=el('label'),caption=el('span',label),input=el(kind==='select'?'select':'input');row.className='settings-row';input.name=key
   if(kind==='select')for(const [value,text] of options){const option=el('option',text);option.value=value;input.append(option)}
   else{input.type=kind;if(kind==='number'){[input.min,input.max,input.step]=options}}
-  input.setAttribute('aria-label',label);const update=()=>{draft[key]=kind==='checkbox'?input.checked:kind==='number'?Number(input.value):input.value;preview(draft)}
+  input.setAttribute('aria-label',label);const update=()=>{draft[key]=kind==='checkbox'?input.checked:typeof info.defaults[key]==='number'?Number(input.value):input.value;preview(draft)}
   input.oninput=update;fields.set(key,{input,index,kind});row.append(caption,input);panels[index].append(row)
  }
  function refresh(){for(const [key,{input,kind}] of fields){if(kind==='checkbox')input.checked=!!draft[key];else input.value=draft[key]??info.defaults[key]}preview(draft)}
@@ -66,6 +66,7 @@ export async function showSettings({read,save,api,preview,exported}){
    finally{handlers.disabled=false}
  }
  field(1,'sidebarPinned','サイドバーの展開を固定する','checkbox')
+ field(1,'tabRows','タブの最大行数','select',[1,2,3,4,5].map(n=>[n,n+'行']))
  field(1,'theme','テーマ','select',[['light','ライト'],['dark','ダーク'],['system','Windowsに合わせる']])
  field(1,'season','季節の配色','select',[['none','なし'],['auto','季節に合わせる'],['spring','春'],['summer','夏'],['autumn','秋'],['winter','冬']])
  field(1,'accent','アクセントカラー','color')

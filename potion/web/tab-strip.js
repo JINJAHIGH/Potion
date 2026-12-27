@@ -4,17 +4,25 @@ import {icon} from './icons.js'
 const easing='cubic-bezier(.333333,1,.666667,1)'
 const folded={opacity:0,maskSize:'0% 100%'},open={opacity:1,maskSize:'100% 100%'}
 const reduced=matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)')
-export const tabColumns=(list,width=160)=>Math.max(1,Math.floor((list.clientWidth+3)/(width+3)))
+const tabColumns=(available,width)=>Math.max(1,Math.floor((available+3)/(width+3)))
 
 export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
   const items=new Map(),leaving=new Map()
-  let order=[],selected=-1,columns=0
-  function layout(index,quiet=false){
-    // 復元後に幅が足りないときも、読める幅を残して5行の中を縦に送る。
-    const count=Math.max(tabColumns(list),Math.min(tabColumns(list,112),Math.ceil(order.length/5)))
-    const scrollable=order.length>count*5
+  let order=[],selected=-1,columns=0,rows=2
+  function setRows(value=2){
+    if(value===rows)return
+    rows=value
+    list.style.setProperty('--tab-rows',rows)
+    layout(selected,true,true)
+  }
+  function layout(index,quiet=false,rowsChanged=false){
+    // 幅を少し詰めても収まらない場合だけ、設定した行数の中で縦に送る。
+    const needed=Math.ceil(order.length/rows)
+    const scrollable=needed>tabColumns(list.offsetWidth,112)
     list.classList.toggle('tab-scrollable',scrollable)
-    if(columns===count&&selected===index)return
+    const width=list.clientWidth
+    const count=Math.max(tabColumns(width,160),Math.min(tabColumns(width,112),needed))
+    if(!rowsChanged&&columns===count&&selected===index)return
     // ウィンドウや固定サイドバーの幅に合わせて折り返すときは即座に追従する。
     list.classList.toggle('tab-glide',!quiet&&columns===count&&selected>=0)
     columns=count;selected=index
@@ -57,6 +65,7 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
     }
     if(button.getAttribute('aria-selected')!==String(active)){
       button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1
+      exit.title=active?'タブを閉じる (Ctrl+W)':'タブを閉じる'
     }
     const symbol=tab.error?'!':tab.saving?'◌':dirty(tab)?'●':''
     if(state.textContent!==symbol){
@@ -89,7 +98,7 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
     }
     item.remove()
   }
-  return function render(tabs,current,quiet){
+  function render(tabs,current,quiet){
     const visible=[...tabs.values()].filter(tab=>!tab.deleting),ids=visible.map(tab=>tab.id)
     const changed=ids.length!==order.length||ids.some((id,i)=>order[i]!==id)
     const animate=changed&&order.length&&!quiet&&!document.hidden&&!reduced.matches&&!document.body.classList.contains('no-motion')
@@ -117,4 +126,5 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
       if(x||y)item.slide=item.animate([{transform:`translate(${x}px,${y}px)`},{transform:'none'}],{duration:160,easing})
     }
   }
+  return {render,setRows}
 }

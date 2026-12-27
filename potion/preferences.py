@@ -8,7 +8,7 @@ from .storage import atomic_write
 DEFAULTS = {'recentCollapsed':False, 'pagesCollapsed':False, 'recentPages': [], 'recentEmoji': [], 'sidebarPinned': True, 'sidebarWidth': 236, 'tabs': [], 'activeTab': '', 'dark': False, 'collapsedFolders': []}
 SETTINGS = {'autoSave': True, 'recentPageCount': 5, 'restoreTabs': True, 'closeToTray': True, 'launchAnimation': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
             'openExport': 'none', 'theme': 'light', 'accent': '#7952dc',
-            'animations': True, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
+            'animations': True, 'tabRows': 2, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
             'textFont': 'sans', 'season': 'none'}
 DEFAULTS.update(SETTINGS)
 DEFAULTS['sharedCollapsed'] = False
@@ -20,7 +20,7 @@ def validate(values):
     for key, value in values.items():
         if key in ('autoSave', 'restoreTabs', 'animations', 'closeToTray', 'launchAnimation', 'autoUpdate') and type(value) is not bool:
             raise ValueError('設定の値が不正です。')
-        ranges = {'recentPageCount': (0, 50), 'saveIdle': (500, 10000), 'saveInterval': (5000, 60000), 'textSize': (12, 24), 'codeSize': (10, 24)}
+        ranges = {'recentPageCount': (0, 50), 'tabRows': (1, 5), 'saveIdle': (500, 10000), 'saveInterval': (5000, 60000), 'textSize': (12, 24), 'codeSize': (10, 24)}
         if key in ranges and (type(value) is not int or not ranges[key][0] <= value <= ranges[key][1]):
             raise ValueError('設定の数値が範囲外です。')
         choices = {'openExport': ('none', 'file', 'folder'), 'theme': ('light', 'dark', 'system'),

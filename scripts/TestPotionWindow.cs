@@ -3,12 +3,17 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class TestPotionWindow
 {
+    const int DWMWA_NCRENDERING_ENABLED = 1, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(
+        IntPtr hwnd, int attribute, out int value, int size);
+
     static string step = "startup";
     static int result = 1;
 
@@ -46,7 +51,16 @@ internal static class TestPotionWindow
         Console.WriteLine("FRAME {0} top={1} size={2}x{3}", step, offset, window.Width, window.Height);
         Check(offset == 0 && window.View.Size == window.ClientSize);
         var shape = window.Region;
-        if (maximized) Check(shape == null);
+        int preference, enabled;
+        if (DwmGetWindowAttribute(window.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, out preference, sizeof(int)) == 0)
+        {
+            // 実際の影の濃さはOS設定による。ここでは影を遮る切り抜きがなく、枠が有効なことを確認。
+            Check(shape == null && preference == DWMWCP_ROUND);
+            if (!maximized)
+                Check(DwmGetWindowAttribute(window.Handle, DWMWA_NCRENDERING_ENABLED, out enabled, sizeof(int)) == 0 &&
+                    enabled != 0);
+        }
+        else if (maximized) Check(shape == null);
         else
         {
             int right = window.Width - 1, bottom = window.Height - 1;
@@ -197,7 +211,8 @@ internal static class TestPotionWindow
             await Frame(window, false);
             Check(window.Bounds == original);
         }
-        Console.WriteLine("PASS rounded corners on restore and square corners on maximize");
+        Console.WriteLine("PASS maximize and restore with " +
+            (window.Region == null ? "native DWM frame" : "fallback rounded region"));
         step = "Ctrl+K";
         Shortcut(window, Keys.K);
         await Wait(window, "document.querySelector('#page-search[open]') && document.activeElement.id==='search'");

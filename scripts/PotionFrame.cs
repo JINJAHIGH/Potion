@@ -13,6 +13,7 @@ internal class PotionFrame : Form
     const int WM_DPICHANGED = 0x2E0;
     const int HTCAPTION = 2, HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13;
     const int HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
+    const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     struct Limits
@@ -31,9 +32,11 @@ internal class PotionFrame : Form
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr hwnd, int msg, IntPtr wp, IntPtr lp);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(
+        IntPtr hwnd, int attribute, ref int value, int size);
 
     int dpi = 96;
-    bool restoreMaximized, dragging, calculatingBounds;
+    bool restoreMaximized, dragging, calculatingBounds, clipCorners;
 
     // 最初のウィンドウを作る前に呼ぶ。未対応の環境では OS の既定値を使う。
     public static void EnableDpi()
@@ -81,13 +84,19 @@ internal class PotionFrame : Form
             if (value != 0) dpi = (int)value;
         }
         catch (EntryPointNotFoundException) { }
+        // Region で切り抜くと Windows の影も消える。対応する環境では角丸と外側の影を
+        // この画面の DWM 枠に任せる。最大化・スナップ時の形状も OS が切り替える。
+        int preference = DWMWCP_ROUND;
+        clipCorners = DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE,
+                                            ref preference, sizeof(int)) != 0;
+        if (!clipCorners && Region != null) Region = null;
         UpdateCorners();
     }
 
-    // 非クライアント領域を増やさず、WebView2を含むウィンドウ全体を切り抜く。
+    // Windows 10 などで角丸の指定を受け付けない場合に限り、従来の切り抜きを使う。
     void UpdateCorners()
     {
-        if (!IsHandleCreated || IsDisposed || WindowState == FormWindowState.Minimized) return;
+        if (!clipCorners || !IsHandleCreated || IsDisposed || WindowState == FormWindowState.Minimized) return;
         if (Maximized) { Region = null; return; }
         int w = Width, h = Height, d = Math.Min(Pixels(20), Math.Min(w, h));
         if (d < 2) return;

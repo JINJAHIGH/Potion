@@ -621,7 +621,7 @@ function convertDocument(result,warnings){
     doc.content[1]={type:'codeBlock',attrs:{language:'mermaid',wrap:true},...(result.text?{content:[{type:'text',text:result.text}]}:{})}
     return doc
   }
-  return Note.fromMarkdown(result.text,result.name,warnings)
+  return Note.fromMarkdown(result.text,result.name,warnings,result.excelWidths)
 }
 function checkImportedDocument(document){
   // 保存側と同じ深さ・件数に収まらない文書を未保存タブに残さない。
@@ -686,7 +686,7 @@ async function openExternal(file,handle,previousId,received){
       const {document,copy}=opened
       if(recentId)recentFiles.set(recentId,{filename:result.filename,dropped:!!file,handle})
       if(copy){
-        await newPage(tree.parent,{document,assets:{}},false,true,recentId)
+        await newPage(tree.parent,{document,assets:result.assets||{}},false,true,recentId)
         notice('新しいページに変換しました。Ctrl+Sで保管庫に保存できます。元ファイルは変更しません。')
         return
       }

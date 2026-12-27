@@ -35,7 +35,7 @@ export function showImport({convert,commit}) {
     status.textContent=''
     drop.hidden=mode==='website';url.hidden=open.hidden=!drop.hidden
     hint.textContent=drop.hidden?'公開URLの本文だけを取得し、新しいページで開きます。':
-      'Markdown・HTML・テキスト・Office・PDFなどを自動判定します（16MBまで）。選択すると新しいページを作成します。ドロップした文書は対応形式なら元ファイルに保存できます。'
+      'Markdown・HTML・テキスト・Office・PDFなどを新しいページに読み込みます（16MBまで）。Excel（.xlsx）は見出し・本文・表を自動で分け、元ファイルは変更しません。'
     for(const button of kinds.children)button.setAttribute('aria-selected',String(button.dataset.mode===mode))
     if(drop.hidden)url.focus()
   }

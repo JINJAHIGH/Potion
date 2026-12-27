@@ -153,7 +153,7 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     // 行末の余白からも開始できる。文字の上から始めた場合は通常の文字選択に任せる。
     let caret
     if(x>=r.left&&x<=r.right&&event.target!==editor.view.dom){
-      const line=event.target.closest('p,h1,h2,h3')
+      const line=event.target.closest('p,h1,h2,h3,h4,h5,h6')
       if(!line||line.classList.contains('page-title')||!line.textContent)return
       const range=document.createRange()
       range.selectNodeContents(line)

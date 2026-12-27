@@ -1,4 +1,4 @@
-"""MarkItDownのオフライン変換だけを実行する専用プロセス。"""
+"""ファイルのオフライン変換だけを実行する専用プロセス。"""
 import base64
 import io
 import json
@@ -26,7 +26,7 @@ def check_archive(data):
         if any(item.flag_bits & 1 for item in entries): raise ValueError('暗号化されたアーカイブは取り込めません。')
 
 
-def convert_bytes(data,name,mode='file'):
+def convert_bytes(data,name,mode='file', *, extra=None):
     if len(data)>MAX_INPUT: raise ValueError('取込ファイルは16MB以下にしてください。')
     extension=PurePosixPath(name.replace('\\','/')).suffix.lower()
     if mode in {'html','text','markdown'} and (data.startswith(b'%PDF-') or data.startswith(b'PK') or b'\x00' in data[:1024]):
@@ -41,10 +41,19 @@ def convert_bytes(data,name,mode='file'):
             return fence + 'mermaid\n' + text + '\n' + fence, 'markdown'
         return text,'text' if mode=='text' or extension in {'.txt','.tsv'} else 'markdown'
     check_archive(data)
+    if extension == '.xlsx':
+        from .excel import workbook_markdown
+        if not data.startswith(b'PK'):
+            raise ValueError('Excelのファイル形式を確認してください。')
+        if extra is None:
+            extra = {}
+        text = workbook_markdown(data, PurePosixPath(name).stem, extra.setdefault('assets', {}),
+                                 extra.setdefault('excelWidths', {}))
+        return text, 'markdown'
     # 自動判定、外部プラグイン、画像説明、音声、YouTube、クラウド変換器を登録しない。
     from markitdown import StreamInfo
-    from markitdown.converters import HtmlConverter,DocxConverter,PptxConverter,XlsxConverter,XlsConverter,PdfConverter,OutlookMsgConverter,EpubConverter,CsvConverter,IpynbConverter
-    converters={'.html':HtmlConverter,'.htm':HtmlConverter,'.docx':DocxConverter,'.pptx':PptxConverter,'.xlsx':XlsxConverter,'.xls':XlsConverter,'.pdf':PdfConverter,'.msg':OutlookMsgConverter,'.epub':EpubConverter,'.csv':CsvConverter,'.ipynb':IpynbConverter}
+    from markitdown.converters import HtmlConverter,DocxConverter,PptxConverter,XlsConverter,PdfConverter,OutlookMsgConverter,EpubConverter,CsvConverter,IpynbConverter
+    converters={'.html':HtmlConverter,'.htm':HtmlConverter,'.docx':DocxConverter,'.pptx':PptxConverter,'.xls':XlsConverter,'.pdf':PdfConverter,'.msg':OutlookMsgConverter,'.epub':EpubConverter,'.csv':CsvConverter,'.ipynb':IpynbConverter}
     if extension=='.zip':
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             parts=[]
@@ -52,7 +61,7 @@ def convert_bytes(data,name,mode='file'):
             if len(entries)>30:raise ValueError('ZIP内のファイルは30個以下にしてください。')
             for item in entries:
                 if PurePosixPath(item.filename).suffix.lower()=='.zip':raise ValueError('入れ子のZIPは取り込めません。')
-                text,_=convert_bytes(archive.read(item),item.filename)
+                text,_=convert_bytes(archive.read(item),item.filename,extra=extra)
                 parts.append('# '+PurePosixPath(item.filename).name+'\n\n'+text)
                 if sum(len(part.encode('utf-8')) for part in parts)>MAX_OUTPUT:raise ValueError('変換後の本文は1MB以下にしてください。')
             return '\n\n'.join(parts),'markdown'
@@ -77,10 +86,11 @@ def main():
             name=str(request.get('name','document'))[:240];data=base64.b64decode(request.get('data',''),validate=True)
         # サイト取得を終えた後は、そのHTML内の画像等も含めて通信を拒否する。
         sys.addaudithook(deny_network)
-        text,kind=convert_bytes(data,name,mode)
+        extra={}
+        text,kind=convert_bytes(data,name,mode,extra=extra)
         if not text.strip() and mode not in {'text', 'markdown'}:raise ValueError('開ける本文が見つかりません。スキャン画像のOCRやログインが必要なサイトには対応していません。')
         if len(text.encode('utf-8'))>MAX_OUTPUT:raise ValueError('変換後の本文は1MB以下にしてください。')
-        value={'text':text,'kind':kind,'name':PurePosixPath(name.replace('\\','/')).stem or '取込ページ'}
+        value={'text':text,'kind':kind,'name':PurePosixPath(name.replace('\\','/')).stem or '取込ページ',**extra}
     except ValueError as error:value={'error':str(error)}
     except Exception:value={'error':'変換できませんでした。形式・破損・アクセス制限を確認してください。'}
     sys.stdout.buffer.write(json.dumps(value,ensure_ascii=False).encode('utf-8'))

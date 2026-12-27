@@ -374,7 +374,7 @@ function updateOverlays() {
 }
 
 function hoveredBlock(target) {
-  let dom = target.closest('.toc-block,.code-block,.image-block,.tableWrapper,[data-type=details],summary,p,h1,h2,h3,li,blockquote,hr,pre')
+  let dom = target.closest('.toc-block,.code-block,.image-block,.tableWrapper,[data-type=details],summary,p,h1,h2,h3,h4,h5,h6,li,blockquote,hr,pre')
   if (!dom || !editor.view.dom.contains(dom) || dom.classList.contains('page-title')) return null
   if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
   else if (dom.closest('.tableWrapper')) dom = dom.closest('.tableWrapper')
@@ -623,7 +623,7 @@ function createEditor(content) {
   if (editor) editor.destroy()
   editor = new Editor({
     element: $('editor'), content,
-    extensions: [TableOfContents,TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
+    extensions: [TableOfContents,TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3, 4, 5, 6] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
       TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Details.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), DetailsSummary, DetailsContent, NoteImage, NoteCode],
     editorProps: {
@@ -727,27 +727,46 @@ window.Note = {
 Note.load({ document: blank() })
 
 const markdownParser = new MarkdownIt({html:false, linkify:false})
-markdownParser.renderer.rules.image = (tokens, index) => markdownParser.utils.escapeHtml('[画像: ' + tokens[index].content + ']')
+// HTMLは許可せず、変換器が検査・同梱した画像だけをブロックに戻す。
+markdownParser.renderer.rules.image = (tokens, index, options, env) => {
+  const token=tokens[index]
+  const src=token.attrGet('src')
+  const width=env.excelWidths?.[src]
+  if(!/^potion-asset:[0-9a-f]{64}$/.test(src)||!Number.isInteger(width))return markdownParser.utils.escapeHtml('[画像: '+token.content+']')
+  return '<img src="'+src+'" width="'+width+'" alt="'+markdownParser.utils.escapeHtml(token.content)+'">'
+}
+markdownParser.renderer.rules.excelCell = (tokens,index) =>
+  tokens[index].content.split('<br>').map(line=>markdownParser.utils.escapeHtml(line)).join('<br>')
 // HTMLは実行しない。コードフェンスとインラインコードの中は検査・置換の対象外。
-window.Note.fromMarkdown = function(source, filename, warnings=new Set()) {
-  const env={}
+window.Note.fromMarkdown = function(source, filename, warnings=new Set(), excelWidths) {
+  const env={excelWidths}
   const tokens=markdownParser.parse(source,env)
+  let inTable=false
   for(const token of tokens){
-    if(/^h[456]$/.test(token.tag))token.tag='h3'
+    if(token.type==='table_open')inTable=true
+    if(token.type==='table_close')inTable=false
     if(token.type!=='inline')continue
     for(const part of token.children){
       if(part.type==='image'){
-        warnings.add('画像は取得せず、説明と参照先を文字として残します。')
         const src=part.attrGet('src')
+        if(excelWidths && Object.hasOwn(excelWidths,src))continue
+        warnings.add('画像は取得せず、説明と参照先を文字として残します。')
         part.type='text'
         part.content='!['+part.content+']('+src+')'
+      }else if(excelWidths && inTable && part.type==='text' && part.content.includes('<br>')){
+        part.type='excelCell'
       }else if(part.type==='text'&&/<\/?[a-z][^>]*>|<!--|\]\(\s*(?:javascript|data|file|vbscript):/i.test(part.content)){
         warnings.add('HTMLや無効なリンクは実行せず、文字として残します。')
       }
     }
   }
   const html = markdownParser.renderer.render(tokens,markdownParser.options,env)
-  const container = document.createElement('div'); container.innerHTML = html
+  const template = document.createElement('template'); template.innerHTML = html
+  const container = template.content
+  // Markdownでは画像を段落に包むが、本文では独立したブロックにする。
+  for(const img of container.querySelectorAll('p > img:only-child')){
+    if(img.parentNode.childNodes.length===1)img.parentNode.replaceWith(img)
+  }
   for(const link of container.querySelectorAll('a')){
     const href=link.getAttribute('href')||''
     if(!/^(https?:\/\/|mailto:)/i.test(href)){

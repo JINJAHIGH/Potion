@@ -8,7 +8,7 @@ export function outline(editor){
 let highlight
 function jump(editor,item){
   const heading=editor.view.nodeDOM(item.pos)
-  if(!heading?.matches('h1,h2,h3'))return
+  if(!heading?.matches('h1,h2,h3,h4,h5,h6'))return
   for(let parent=heading.parentElement;parent;parent=parent.parentElement){
     if(parent.matches('[data-type=details]:not(.is-open)'))parent.querySelector(':scope > button')?.click()
   }

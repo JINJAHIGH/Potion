@@ -17,6 +17,6 @@ def text(node):
 
 def toc_html(outline):
     return '<ul class="potion-toc">' + ''.join(
-        f'<li style="margin-left:{(max(1, min(3, node.get("attrs", {}).get("level", 1)))-1)*20}px">'
+        f'<li style="margin-left:{(max(1, min(6, node.get("attrs", {}).get("level", 1)))-1)*20}px">'
         f'<a href="#{anchor}">{escape(text(node) or "無題の見出し")}</a></li>'
         for anchor, node in outline.values()) + '</ul>'

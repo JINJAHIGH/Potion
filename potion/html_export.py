@@ -17,7 +17,7 @@ def render_html(node, assets, outline=None):
     if kind == 'tableOfContents': return toc_html(outline)
     if kind == 'heading':
         anchor = outline.get(id(node), ('', None))[0]
-        level = max(1, min(3, int(attrs.get('level', 1))))
+        level = max(1, min(6, int(attrs.get('level', 1))))
         return f'<h{level} id="{anchor}">{body}</h{level}>'
     if kind == 'text':
         body = escape(node.get('text', ''))
@@ -77,7 +77,7 @@ def render_html(node, assets, outline=None):
         return '<li><input type="checkbox" disabled'+(' checked' if attrs.get('checked') else '')+'>'+body+'</li>'
     if kind == 'hardBreak': return '<br>'
     if kind == 'horizontalRule': return '<hr>'
-    tag = {'paragraph':'p','pageTitle':'h1','heading':'h'+str(max(1,min(3,int(attrs.get('level',1))))),
+    tag = {'paragraph':'p','pageTitle':'h1','heading':'h'+str(max(1,min(6,int(attrs.get('level',1))))),
            'detailsSummary':'summary','detailsContent':'div','bulletList':'ul','taskList':'ul',
            'listItem':'li','tableRow':'tr','blockquote':'blockquote'}.get(kind)
     return f'<{tag}>{body}</{tag}>' if tag else body

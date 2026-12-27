@@ -37,7 +37,7 @@ try{
   await page.locator('.page-title').filter({hasText:'引継ぎ'}).waitFor()
   assert.equal(await page.locator('.external-tab').count(),0)
   assert.equal(await page.locator('#auto-save').isChecked(),false)
-  assert.equal(await page.locator('.tiptap h3').textContent(),'今週')
+  assert.equal(await page.locator('.tiptap h4').textContent(),'今週')
   assert.equal(await page.locator('.tiptap table').count(),1)
   assert.equal(await page.locator('.tiptap input:checked').count(),1)
   assert.equal(await page.locator('.tiptap hr').count(),1)

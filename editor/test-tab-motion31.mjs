@@ -103,8 +103,8 @@ try{
   assert.deepEqual(await names(),['原稿','付録','資料','調査','メモ','控え'])
   const visible=()=>page.locator('#tabs').evaluate(list=>{
     const selected=list.querySelector('[aria-selected=true]').parentElement
-    return list.clientHeight<=182&&list.scrollWidth===list.clientWidth&&list.scrollHeight>list.clientHeight&&
-      selected.offsetTop>=list.scrollTop&&selected.offsetTop+selected.offsetHeight<=list.scrollTop+list.clientHeight
+    return list.clientHeight===71&&list.scrollWidth>list.clientWidth&&list.scrollHeight===list.clientHeight&&
+      selected.offsetLeft>=list.scrollLeft-1&&selected.offsetLeft+selected.offsetWidth<=list.scrollLeft+list.clientWidth+1
   })
   assert.ok(await visible())
   await page.locator('.tab-select').last().press('Home')

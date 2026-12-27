@@ -4,9 +4,13 @@ export const nativeHost=window===top&&location.protocol==='http:'&&location.host
 
 // 画面の照合中にページの読み込みが終わっても、最後のページ名を復元する。
 let pageTitle=document.title, matching=false
+function refreshTitle(){
+  if(!matching)document.title=document.body.classList.contains('hide-window-title')?'Potion':pageTitle
+}
+window.addEventListener('potion-title-privacy',refreshTitle)
 export function setPageTitle(value){
   pageTitle=value
-  if(!matching)document.title=value
+  refreshTitle()
 }
 
 export async function initWindowBar(api,flushPreferences,report,closeCurrentTab){
@@ -62,7 +66,7 @@ export async function initWindowBar(api,flushPreferences,report,closeCurrentTab)
       if(!result.enabled)return
       render(result)
     }catch{return}
-    finally{matching=false;document.title=pageTitle}
+    finally{matching=false;refreshTitle()}
     addEventListener('resize',checkFrame)
     addEventListener('focus',checkFrame)
   }

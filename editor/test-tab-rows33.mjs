@@ -32,8 +32,14 @@ try{
       const list=document.getElementById('tabs'),button=list.querySelector('[aria-selected=true]')
       if(button?.title!==title)return false
       const selected=button.parentElement
-      return list.clientHeight===heightRows*37-3&&list.scrollWidth===list.clientWidth&&
-        selected.offsetTop>=list.scrollTop&&selected.offsetTop+selected.offsetHeight<=list.scrollTop+list.clientHeight
+      const rows=new Map()
+      for(const tab of list.querySelectorAll('.document-tab')){
+        rows.set(tab.offsetTop,(rows.get(tab.offsetTop)||0)+1)
+        if(Math.abs(tab.offsetWidth-selected.offsetWidth)>1)return false
+      }
+      return rows.size===heightRows&&Math.max(...rows.values())-Math.min(...rows.values())<=1&&
+        list.clientHeight===heightRows*37-3&&list.scrollHeight===list.clientHeight&&
+        selected.offsetLeft>=list.scrollLeft-1&&selected.offsetLeft+selected.offsetWidth<=list.scrollLeft+list.clientWidth+1
     },{heightRows,title})
   }
   const titles=Array.from({length:6},(_,i)=>'確認'+(i+1))
@@ -71,17 +77,41 @@ try{
   await buttons.first().press('End')
   await visible(1,'確認6')
   await page.setViewportSize({width:1320,height:860})
-  await page.waitForFunction(()=>document.getElementById('tabs').scrollTop===0)
+  await page.waitForFunction(()=>document.getElementById('tabs').scrollLeft===0)
   await visible(1,'確認6')
   await settings()
   assert.equal(await rows.inputValue(),'1')
   await dialog.getByRole('button',{name:'既定値'}).click()
   assert.equal(await rows.inputValue(),'2')
   await finish('保存')
+  await settings()
+  await dialog.locator('[name=verticalTabs]').selectOption('true')
+  assert.ok(await rows.isDisabled())
+  await dialog.locator('[name=compactTabs]').check()
+  await finish('保存')
+  const strip=page.locator('#tabs')
+  await page.locator('.page-title').hover()
+  await page.waitForFunction(()=>document.querySelector('#tabs[aria-orientation=vertical]')?.offsetWidth===48)
+  await strip.hover()
+  await page.waitForFunction(()=>document.querySelector('#tabs').offsetWidth>150)
+  await buttons.last().press('ArrowUp')
+  await page.waitForFunction(()=>document.querySelector('#tabs [aria-selected=true]').title==='確認5')
+  await settings()
+  await dialog.locator('[name=showTabs]').uncheck()
+  await finish('保存')
+  assert.ok(await strip.isHidden())
+  assert.ok(await page.locator('#new-tab').isVisible())
+  await page.locator('#tab-picker').selectOption({index:5})
+  await page.waitForFunction(()=>document.querySelector('.page-title').textContent==='確認6')
+  await settings()
+  await dialog.getByRole('button',{name:'既定値'}).click()
+  await finish('保存')
+  assert.ok(await strip.isVisible())
+  assert.equal(await strip.getAttribute('aria-orientation'),'horizontal')
   await page.setViewportSize(narrow)
   await visible(2,'確認6')
   assert.deepEqual(errors,[])
-  console.log('PASS タブ最大1〜5行のプレビュー・キャンセル・保存・復元・既定値・狭い画面での選択表示')
+  console.log('PASS タブ最大1〜5行、縦型の折りたたみと選択、表示切替、復元、狭い画面での選択表示')
 }finally{
   await browser?.close()
   child.stdin.end('\n')

@@ -94,11 +94,16 @@ internal static class TestPotionWindow
         await Wait(window, @"(()=>{
             const list=document.getElementById('tabs'), area=list.getBoundingClientRect();
             const tabs=[...list.querySelectorAll('.document-tab')];
-            const visible=tabs.map(t=>t.getBoundingClientRect())
-                .filter(r=>r.top>=area.top-1 && r.bottom<=area.bottom+1);
-            const rows=new Set(visible.map(r=>Math.round(r.top))).size;
+            const counts=new Map();
+            for(const tab of tabs){
+                if(Math.abs(tab.offsetWidth-tabs[0].offsetWidth)>1)return false;
+                counts.set(tab.offsetTop,(counts.get(tab.offsetTop)||0)+1);
+            }
+            const rows=counts.size;
             const current=list.querySelector('[aria-selected=true]')?.getBoundingClientRect();
             return tabs.length===5 && rows>=" + minimum + @" && rows<=2 && current &&
+                list.scrollHeight===list.clientHeight && (rows===1 || [...counts.values()].join()==='3,2') &&
+                current.left>=area.left-1 && current.right<=area.right+1 &&
                 current.top>=area.top-1 && current.bottom<=area.bottom+1 &&
                 list.clientHeight<=2*tabs[0].offsetHeight+4;
         })()");
@@ -212,6 +217,20 @@ internal static class TestPotionWindow
         Console.WriteLine("PASS window close and reopen");
         await MultipleRows(window);
         await Detach(window);
+        step = "close-other-tabs";
+        Check(await window.View.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+            const tab=document.querySelector('#tabs .document-tab');
+            tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+            const others=[...document.querySelectorAll('#tab-window-menu button')].find(b=>b.textContent==='他のタブを閉じる');
+            if(!others || others.disabled)return false;
+            others.click();return true;
+        })()") == "true");
+        await Wait(window, "document.querySelectorAll('#tabs .document-tab').length===1 && " +
+            "document.querySelector('#editor .page-title').textContent==='試験1'");
+        step = "add-favorite";
+        await Click(window, "page-favorite");
+        await Wait(window, "document.querySelector('#favorites .page-row')?.textContent==='試験1'");
+        Console.WriteLine("PASS native tab menu and favorite");
         step = "parent-close";
         await Close(window);
     }

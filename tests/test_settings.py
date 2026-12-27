@@ -2,8 +2,64 @@ import tempfile
 import unittest
 from pathlib import Path
 from potion.preferences import Preferences, validate, SETTINGS
+from unittest.mock import patch, MagicMock
+from potion.startup import startup
 
 class SettingsTests(unittest.TestCase):
+ def test_favorite_updates_target_only_and_validates_ids(self):
+  with tempfile.TemporaryDirectory() as folder:
+   prefs=Preferences(folder)
+   a,b='a'*32,'b'*32
+   shared='shared:'+a+':'+b
+   self.assertEqual(prefs.favorite(a,True),{'favorites':[a]})
+   self.assertEqual(prefs.favorite(shared,True),{'favorites':[shared,a]})
+   self.assertEqual(prefs.favorite(a,True),{'favorites':[a,shared]})
+   prefs.favorite(shared,False)
+   prefs.update({'favoritesCollapsed':True,'startupPages':[b,a]})
+   self.assertEqual(prefs.read()['favorites'],[a])
+   original=prefs.path.read_bytes()
+   for bad in [[],None,'file:'+a,'shared:'+a,'../'+a,a+'\n',a.upper()]:
+    with self.assertRaises(ValueError):prefs.favorite(bad,True)
+   with self.assertRaises(ValueError):prefs.favorite(a,1)
+   for kwargs in [{'favorites':[a,a]},{'startupPages':[shared]},{'favoritesCollapsed':1},
+                  {'startupPages':[f'{n:032x}' for n in range(33)]}]:
+    with self.assertRaises(ValueError):prefs.update(kwargs)
+   self.assertEqual(prefs.path.read_bytes(),original)
+ def test_favorites_and_preference_file_budgets_preserve_original(self):
+  with tempfile.TemporaryDirectory() as folder:
+   prefs=Preferences(folder)
+   favorites=[f'shared:{0:032x}:{n:032x}' for n in range(500)]
+   prefs.update({'favorites':favorites})
+   original=prefs.path.read_bytes()
+   with self.assertRaises(ValueError):prefs.favorite('a'*32,True)
+   with self.assertRaises(ValueError):prefs.update({'collapsedFolders':['x'*64]*1000})
+   self.assertEqual(prefs.path.read_bytes(),original)
+   self.assertEqual(prefs.read()['favorites'],favorites)
+ def test_developer_and_local_pages_excluded_from_transfer(self):
+  self.assertFalse(set(SETTINGS)&{'favorites','developer','startupPages','recentPages','tabs'})
+  for key in ['verticalTabs','compactTabs','showTabs','showUnread','showUnreadCount',
+              'updateNotice','keepHistory','hideWindowTitle','developer','showModified',
+              'confirmBulkClose','confirmPublish','confirmDuplicate']:
+   validate({key:True})
+   with self.assertRaises(ValueError):validate({key:1})
+ def test_sign_in_is_explicit_and_respects_other_installations(self):
+  registry=MagicMock()
+  with patch.dict('sys.modules',winreg=registry),patch('sys.frozen',True,create=True):
+   registry.QueryValueEx.side_effect=FileNotFoundError()
+   self.assertEqual(startup(),{'enabled':False})
+   registry.SetValueEx.assert_not_called()
+   registry.DeleteValue.assert_not_called()
+   with self.assertRaises(ValueError):startup(1)
+   self.assertTrue(startup(True)['enabled'])
+   command=registry.SetValueEx.call_args.args[-1]
+   registry.QueryValueEx.side_effect=None
+   registry.QueryValueEx.return_value=('different app',registry.REG_SZ)
+   with self.assertRaises(ValueError):startup(False)
+   registry.DeleteValue.assert_not_called()
+   registry.QueryValueEx.return_value=(command,registry.REG_SZ)
+   self.assertTrue(startup()['enabled'])
+   self.assertFalse(startup(False)['enabled'])
+   registry.DeleteValue.assert_called_once()
  def test_tab_rows_default_range_and_persistence(self):
   with tempfile.TemporaryDirectory() as folder:
    preferences=Preferences(folder)

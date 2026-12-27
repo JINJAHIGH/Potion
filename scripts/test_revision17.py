@@ -131,15 +131,15 @@ with tempfile.TemporaryDirectory(prefix='potion-17-') as folder:
   js("window.print=()=>window.printCalled=true;window.dispatchEvent(new CustomEvent('potion-action',{detail:'print'}))")
   wait.until(lambda d:js('return window.printCalled===true'))
   driver.set_window_size(500,900)
-  # 行数の設定は表示領域だけに適用し、狭くてもタブを追加できる。
+  # 折り返しは厳密に2行で止まり、幅が足りなければ横方向にスクロールする。
   target=js("return 1+Math.max(1,Math.floor((document.getElementById('tabs').offsetWidth+3)/115))*5")
   while len(driver.find_elements(By.CSS_SELECTOR,'.document-tab'))<target:
    before=len(driver.find_elements(By.CSS_SELECTOR,'.document-tab'));click('#new-tab')
    WebDriverWait(driver,3).until(lambda d:len(d.find_elements(By.CSS_SELECTOR,'.document-tab'))>before)
    js("noteEditor.commands.insertContent('タブ行数の検証')")
-  assert js("const tabs=document.getElementById('tabs');return tabs.clientHeight===71 && tabs.scrollHeight>tabs.clientHeight && tabs.scrollTop>0")
+  wait.until(lambda d:js("const tabs=document.getElementById('tabs');return tabs.clientHeight===71 && tabs.scrollHeight===71 && tabs.scrollWidth>tabs.clientWidth && tabs.scrollLeft>0"))
   driver.set_window_size(1280,900)
-  print('PASS two visible rows and scrollable overflow',flush=True)
+  print('PASS exactly two tab rows and horizontal overflow',flush=True)
   (ROOT/'output').mkdir(exist_ok=True);driver.save_screenshot(str(ROOT/'output/revision17.png'))
   print('PASS PDF print command',flush=True)
  finally:

@@ -68,7 +68,7 @@ export async function copyCode(code){
   }
 }
 
-export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed}){
+export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed,templates,changed}){
   const label=byId('shared-label'),nav=byId('shared-pages'),search=byId('search')
   const report=error=>notice(error.message),menu=actionMenu(report)
   const workspaces=new Map(),expanded=new Set(),loading=new Set()
@@ -117,13 +117,17 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
   }
   async function update(action,values){
     busy++
-    try{reveal(await api('shared',{action,...values}))}
+    try{
+      const result=await api('shared',{action,...values})
+      reveal(result)
+      return result
+    }
     finally{busy--}
   }
   function create(action,tree,parent=null){
     const join=action==='join',page=action==='create-page'
     const title={create:'ワークスペースを作成',join:'共有コードで参加',folder:'新しいフォルダ', 'create-page':'新しい共有ページ'}[action]
-    const hint=join?'同じ共有先を使うメンバーから受け取ったコードを貼り付けてください。':
+    const hint=join?'同じ共有先を使うメンバーから受け取った共有コードまたは起動リンクを貼り付けてください。':
       tree?'作成先　'+tree.name+(parent?' / '+parent.name:''):
       '共有先を使える人はコードで参加して閲覧できます。作成後は「参加範囲」で対象を限定できます。'
     const dialog=formDialog(title,hint,join?'参加':'作成')
@@ -132,15 +136,31 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     dialog.show(()=>{
       const name=input.value.trim()
       if(!name)throw Error(join?'共有コードを入力してください。':'名前を入力してください。')
-      if(join)return update(action,{code:name})
+      if(join)return update(action,{code:name.replace(/^potion:\/\/open\/(POT-[a-f0-9-]+)\/?$/i,'$1')})
       if(!tree)return update(action,{name})
       const data=page?{document:window.Note.fromText('',name),assets:{}}:{name}
       return update(action,{workspace:tree.id,parent:parent?.id??null,...data})
     })
   }
-  function publish(document,assets){
-    if(!workspaces.size){notice('先に「共有ページ」の＋からワークスペースを作成するか、共有コードで参加してください。');return}
-    const dialog=formDialog('共有ページにコピー','個人ページを残し、コピー先のアクセス権が適用される共有ページを作成します。','コピー')
+  async function publish(document,assets,copyLink=false){
+    await listing
+    const publishTo=async(workspace,parent=null)=>{
+      const result=await update('create-page',{workspace,parent,document,assets})
+      if(copyLink)await link(result.nodes.find(node=>node.id===result.target).code)
+    }
+    if(!workspaces.size){
+      const dialog=formDialog('共有先を作成','個人ページを残し、新しいワークスペースにコピーします。同じ共有先の利用者はコードで参加して閲覧できます。','作成して共有')
+      const input=dialog.field('name','ワークスペース名')
+      input.maxLength=120
+      dialog.show(async()=>{
+        const tree=await update('create',{name:input.value.trim()})
+        await publishTo(tree.id)
+      })
+      return
+    }
+    const dialog=formDialog(copyLink?'共有リンクを作成':'共有ページにコピー',
+      '個人ページを残し、コピー先のアクセス権が適用される共有ページを作成します。'+(copyLink?'作成した共有ページの起動リンクをコピーします。':''),
+      copyLink?'共有してリンクをコピー':'コピー')
     const workspace=dialog.field('workspace','ワークスペース',[...workspaces.values()].map(t=>[t.id,t.name]))
     const parent=dialog.field('parent','フォルダ',[])
     parent.required=false
@@ -166,7 +186,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
         dialog.submit.disabled=parent.disabled=false;dialog.status.textContent=''
       }catch(error){if(request===sequence)dialog.status.textContent=error.message}
     }
-    dialog.show(()=>update('create-page',{workspace:workspace.value,parent:parent.value||null,document,assets}))
+    dialog.show(()=>publishTo(workspace.value,parent.value||null))
     workspace.onchange()
   }
 
@@ -302,9 +322,12 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       branch(null,1)
     }
     render()
+    changed?.()
     if(focus)nav.querySelector(`[data-id="${focus.dataset.id}"] button`)?.focus({preventScroll:true})
   }
-  byId('new-page-menu').onclick=event=>menu(event.currentTarget,[['private-folder','folder','新しいフォルダ',folder],...actions])
+  byId('new-page-menu').onclick=event=>menu(event.currentTarget,[
+    ['templates','layout','ページテンプレート',templates],
+    ['private-folder','folder','新しいフォルダ',folder],...actions])
   byId('shared-add').onclick=event=>menu(event.currentTarget,actions)
   label.onclick=()=>showSection(nav.hidden)
   showSection(!preferences.sharedCollapsed)
@@ -312,7 +335,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     event.preventDefault();event.stopPropagation();menu(byId('shared-add'),actions)
   }
   search.addEventListener('input',draw)
-  api('shared',{action:'list'}).then(result=>{
+  const listing=api('shared',{action:'list'}).then(result=>{
     for(const tree of result.workspaces)if(!workspaces.has(tree.id))workspaces.set(tree.id,tree)
     draw()
   }).catch(report)
@@ -328,5 +351,42 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     Object.assign(page,{name,icon,revision,unread:false})
     if(changed)draw()
   }
-  return {render,publish,saved,join:code=>update('join',{code}),get busy(){return busy>0}}
+  function sharePage(trigger,state){
+    const items=[
+      ['link','link','共有リンクをコピー',()=>link(state.code)],
+      ['copy','copy','共有コードをコピー',()=>copyCode(state.code)]
+    ]
+    if(state.role==='owner')items.push(['permissions','person','アクセス権を変更',async()=>{
+      const tree=await read(state.workspace)
+      const page=tree.nodes.find(item=>item.id===state.id)
+      if(!page||tree.role!=='owner')throw Error('このページの権限を変更できません。')
+      manageMembers(tree,page,update)
+    }])
+    menu(trigger,items)
+  }
+  // 参加先のうち、お気に入りに含まれるワークスペースの一覧だけを一度取得する。
+  const requested=new Set()
+  async function loadFavorites(reload=false){
+    await listing
+    if(reload){
+      try{
+        const result=await api('shared',{action:'list'})
+        for(const tree of result.workspaces)if(!workspaces.has(tree.id))workspaces.set(tree.id,tree)
+      }catch{return}
+    }
+    for(const key of preferences.favorites||[]){
+      if(preferences.favoritesCollapsed)return
+      const id=key.split(':')[1],tree=workspaces.get(id)
+      if(!tree||tree.nodes||requested.has(id))continue
+      requested.add(id)
+      await refresh(id).catch(()=>{})
+    }
+  }
+  function favorite(workspace,id){
+    const tree=workspaces.get(workspace)
+    const page=tree?.nodes?.find(n=>n.id===id&&n.kind==='page')
+    if(tree?.nodes&&!page)return null
+    return {name:tree?.name,title:page?.name,icon:page?.icon}
+  }
+  return {render,publish,saved,sharePage,loadFavorites,favorite,join:code=>update('join',{code}),get busy(){return busy>0}}
 }

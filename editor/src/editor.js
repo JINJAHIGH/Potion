@@ -492,7 +492,10 @@ function pageMenu(section='page') {
   ]
   if(section==='page'){
     if(Note.externalFile?.()||Note.sharedPage?.())items=items.filter(item=>item.label!=='パスワード保護')
-    else items.splice(2,0,{id:'shared-publish',symbol:'link',label:'共有ページにコピー',run:run('publish')})
+    else {
+      items.splice(2,0,{id:'shared-publish',symbol:'link',label:'共有ページにコピー',run:run('publish')})
+      if(Note.canSaveTemplate?.())items.splice(3,0,{id:'template-save',symbol:'layout',label:'テンプレートとして保存',run:run('template-save')})
+    }
     if(!editor.isEditable)items=items.filter(item=>!['外観とレイアウト','保存'].includes(item.label))
   }
   renderMenu(items,title,r.right-290,r.bottom+6,{compact:true})

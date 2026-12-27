@@ -1,7 +1,8 @@
 import {ownsDiagram} from './diagram-window.js'
+import {icon} from './icons.js'
 // 本文はチャンネルに流さず、保存完了・読込完了の応答でタブの所有を移す。
 const mime='application/x-potion-tab'
-export function tabWindows({client,token,launch,tabs,current,flush,empty,open,create,close,freeze,report,notice,render,reorder}){
+export function tabWindows({client,token,launch,tabs,current,flush,empty,open,create,close,closeTabs,freeze,report,notice,render,reorder}){
   const channel=new BroadcastChannel('potion-tabs'),outgoing=new Map(),incoming=new Map()
   const valid=value=>value&&/^[a-f0-9]{32}$/.test(value.id)&&typeof value.source==='string'&&typeof value.nonce==='string'
   function release(item){clearTimeout(item.timer);outgoing.delete(item.nonce);const tab=tabs.get(item.id);if(tab?.moveNonce===item.nonce){tab.moving=false;delete tab.moveNonce;freeze(item.id,false)}render()}
@@ -64,23 +65,103 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
       // 別のタブバーで受け取られた場合は、その応答を待つ。
       if(item&&event.dataTransfer.dropEffect==='none'&&!item.target&&event.screenX!==0&&event.screenY!==0&&(event.screenX<window.screenX||event.screenY<window.screenY||event.screenX>window.screenX+outerWidth||event.screenY>window.screenY+outerHeight))detach(id,item)
     }
-    element.oncontextmenu=event=>{event.preventDefault();event.stopPropagation();showMenu(id,event.clientX,event.clientY)}
-  }
-  function showMenu(id,x,y){
-    document.getElementById('tab-window-menu')?.remove()
-    const menu=document.createElement('div');menu.id='tab-window-menu';menu.className='popover';menu.setAttribute('role','menu')
-    const button=document.createElement('button');button.textContent='別ウィンドウへ移動';button.setAttribute('role','menuitem');button.onclick=()=>{menu.remove();detach(id)};menu.append(button);document.body.append(menu)
-    menu.style.left=Math.min(x,innerWidth-menu.offsetWidth-8)+'px';menu.style.top=Math.min(y,innerHeight-menu.offsetHeight-8)+'px';button.focus()
-    const dismiss=event=>{if(!menu.contains(event.target)){menu.remove();document.removeEventListener('pointerdown',dismiss,true)}};document.addEventListener('pointerdown',dismiss,true);menu.onkeydown=event=>{if(event.key==='Escape')menu.remove()}
   }
   const bar=document.getElementById('tab-bar')
+  const vertical=()=>document.body.classList.contains('vertical-tabs')
+  const visibleIds=()=>[...tabs.values()].filter(tab=>!tab.deleting).map(tab=>tab.id)
+  // 同名の別文書や取り込んだコピーは対象外。パスから発行された外部ファイルIDだけで照合する。
+  function duplicateIds(ids,id){
+    const seen=new Set(),duplicates=[]
+    for(const key of new Set([id,current(),...ids])){
+      const tab=tabs.get(key)
+      if(!tab?.external||tab.deleting||tab.external.dropped||!tab.recentId)continue
+      if(seen.has(tab.recentId))duplicates.push(key)
+      else seen.add(tab.recentId)
+    }
+    return duplicates.reverse()
+  }
+  let dismissMenu
+  // メニューはドラッグ可否と分ける。外部ファイル・共有ページも通常の保存手順で閉じる。
+  bar.addEventListener('contextmenu',event=>{
+    const item=event.target.closest('.document-tab')
+    if(!item)return
+    event.preventDefault();event.stopPropagation()
+    dismissMenu?.()
+    const id=item.dataset.id,tab=tabs.get(id),ids=visibleIds(),index=ids.indexOf(id)
+    if(index<0||tab.moving)return
+    const menu=document.createElement('div');menu.id='tab-window-menu';menu.className='popover';menu.setAttribute('role','menu')
+    menu.setAttribute('aria-label','タブの操作')
+    const outside=e=>{if(!menu.contains(e.target))dismiss()}
+    function dismiss(){
+      menu.remove();dismissMenu=null
+      document.removeEventListener('pointerdown',outside,true)
+      document.removeEventListener('focusin',outside,true)
+      removeEventListener('blur',dismiss);removeEventListener('resize',dismiss)
+    }
+    function command(label,glyph,enabled,action){
+      const button=document.createElement('button')
+      button.setAttribute('role','menuitem');button.disabled=!enabled;button.tabIndex=-1
+      button.append(icon(glyph),label)
+      button.onclick=async()=>{
+        dismiss()
+        if(!tabs.has(id)||tab.deleting||tab.moving)return
+        try{await action()}catch(error){report(error)}
+      }
+      menu.append(button)
+    }
+    function move(step){
+      const order=visibleIds(),target=order[order.indexOf(id)+step]
+      if(!target)return
+      reorder(id,target,step>0);render()
+      item.scrollIntoView({block:'nearest',inline:'nearest'})
+    }
+    const down=vertical(),after=ids.slice(index+1).reverse(),others=ids.filter(key=>key!==id).reverse()
+    const duplicates=duplicateIds(ids,id)
+    command('別ウィンドウへ移動','export',!tab.shared&&!tab.external&&!tab.loading&&!ownsDiagram(id),()=>detach(id))
+    command(down?'上へ移動':'左へ移動',down?'up':'back',index>0,()=>move(-1))
+    command(down?'下へ移動':'右へ移動',down?'down':'next',after.length,()=>move(1))
+    const heading=document.createElement('div');heading.className='menu-heading';heading.textContent='タブを整理'
+    menu.append(heading)
+    command(down?'下のタブを閉じる':'右側のタブを閉じる',down?'down':'next',after.length,()=>closeTabs(after))
+    command('他のタブを閉じる','close',others.length,()=>closeTabs(others))
+    command('重複を整理','copy',duplicates.length,()=>closeTabs(duplicates))
+    menu.append(document.createElement('hr'))
+    command('タブを閉じる','close',true,()=>closeTabs([id]))
+    document.body.append(menu)
+    const rect=item.getBoundingClientRect(),keyboard=!event.clientX&&!event.clientY
+    menu.style.left=Math.max(4,Math.min(keyboard?rect.left:event.clientX,innerWidth-menu.offsetWidth-4))+'px'
+    menu.style.top=Math.max(4,Math.min(keyboard?rect.bottom:event.clientY,innerHeight-menu.offsetHeight-4))+'px'
+    const buttons=[...menu.querySelectorAll('button:enabled')]
+    function highlight(button){
+      menu.style.setProperty('--item-height',button.offsetHeight+'px')
+      menu.style.setProperty('--item-top',button.offsetTop+'px')
+    }
+    for(const button of buttons){
+      button.onfocus=button.onpointerenter=()=>highlight(button)
+    }
+    menu.onkeydown=e=>{
+      const i=buttons.indexOf(document.activeElement)
+      if(e.key==='Escape'){dismiss();item.querySelector('.tab-select').focus()}
+      else if(e.key==='ArrowDown')buttons[(i+1)%buttons.length].focus()
+      else if(e.key==='ArrowUp')buttons[(i+buttons.length-1)%buttons.length].focus()
+      else if(e.key==='Home')buttons[0].focus()
+      else if(e.key==='End')buttons.at(-1).focus()
+      else return
+      e.stopPropagation();e.preventDefault()
+    }
+    dismissMenu=dismiss
+    document.addEventListener('pointerdown',outside,true)
+    document.addEventListener('focusin',outside,true)
+    addEventListener('blur',dismiss);addEventListener('resize',dismiss)
+    buttons[0].focus({preventScroll:true})
+  })
   function clearTarget(){
     bar.classList.remove('tab-drop-target')
     bar.querySelector('[data-insert]')?.removeAttribute('data-insert')
   }
   function afterTab(event,tab){
     const rect=tab.getBoundingClientRect()
-    return event.clientX>=rect.left+rect.width/2
+    return vertical()?event.clientY>=rect.top+rect.height/2:event.clientX>=rect.left+rect.width/2
   }
   bar.ondragover=event=>{
     if(!event.dataTransfer.types.includes(mime))return

@@ -24,9 +24,13 @@ try{
  await popup.locator('.tiptap p').last().click();await popup.keyboard.insertText('移動後の追記')
  // 別OSウィンドウをまたぐ実マウス操作ではなく、DataTransferイベントと実チャンネルの統合試験。
  const data=await popup.locator('.document-tab[data-id="'+id+'"]').evaluate(el=>{const data=new DataTransfer();el.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:data}));return data.getData('application/x-potion-tab')})
- await page.locator('#tab-bar').evaluate((el,value)=>{const data=new DataTransfer();data.setData('application/x-potion-tab',value);el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}))},data)
- await page.waitForFunction(()=>document.querySelector('#editor').textContent.includes('移動後の追記'))
- await popup.waitForEvent('close');assert.equal(popup.isClosed(),true)
+ // 転送先の本文を検査する前に移動元が閉じても、通知を取り逃がさない。
+ await Promise.all([
+  popup.waitForEvent('close'),
+  page.locator('#tab-bar').evaluate((el,value)=>{const data=new DataTransfer();data.setData('application/x-potion-tab',value);el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}))},data),
+  page.waitForFunction(()=>document.querySelector('#editor').textContent.includes('移動後の追記'))
+ ])
+ assert.equal(popup.isClosed(),true)
  assert.deepEqual(errors,[]);console.log('PASS detach popup, save-before-transfer, cross-window drop protocol and no horizontal overflow')
  // 移動元の保存に失敗したら移動元タブと本文を残す。
  const target=await context.newPage();await target.goto(session.url);await target.waitForFunction(()=>document.querySelector('#status').textContent==='保存済み')

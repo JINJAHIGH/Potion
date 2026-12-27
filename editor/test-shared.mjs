@@ -118,17 +118,22 @@ async function historyAndPermissions(owner,member,id){
   await member.locator('#shared-refresh').click()
   await member.locator('#shared-edit:enabled').waitFor()
   await closeCurrent(member)
+  const favorite=owner.locator('#favorites .page-row[data-id$=":'+id+'"]')
+  await owner.locator('#page-favorite').click()
+  await favorite.waitFor()
   await closeCurrent(owner)
   await sharedAction(owner,'delete','page',id)
   assert.ok((await responseTo(owner,'delete',()=>submit(owner))).ok())
   await row(owner).waitFor({state:'detached'})
+  await favorite.waitFor({state:'detached'})
   await sharedAction(owner,'trash')
   await form(owner).locator('[name=id]').selectOption(id)
   assert.ok((await responseTo(owner,'restore-trash',()=>submit(owner))).ok())
+  await favorite.waitFor()
   await row(owner).locator('.page-row').click()
   await mode(owner,false)
   await owner.locator('#editor').getByText(/閉じる直前同時に編集/).waitFor()
-  console.log('PASS: ページ権限の上書きと継承・ゴミ箱への移動と復元')
+  console.log('PASS: ページ権限の上書きと継承・ゴミ箱への移動と復元・お気に入りへの再表示')
 }
 
 try{
@@ -139,7 +144,7 @@ try{
   const [owner,member]=await Promise.all([open(user1),open(user2)])
   const split=owner.locator('#new-page-menu')
   assert.deepEqual(await owner.locator('.sidebar-scroll .section-label').allTextContents(),
-    ['最近開いたページ','ページ','共有ページ'])
+    ['お気に入り','最近開いたページ','ページ','共有ページ'])
   await split.waitFor()
   await owner.locator('#sidebar-pin').click()
   await split.waitFor({state:'hidden'})

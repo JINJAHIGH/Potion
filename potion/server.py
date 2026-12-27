@@ -16,6 +16,7 @@ from .diagram_export import DiagramExports, DiagramExportError
 from .filesystem import FileCheckError, LocalReader, local_reader
 from .preferences import Preferences, SETTINGS, validate
 from .tree import PageTree
+from .templates import Templates, TemplateError
 from .shared import Shared, SharedError
 from .image_references import ImageReferences
 from .importing import ImportFailure
@@ -115,6 +116,7 @@ class Server(ThreadingHTTPServer):
         self.update_version = None
         self.preferences = Preferences(store.root)
         self.tree = PageTree(store)
+        self.templates = Templates(store)
         self.shared = Shared(store, root=shared_root)
         self.images = ImageReferences(store)
         self.diagram_exports = DiagramExports(store)
@@ -233,7 +235,8 @@ class Handler(BaseHTTPRequestHandler):
             "diagram-catalog.js", "diagram-data.js", "diagram-data.css", "diagram-fields.js",
             "diagram-export.js", "diagrams.js", "tab-windows.js", "tab-strip.js", "window-bar.js",
             "window-bar.css", "toc.js", "save-worker.js", "shared.js", "shared.css", "shared-page.js",
-            "shared-dialogs.js", "history.js",
+            "shared-dialogs.js", "history.js", "page-actions.js", "page-actions.css",
+            "settings.css", "templates.js", "templates.css",
             "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
             "sidebar.js", "block-menu.js", "block-selection.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
             *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
@@ -301,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, result)
         except protection.PasswordRequired as exc:
             self.send(423, {'error':str(exc), 'passwordRequired':True})
-        except (ImportFailure, DiagramExportError, SharedError) as exc:
+        except (ImportFailure, DiagramExportError, SharedError, TemplateError) as exc:
             self.send(400, {"error": str(exc)})
         except ConflictError as exc:
             self.send(409, {"error": str(exc)})
@@ -317,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, body):
         store = self.server.store
+        if self.path == '/api/templates':
+            return self.server.templates.dispatch(body)
         if self.path == '/api/shared':
             return self.server.shared.dispatch(body)
         if self.path == '/api/window':
@@ -358,11 +363,18 @@ class Handler(BaseHTTPRequestHandler):
             if 'action' in body: return self.server.tree.update(body.get('revision'),body['action'],pages)
             return self.server.tree.read(pages)
         if self.path == '/api/preferences':
+            if 'favorite' in body:
+                return self.server.preferences.favorite(body['favorite'], body.get('enabled'))
             if 'patch' in body:
                 return self.server.preferences.update(body['patch'])
             return self.server.preferences.read()
         if self.path == '/api/settings':
             action = body.get('action', 'info')
+            if action == 'startup':
+                if not getattr(self.server, 'allow_registration', False):
+                    raise ValueError('通常起動したPotion.exeから設定してください。')
+                from .startup import startup
+                return startup(body.get('enabled'))
             if action == 'register-handlers':
                 from .explorer import register_handlers
                 if not getattr(self.server, 'allow_registration', False):

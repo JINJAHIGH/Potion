@@ -6,6 +6,9 @@
 <link rel="stylesheet" href="diagram-data.css">
 <link rel="stylesheet" href="window-bar.css">
 <link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="page-actions.css">
+<link rel="stylesheet" href="templates.css">
+<link rel="stylesheet" href="settings.css">
 </head>
 <body><div id="workspace">
 <aside id="sidebar" aria-label="ページ一覧">
@@ -19,8 +22,10 @@
     <input id="search" type="search" placeholder="ページを検索" aria-label="ページ名を検索">
     <div class="new-page-group">
       <button id="new-page" title="新しいページ">＋ 新しいページ</button>
-      <button id="new-page-menu" title="フォルダやワークスペースを作成" aria-label="フォルダやワークスペースを作成" aria-controls="shared-menu" aria-expanded="false">▼</button>
+      <button id="new-page-menu" title="テンプレート、フォルダ、ワークスペース" aria-label="新規作成メニュー" aria-controls="shared-menu" aria-expanded="false">▼</button>
     </div>
+    <button id="favorites-label" class="section-label" aria-controls="favorites" aria-expanded="true" title="お気に入り">お気に入り</button>
+    <nav id="favorites" aria-label="お気に入り"></nav>
     <button id="recent-label" class="section-label" aria-expanded="true" title="最近開いたページ">最近開いたページ</button>
     <nav id="recent-pages" aria-label="最近開いたページ"></nav>
     <button id="pages-label" class="section-label" aria-expanded="true" title="ページ">ページ</button>
@@ -53,7 +58,22 @@
     </button>
   </div>
 </div>
-<header><div class="breadcrumb"><button id="sidebar-toggle" aria-label="ページ一覧を表示">☰</button><span class="page-glyph">▤</span><span id="page-kind">ページ</span><span class="crumb-slash">/</span><span id="crumb">無題</span><label class="auto-save"><input id="auto-save" type="checkbox" checked>自動保存</label></div><div class="page-actions"><span id="status" role="status">読み込み中…</span><button id="open" title="開く (Ctrl+O)">開く</button><button id="save" title="保存 (Ctrl+S)">保存</button><button id="page-menu" class="icon-button" title="ページの設定と操作" aria-label="ページの設定と操作">•••</button></div></header>
+<header><div class="breadcrumb"><button id="sidebar-toggle" aria-label="ページ一覧を表示">☰</button><span class="page-glyph">▤</span><span id="page-kind">ページ</span><span class="crumb-slash">/</span><span id="crumb">無題</span><label class="auto-save"><input id="auto-save" type="checkbox" checked>自動保存</label></div>
+  <div class="page-actions">
+    <span id="status" role="status">読み込み中…</span>
+    <button id="open" title="開く (Ctrl+O)">開く</button><button id="save" title="保存 (Ctrl+S)">保存</button>
+    <button id="page-share" aria-label="共有" aria-controls="shared-menu" aria-expanded="false" title="共有" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M2.5 12h19"/></svg><span>共有</span>
+    </button>
+    <button id="page-link" aria-label="リンクをコピー" title="リンクをコピー" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6m-8 2-2.5 2.5a4.24 4.24 0 0 0 6 6L13 17M11 7l2.5-2.5a4.24 4.24 0 0 1 6 6L17 13"/></svg>
+    </button>
+    <button id="page-favorite" aria-pressed="false" aria-label="お気に入りに追加" title="お気に入りに追加" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1Z"/></svg>
+    </button>
+    <button id="page-menu" class="icon-button" title="ページの設定と操作" aria-label="ページの設定と操作">•••</button>
+  </div>
+</header>
 <div id="shared-bar" hidden></div>
 <div id="connection-warning" role="alert" hidden>
   <span>Potion本体に接続できません。画面を閉じずにお待ちください。<span id="restart-help"></span></span>

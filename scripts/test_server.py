@@ -12,6 +12,47 @@ from potion.storage import Store
 from potion import export_dialog
 
 
+def window_geometry(bars, reset=False):
+    """隔離Edgeの試験専用。アプリ画面とOSが認識している領域を照合する。"""
+    import ctypes as ct
+    from ctypes import wintypes
+    from potion.window_bar import bounds
+
+    with bars.lock, bars._pixels():
+        if len(bars.frames) != 1:
+            return {}
+        frame, = bars.frames.values()
+        if not bars._owned(frame):
+            return {}
+        if reset:
+            # 復元時にブラウザが領域を作り直した場合を、この試験画面だけで再現する。
+            if not bars.user.SetWindowRgn(frame.hwnd, None, True):
+                raise RuntimeError('試験画面の表示領域を初期化できません。')
+        box = wintypes.RECT()
+        kind = bars.user.GetWindowRgnBox(frame.hwnd, ct.byref(box))
+        enabled = bars.user.IsWindowEnabled
+        enabled.argtypes, enabled.restype = [wintypes.HWND], wintypes.BOOL
+        geometry = bars._view(frame.hwnd)
+        hit = None
+        if geometry and kind:
+            # 試験ウィンドウがほかのアプリに覆われていても、その表示領域だけを検査する。
+            copy_region = bars.user.GetWindowRgn
+            copy_region.argtypes, copy_region.restype = [wintypes.HWND, wintypes.HANDLE], ct.c_int
+            inside = bars.gdi.PtInRegion
+            inside.argtypes, inside.restype = [wintypes.HANDLE, ct.c_int, ct.c_int], wintypes.BOOL
+            window, view = geometry
+            x, y = (view[0]+view[2])//2-window[0], view[1]-window[1]
+            area = bars.gdi.CreateRectRgn(0, 0, 0, 0)
+            try:
+                if copy_region(frame.hwnd, area):
+                    hit = [bool(inside(area, x, row)) for row in (y-1, y, y+1)]
+            finally:
+                bars.gdi.DeleteObject(area)
+        return {'region': bounds(box), 'kind': kind, 'inset': frame.inset,
+                'enabled': bool(enabled(frame.hwnd)),
+                'bounds': geometry, 'hit': hit, 'maximized': bool(frame.fitted)}
+
+
 def opening_targets(server):
     """最初の1件は起動時、残りはテスト側から指示された時点でキューへ入れる。"""
     from potion.storage import blank
@@ -33,6 +74,10 @@ def run(folder):
     store = Store(folder)
     store.acquire()
     server = Server(store, local=folder)
+    if '--window' in sys.argv:
+        from potion.app import find_edge
+        from potion.window_bar import WindowBars
+        server.window_bars = WindowBars(find_edge())
     # OSのダイアログだけを置き換え、利用者の保存先には書き込まない。
     export_dialog.choose_export = lambda name: str(store.root / 'exports' / name)
     if '--diagram-exports' in sys.argv:
@@ -83,6 +128,9 @@ print('test')
     try:
         while True:
             command = sys.stdin.readline().strip()
+            if command in ('geometry', 'reset-region') and server.window_bars:
+                print(json.dumps(window_geometry(server.window_bars, command == 'reset-region')), flush=True)
+                continue
             if command not in targets:
                 return command == 'restart'
             server.open_external(targets[command])

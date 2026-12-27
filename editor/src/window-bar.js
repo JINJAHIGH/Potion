@@ -32,7 +32,22 @@ export async function initWindowBar(api,flushPreferences,report){
   finally{matching=false;document.title=pageTitle}
 
   document.body.append(resize)
-  const run=action=>send(action).then(render).catch(report)
+  let timer,settled,request=0
+  function checkFrame(){
+    clearTimeout(timer)
+    clearTimeout(settled)
+    // ボタンの応答後にもEdgeが枠を再描画するため、サイズ変更が落ち着いた時点で再確認する。
+    timer=setTimeout(()=>run('state'),100)
+    settled=setTimeout(()=>run('state'),400)
+  }
+  async function run(action){
+    const id=++request
+    try{
+      const result=await send(action)
+      if(id===request)render(result)
+      if(action==='toggle'||action==='move')checkFrame()
+    }catch(error){if(action!=='state')report(error)}
+  }
   document.getElementById('window-minimize').onclick=()=>run('minimize')
   maximize.onclick=()=>run('toggle')
   document.getElementById('window-close').onclick=async()=>{
@@ -40,11 +55,8 @@ export async function initWindowBar(api,flushPreferences,report){
     try{await flushPreferences();await send('close')}
     catch(error){report(error);window.close()}
   }
-  let timer
-  addEventListener('resize',()=>{
-    clearTimeout(timer)
-    timer=setTimeout(()=>send('state').then(render).catch(()=>{}),100)
-  })
+  addEventListener('resize',checkFrame)
+  addEventListener('focus',checkFrame)
 
   const space=target=>!controls.hidden&&[bar,controls,document.getElementById('tabs')].includes(target)
   bar.addEventListener('dblclick',event=>{
@@ -53,20 +65,28 @@ export async function initWindowBar(api,flushPreferences,report){
   bar.addEventListener('pointerdown',event=>{
     if(!space(event.target)||event.button!==0)return
     const startX=event.clientX,startY=event.clientY
-    const stop=()=>{
+    const stop=next=>{
+      if(next?.pointerId!==undefined&&next.pointerId!==event.pointerId)return
       bar.removeEventListener('pointermove',move)
+      bar.removeEventListener('pointerup',stop)
+      bar.removeEventListener('pointercancel',stop)
       bar.removeEventListener('lostpointercapture',stop)
+      removeEventListener('blur',stop)
       if(bar.hasPointerCapture(event.pointerId))bar.releasePointerCapture(event.pointerId)
     }
     const move=next=>{
       if(next.pointerId!==event.pointerId)return
+      if(!(next.buttons&1)){stop();return}
       if(Math.hypot(next.clientX-startX,next.clientY-startY)<4)return
       stop()
       run('move')
     }
     bar.setPointerCapture(event.pointerId)
     bar.addEventListener('pointermove',move)
+    bar.addEventListener('pointerup',stop)
+    bar.addEventListener('pointercancel',stop)
     bar.addEventListener('lostpointercapture',stop)
+    addEventListener('blur',stop)
   })
   resize.onpointerdown=event=>{
     if(event.button===0)run(event.clientX<8?'top-left':event.clientX>=innerWidth-8?'top-right':'top')

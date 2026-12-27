@@ -21,10 +21,24 @@ class WindowTests(unittest.TestCase):
         self.user = self.bars.user = Mock()
         self.bars.gdi = Mock()
         self.user.IsIconic.return_value = self.user.IsZoomed.return_value = False
-        self.user.GetWindowRgnBox.return_value = 0
+        self.region = None
+        self.bars.gdi.CreateRectRgn.side_effect = lambda *area: area
+        self.user.GetWindowRgnBox.side_effect = self.region_box
+        self.user.SetWindowRgn.side_effect = self.set_region
         self.user.GetPropW.return_value = 123
         self.frame = Frame(101, 123)
         self.bars.frames['a'] = self.frame
+
+    def set_region(self, hwnd, region, redraw):
+        self.region = region
+        return True
+
+    def region_box(self, hwnd, box):
+        if not self.region:
+            return 0
+        rect = box._obj
+        rect.left, rect.top, rect.right, rect.bottom = self.region
+        return 2
 
     def test_unauthorized_or_recycled_handle_never_receives_commands(self):
         with self.assertRaises(ValueError):
@@ -72,9 +86,40 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(self.bars.dispatch('a', 'toggle')['maximized'])
             self.assertEqual(self.frame.fitted, full[0])
             self.assertTrue(self.bars.dispatch('a', 'state')['maximized'])
+            self.assertEqual(self.user.SetWindowRgn.call_count, 2)
             self.assertFalse(self.bars.dispatch('a', 'toggle')['maximized'])
             self.user.SetWindowPos.assert_called_with(101, None, 20, 60, 1100, 790, 0x14)
-            self.assertEqual(self.user.SetWindowRgn.call_count, 1)
+            # OSに同じ領域が残っていてもサイズを戻す際は改めて描画を依頼する。
+            self.assertEqual(self.user.SetWindowRgn.call_count, 3)
+
+    def test_region_is_repaired_on_restore_and_delayed_resize(self):
+        normal = (20, 60, 1120, 850), (28, 91, 1112, 842)
+        full = (-8, -31, 1928, 1048), (0, 0, 1920, 1040)
+        self.frame.restore, self.frame.fitted = normal[0], full[0]
+        self.frame.inset, self.region = 31, (0, 31, 32767, 32767)
+        def replace_region(*args):
+            self.region = None
+            return True
+        self.user.SetWindowPos.side_effect = replace_region
+        with patch.object(self.bars, '_view', side_effect=[full, None, normal, normal]):
+            result = self.bars.dispatch('a', 'toggle')
+            self.assertEqual(result, {'maximized': False, 'enabled': True})
+            self.assertEqual(self.region, (0, 31, 32767, 32767))
+            self.region = (0, 0, 1100, 790)
+            self.assertTrue(self.bars.dispatch('a', 'state')['enabled'])
+            self.assertEqual(self.region, (0, 31, 32767, 32767))
+            self.bars.dispatch('a', 'state')
+            self.assertEqual(self.user.SetWindowRgn.call_count, 2)
+            self.user.SetWindowPos.assert_called_once()
+
+    def test_releasing_mouse_during_restore_does_not_start_move(self):
+        self.frame.inset = 31
+        self.frame.restore = (20, 60, 1120, 850)
+        self.frame.fitted = (-8, -31, 1928, 1048)
+        self.user.GetAsyncKeyState.side_effect = [0x8000, 0]
+        self.assertFalse(self.bars.dispatch('a', 'move')['maximized'])
+        self.user.SetWindowPos.assert_called_once()
+        self.user.PostMessageW.assert_not_called()
 
     def test_fallback_brings_title_back_on_screen_only_if_still_fitted(self):
         for moved in (False, True):

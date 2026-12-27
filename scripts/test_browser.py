@@ -104,7 +104,7 @@ def main():
    driver.refresh();wait.until(lambda d:d.find_element(By.ID,'status').text=='保存済み')
    folder_selector='.folder-row[data-id="'+folder_id+'"]';child_selector='.page-row[data-id="'+child['id']+'"]'
    driver.find_element(By.CSS_SELECTOR,folder_selector).click()
-   assert not driver.find_elements(By.CSS_SELECTOR,child_selector)
+   wait.until(lambda d:not d.find_elements(By.CSS_SELECTOR,child_selector))
    driver.find_element(By.CSS_SELECTOR,folder_selector).click()
    assert driver.find_elements(By.CSS_SELECTOR,child_selector)
    ActionChains(driver).context_click(driver.find_element(By.CSS_SELECTOR,folder_selector)).perform()
@@ -121,20 +121,24 @@ def main():
    print('次の検証へ',flush=True)
    # 書出しの選択・キャンセル（OSダイアログの応答だけを模擬）。
    chosen=Path(folder)/'chosen.md'
-   with patch('potion.export_dialog.choose_export',return_value=str(chosen)):
+   with patch('potion.export_dialog.choose_export',return_value=str(chosen)), patch.object(store,'open_export',return_value={'ok': True}) as opened:
     js("window.dispatchEvent(new CustomEvent('potion-action',{detail:{format:'markdown'}}))")
-    wait.until(lambda d:chosen.is_file())
+    wait.until(lambda d:chosen.is_file() and opened.called)
+    assert opened.call_args.args[1]=='folder'
    with patch('potion.export_dialog.choose_export',return_value=None) as picker:
     js("window.dispatchEvent(new CustomEvent('potion-action',{detail:{format:'markdown'}}))")
     wait.until(lambda d:picker.called)
    print('外観と設定',flush=True)
-   driver.find_element(By.ID,'theme').click();wait.until(lambda d:'dark' in d.find_element(By.TAG_NAME,'body').get_attribute('class'))
+   assert not driver.find_elements(By.ID,'theme')
    driver.find_element(By.ID,'settings').click();wait.until(lambda d:d.find_elements(By.CSS_SELECTOR,'.settings-dialog'))
    driver.find_element(By.ID,'settings-tab-2').click()
    driver.find_element(By.ID,'settings-tab-2').send_keys(Keys.HOME)
    assert driver.find_element(By.ID,'settings-tab-0').get_attribute('aria-selected')=='true'
    driver.find_element(By.ID,'settings-tab-0').send_keys(Keys.ARROW_RIGHT)
    assert driver.find_element(By.ID,'settings-tab-1').get_attribute('aria-selected')=='true'
+   assert js("return document.querySelector('[name=theme]').value")=='system'
+   js("const theme=document.querySelector('[name=theme]');theme.value='dark';theme.dispatchEvent(new Event('input',{bubbles:true}))")
+   wait.until(lambda d:'dark' in d.find_element(By.TAG_NAME,'body').get_attribute('class'))
    driver.find_element(By.ID,'settings-tab-1').send_keys(Keys.END)
    wait.until(lambda d:js("return !document.querySelector('#settings-panel-2').getAnimations().some(a=>a.playState==='running')"))
    assert js("return [...document.querySelectorAll('.settings-panel')].filter(p=>!p.hidden&&!p.inert).length")==1

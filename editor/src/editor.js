@@ -60,7 +60,12 @@ function toast(text) { $('toast').textContent = text; $('toast').hidden = false;
 function place(panel, x, y, above = false) { panel.hidden = false; const r = panel.getBoundingClientRect(); panel.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 10))}px`; panel.style.top = `${Math.max(48, Math.min(above ? y - r.height - 8 : y, innerHeight - r.height - 10))}px` }
 function sendAction(action) { closeMenu(); window.dispatchEvent(new CustomEvent('potion-action', {detail: action})) }
 function dirtyState() { return JSON.stringify(editor.getJSON()) !== savedJSON }
-function updateStatus() { requestAnimationFrame(()=>refreshOutline(editor)); const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'; $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/'); setPageTitle(title + ' — Potion') }
+function updateStatus() {
+  requestAnimationFrame(()=>refreshOutline(editor))
+  const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'
+  $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/')
+  setPageTitle(window.Note?.temporaryPage?.(activeTab)?'一時ページ — Potion':title+' — Potion')
+}
 function setDocAttr(name, value) { const tr = editor.state.tr.setDocAttribute(name, value); editor.view.dispatch(closeHistory(tr)); applyPageStyle() }
 function applyPageStyle() {
   const attrs = editor.state.doc.attrs, paper = $('paper')
@@ -69,7 +74,18 @@ function applyPageStyle() {
   // 標準に戻したときは環境設定の本文フォントを引き継ぐ。
   if (attrs.font === 'serif' || attrs.font === 'mono') paper.style.setProperty('--text-font', fonts[attrs.font])
   else paper.style.removeProperty('--text-font')
-  $('emoji').hidden = !attrs.icon; $('emoji').textContent = attrs.icon || ''; $('add-icon').hidden = !!attrs.icon
+  const temporary=!!window.Note?.temporaryPage?.(activeTab)
+  const emoji=$('emoji')
+  emoji.disabled=temporary
+  emoji.hidden=!temporary&&!attrs.icon
+  $('add-icon').hidden=temporary||!!attrs.icon
+  if(temporary){
+    if(!emoji.querySelector('.private-icon'))emoji.replaceChildren(faIcon('private'))
+    emoji.title='一時ページは閉じると破棄されます'
+  }else{
+    emoji.textContent=attrs.icon||''
+    emoji.title='ページアイコンを変更'
+  }
 }
 
 const Root = TiptapNode.create({
@@ -491,7 +507,11 @@ function pageMenu(section='page') {
     {symbol:'exit',label:'強制実行…',run:run('force')},
   ]
   if(section==='page'){
-    if(Note.externalFile?.()||Note.sharedPage?.())items=items.filter(item=>item.label!=='パスワード保護')
+    if(Note.temporaryPage?.()){
+      title='一時ページ · 閉じると破棄'
+      items=items.filter(item=>!['複製','パスワード保護','保存','書き出す'].includes(item.label))
+      for(const item of items)item.label=item.label.replace('保存してPotionを','Potionを')
+    }else if(Note.externalFile?.()||Note.sharedPage?.())items=items.filter(item=>item.label!=='パスワード保護')
     else {
       items.splice(2,0,{id:'shared-publish',symbol:'link',label:'共有ページにコピー',run:run('publish')})
       if(Note.canSaveTemplate?.())items.splice(3,0,{id:'template-save',symbol:'layout',label:'テンプレートとして保存',run:run('template-save')})
@@ -565,8 +585,8 @@ function contextMenu(event) {
     for(const [icon,label,command] of [['B','太字','toggleBold'],['I','斜体','toggleItalic'],['U','下線','toggleUnderline'],['S','取り消し線','toggleStrike']]) items.push({icon,label,run:()=>{closeMenu();restore();editor.chain().focus()[command]().run()}})
   }
   if(!input) items.push({icon:'↶',label:'元に戻す',shortcut:'Ctrl+Z',run:()=>{closeMenu();editor.chain().focus().undo().run()}},
-    {icon:'↷',label:'やり直す',shortcut:'Ctrl+Y',run:()=>{closeMenu();editor.chain().focus().redo().run()}},
-    {icon:'↓',label:'保存',shortcut:'Ctrl+S',run:()=>{closeMenu();sendAction('save')}})
+    {icon:'↷',label:'やり直す',shortcut:'Ctrl+Y',run:()=>{closeMenu();editor.chain().focus().redo().run()}})
+  if(!input&&!Note.temporaryPage?.())items.push({icon:'↓',label:'保存',shortcut:'Ctrl+S',run:()=>{closeMenu();sendAction('save')}})
   if(block&&!input){
     hovered=block
     const symbols={'✂':'cut','⧉':'copy','▤':'paste','B':'bold','I':'italic','U':'underline','S':'strike','↶':'undo','↷':'redo','↓':'save'}
@@ -594,7 +614,7 @@ document.addEventListener('keydown', event => {
     const key = event.key.toLowerCase()
     if (['s', 'o', 'n'].includes(key)) { event.preventDefault(); event.stopPropagation(); sendAction(key === 's' ? (event.shiftKey ? 'saveAs' : 'save') : key === 'o' ? 'open' : 'new') }
     if(!editor.isEditable)return
-    if (key === 'k') { event.preventDefault(); event.stopPropagation(); linkMenu() }
+    if (key === 'k' && event.shiftKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); linkMenu() }
     if (key === 'd' && document.activeElement === editor.view.dom) { event.preventDefault(); const { $from } = editor.state.selection; if ($from.depth > 0 && $from.parent.type.name !== 'pageTitle') editor.chain().insertContentAt($from.after(), $from.parent.toJSON()).run() }
   }
 }, true)

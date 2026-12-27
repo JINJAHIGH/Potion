@@ -1,0 +1,65 @@
+/* 検索と新規作成は、スクロール位置やページの件数にかかわらずタイトルの下に置く。 */
+.sidebar-tools{display:flex;flex:none;align-items:center;gap:5px;margin:0 9px}
+.sidebar-tools button{width:34px;height:34px;display:grid;place-items:center;color:var(--fg);border-radius:7px;padding:0}
+.sidebar-tools button:is(:hover,[aria-expanded=true]){background:var(--hover)}
+.sidebar-tools .fa-icon{margin:0;width:16px;height:16px}
+#new-page-menu .fa-icon{width:18px;height:18px}
+.sidebar-collapsed .sidebar-tools{margin:0;flex-direction:column;gap:2px}
+.sidebar-collapsed .sidebar-tools button{height:30px}
+.sidebar-collapsed .brand{padding:0;justify-content:center;gap:0}
+.sidebar-collapsed .brand-name{max-width:0}
+#sidebar [hidden]{display:none!important}
+#sidebar-pin{justify-content:center}
+#sidebar-pin .fa-icon{margin:0}
+.sidebar-glide{
+  position:absolute;top:0;left:0;z-index:-1;border-radius:6px;pointer-events:none;
+  background:var(--hover);opacity:0;transition:opacity .12s ease
+}
+.sidebar-glide.on{
+  opacity:1;transition:transform .18s cubic-bezier(.215,.61,.355,1),width .18s ease,height .18s ease,opacity .14s ease
+}
+#sidebar :is(.page-row,.folder-row,.section-label,.sidebar-bottom button):not([aria-current=true]):hover{background:transparent}
+#sidebar :is(.tree-row[aria-expanded=true]>.folder-row,.folder-row[aria-expanded=true])>.fa-icon:first-child{
+  transform:rotate(90deg)
+}
+.fold-branch{overflow:hidden;overflow-anchor:none}
+/* 検索欄を上端に固定し、結果の一覧だけをスクロールする。 */
+#page-search{
+  margin:clamp(12px,10vh,96px) auto 0;padding:0;width:min(610px,calc(100vw - 28px));
+  height:min(650px,80vh);max-height:calc(100vh - 24px);overflow:hidden;
+  color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:18px;
+  box-shadow:0 12px 44px #10101f25,0 3px 9px #10101f12;text-align:left
+}
+#page-search[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:potion-pop .16s var(--motion-ease)}
+#page-search::backdrop{background:#15112c12}
+#page-search .search-field{display:flex;align-items:center;gap:12px;padding:12px 16px 10px 20px;color:var(--muted)}
+#page-search .search-field svg{width:17px;height:17px;margin:0}
+#page-search #search{
+  flex:1;min-width:0;background:transparent;color:var(--fg);font-size:16px;height:32px;
+  padding:0;border:0;outline:none
+}
+#search-dismiss{width:30px;height:30px;color:var(--muted);display:grid;place-items:center}
+#page-search-results{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 12px 16px}
+#page-search-results .search-heading{color:var(--muted);font-size:12px;font-weight:500;padding:14px 10px 7px}
+#page-search-results .search-heading:first-child{padding-top:6px}
+#page-search-results button{
+  display:flex;align-items:center;gap:10px;padding:9px 12px;width:100%;min-height:38px;border-radius:9px;
+  text-align:left;font-size:14px;white-space:nowrap;background:transparent
+}
+#page-search-results button[aria-selected=true]{background:var(--hover)}
+#page-search-results .search-symbol{width:16px;height:16px;line-height:16px;flex:none;margin:0;color:var(--muted)}
+#page-search-results :is(span:not(.search-symbol),small){text-overflow:ellipsis;overflow:hidden}
+#page-search-results span:not(.search-symbol){font-weight:500}
+#page-search-results small{max-width:45%;color:var(--muted);font-size:12px}
+#page-search-results i{margin-left:auto;font-style:normal;color:#edab2d}
+#page-search footer{
+  display:flex;align-items:center;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:11px;
+  padding:10px 18px;border-top:1px solid var(--line)
+}
+#page-search kbd{font:inherit;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+#search-status{margin-right:auto}
+@media(max-width:450px){#page-search footer{gap:6px;padding-inline:10px}#page-search footer span:last-child{display:none}}
+@media(max-width:680px){
+  #workspace.sidebar-open #sidebar{animation:drawer-enter .4s cubic-bezier(.215,.61,.355,1)}
+  @keyframes drawer-enter{from{transform:translateX(-100%)}to{transform:none}}
+}

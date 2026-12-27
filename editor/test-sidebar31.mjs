@@ -15,7 +15,7 @@ export async function checkSidebar(page) {
   const spacing=()=>sidebar.evaluate(side=>{
     const height=selector=>side.querySelector(selector).getBoundingClientRect().height
     return [parseFloat(getComputedStyle(side.querySelector('.sidebar-scroll')).rowGap),
-      height('#new-page'),height('#pages .page-row'),height('#settings')]
+      height('#new-page-menu'),height('#pages .page-row'),height('#settings')]
   })
 
   await away()
@@ -44,9 +44,9 @@ export async function checkSidebar(page) {
   const closed=await state()
   assert.ok(closed.collapsed&&!closed.pinned&&!closed.preview)
   const compact=await spacing()
-  assert.ok(compact.every((size,i)=>size<full[i]),JSON.stringify({full,compact}))
+  assert.ok(compact.every((size,i)=>size>0&&size<full[i]),JSON.stringify({full,compact}))
   const box=await sidebar.boundingBox()
-  assert.ok((await pin.boundingBox()).y<(await page.locator('.brand img').boundingBox()).y)
+  assert.ok(await pin.isHidden())
   const centers=await sidebar.locator('.brand img,button svg:visible').evaluateAll(items=>
     items.map(item=>{const r=item.getBoundingClientRect();return r.x+r.width/2}))
   assert.ok(centers.length>=7&&centers.every(center=>Math.abs(center-box.x-box.width/2)<=1),String(centers))
@@ -99,7 +99,7 @@ export async function checkSidebar(page) {
   await pin.click()
   assert.equal(await sidebar.evaluate(el=>getComputedStyle(el).transitionDuration),'0s')
   assert.deepEqual(await spacing(),compact)
-  await pin.click()
+  await page.locator('#sidebar-toggle').click()
   assert.deepEqual(await state(),fixed)
   await page.emulateMedia({reducedMotion:null})
   console.log('PASS: sidebar spacing and reversal, centering, delayed preview, re-entry, Escape, pinning, reduced motion', {full,compact})

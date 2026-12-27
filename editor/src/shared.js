@@ -1,4 +1,5 @@
 import {icon,iconButton} from './icons.js'
+import {foldBranch} from './sidebar.js'
 import {el,formDialog,roleLabels,manageMembers,manageAccess,trashPage,restoreTrash} from './shared-dialogs.js'
 
 const byId=id=>document.getElementById(id)
@@ -31,7 +32,7 @@ function actionMenu(report){
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();hide(true);return}
     if(!['ArrowDown','ArrowUp'].includes(event.key))return
     event.preventDefault()
-    const buttons=[...menu.children],delta=event.key==='ArrowUp'?-1:1
+    const buttons=[...menu.querySelectorAll('button')],delta=event.key==='ArrowUp'?-1:1
     buttons[(buttons.indexOf(event.target)+delta+buttons.length)%buttons.length].focus()
   }
   return (anchor,actions)=>{
@@ -41,6 +42,8 @@ function actionMenu(report){
     trigger.setAttribute('aria-expanded','true')
     menu.replaceChildren()
     for(const [id,symbol,title,run] of actions){
+      if(id==='label'){const heading=el('div',title);heading.className='menu-heading';menu.append(heading);continue}
+      if(id==='divider'){menu.append(el('hr'));continue}
       const button=el('button',title)
       button.prepend(icon(symbol));button.dataset.action=id
       button.onclick=async()=>{
@@ -54,7 +57,7 @@ function actionMenu(report){
     menu.hidden=false
     menu.style.left=Math.max(8,Math.min(rect.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+'px'
     menu.style.top=Math.max(8,rect.bottom+menu.offsetHeight+12>innerHeight?rect.top-menu.offsetHeight-4:rect.bottom+4)+'px'
-    menu.firstChild.focus({preventScroll:true})
+    menu.querySelector('button').focus({preventScroll:true})
   }
 }
 
@@ -68,10 +71,10 @@ export async function copyCode(code){
   }
 }
 
-export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed,templates,changed}){
-  const label=byId('shared-label'),nav=byId('shared-pages'),search=byId('search')
+export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed,newPage,temporary,changed}){
+  const label=byId('shared-label'),nav=byId('shared-pages')
   const report=error=>notice(error.message),menu=actionMenu(report)
-  const workspaces=new Map(),expanded=new Set(),loading=new Set()
+  const workspaces=new Map(),expanded=new Set(),loading=new Map()
   const visiblePages=new Map()
   let busy=0,selected
   const read=workspace=>api('shared',{action:'tree',workspace})
@@ -84,23 +87,34 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     if(hidden.length)removed(tree.id,hidden.map(node=>node.id))
   }
 
-  // 起動時は個人の参加一覧だけを読む。共有先のツリーは展開時に取得する。
-  async function refresh(id){
-    if(loading.has(id))return
+  // 展開・検索・お気に入り表示に必要な共有先だけを読み込む。
+  // お気に入りと検索が同時に開かれた場合も、進行中の取得結果を一緒に待つ。
+  function refresh(id){
+    if(loading.has(id))return loading.get(id)
+    const pending=reload(id)
+    loading.set(id,pending)
+    draw()
+    return pending
+  }
+  async function reload(id){
     const before=workspaces.get(id)
-    loading.add(id);draw()
     try{
       const tree=await read(id)
       if(workspaces.get(id)===before)remember(tree)
     }catch(error){
       if(workspaces.get(id)===before)workspaces.set(id,{id,name:before.name})
       throw error
-    }finally{loading.delete(id);draw()}
+    }finally{
+      loading.delete(id)
+      if(expanded.has(id)&&workspaces.get(id)?.nodes)foldBranch(nav,id,true,draw)
+      else draw()
+    }
   }
   function showSection(show){
-    nav.hidden=!show
+    label.parentElement.hidden=!workspaces.size
+    nav.hidden=!show||!workspaces.size
     label.setAttribute('aria-expanded',String(show))
-    if(!!preferences.sharedCollapsed!==nav.hidden)savePreferences({sharedCollapsed:nav.hidden})
+    if(!!preferences.sharedCollapsed===show)savePreferences({sharedCollapsed:!show})
   }
   function reveal(tree){
     remember(tree)
@@ -110,8 +124,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     for(let item=target;item;item=tree.nodes.find(n=>n.id===item.parent)){
       if(item.kind==='folder')expanded.add(item.id)
     }
-    if(search.value){search.value='';search.dispatchEvent(new Event('input'))}
-    else draw()
+    draw()
     nav.querySelector(`[data-id="${tree.target||tree.id}"]`)?.scrollIntoView({block:'nearest'})
     if(target?.kind==='page')open(tree.id,target.id,tree.name)
   }
@@ -191,7 +204,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
   }
 
   const actions=[
-    ['create','cubes','ワークスペースを作成',()=>create('create')],
+    ['create','cubes','新しいワークスペース',()=>create('create')],
     ['join','link','共有コードで参加',()=>create('join')]
   ]
   function nodeMenu(trigger,tree,node){
@@ -220,7 +233,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     const item=node||tree,kind=node?.kind||'workspace',page=kind==='page',shown=expanded.has(item.id)
     const row=el('div'),button=el('button'),more=el('button'),text=el('span',item.name)
     row.className='tree-row';row.dataset.id=item.id;row.dataset.kind=kind
-    row.style.setProperty('--depth',Math.min(depth,4))
+    row.style.setProperty('--depth',depth)
     text.className='tree-label';button.title=item.name
     button.className=page?'page-row':'folder-row'
     if(page){
@@ -230,13 +243,13 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       visiblePages.set('shared:'+tree.id+':'+item.id,button)
       button.onclick=()=>open(tree.id,item.id,tree.name)
     }else{
-      button.append(icon(shown?'down':'right'),icon(!node?'cubes':shown?'folderOpen':'folder'),text)
+      button.append(icon('right'),icon(!node?'cubes':shown?'folderOpen':'folder'),text)
       button.setAttribute('aria-expanded',String(shown))
       button.onclick=()=>{
         if(shown)expanded.delete(item.id)
         else expanded.add(item.id)
         if(!node&&!shown)refresh(tree.id).catch(report)
-        else draw()
+        else foldBranch(nav,item.id,!shown,draw)
       }
     }
     if(item.role)button.title+=' · '+roleLabels[item.role]
@@ -279,11 +292,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
   function draw(){
     const focus=document.activeElement?.closest('#shared-pages .tree-row')
     visiblePages.clear();nav.replaceChildren()
-    const query=search.value.trim().toLocaleLowerCase()
-    if(!workspaces.size){
-      const join=el('button','共有コードで参加')
-      join.className='shared-empty';join.prepend(icon('link'));join.onclick=()=>create('join');nav.append(join)
-    }
+    showSection(!preferences.sharedCollapsed)
     for(const tree of workspaces.values()){
       // 子は必ず親の後ろに並ぶ。本文を開かず、子から親へ未読数を集計する。
       const unread=new Map()
@@ -314,9 +323,8 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       }
       function branch(parent,depth){
         for(const node of children.get(parent)||[]){
-          if(query&&node.kind==='page'&&!node.name.toLocaleLowerCase().includes(query))continue
           appendRow(tree,node,depth,unread.get(node.id))
-          if(node.kind==='folder'&&(query||expanded.has(node.id)))branch(node.id,depth+1)
+          if(node.kind==='folder'&&expanded.has(node.id))branch(node.id,depth+1)
         }
       }
       branch(null,1)
@@ -326,15 +334,17 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     if(focus)nav.querySelector(`[data-id="${focus.dataset.id}"] button`)?.focus({preventScroll:true})
   }
   byId('new-page-menu').onclick=event=>menu(event.currentTarget,[
-    ['templates','layout','ページテンプレート',templates],
-    ['private-folder','folder','新しいフォルダ',folder],...actions])
+    ['label',null,'個人環境'],
+    ['new-page','file','新しいページ',newPage],
+    ['temporary','private','新しい一時ページ',temporary],
+    ['private-folder','folder','新しいフォルダ',folder],
+    ['divider'],['label',null,'共有環境'],...actions])
   byId('shared-add').onclick=event=>menu(event.currentTarget,actions)
   label.onclick=()=>showSection(nav.hidden)
   showSection(!preferences.sharedCollapsed)
   for(const area of [label.parentElement,nav])area.oncontextmenu=event=>{
     event.preventDefault();event.stopPropagation();menu(byId('shared-add'),actions)
   }
-  search.addEventListener('input',draw)
   const listing=api('shared',{action:'list'}).then(result=>{
     for(const tree of result.workspaces)if(!workspaces.has(tree.id))workspaces.set(tree.id,tree)
     draw()
@@ -388,5 +398,29 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     if(tree?.nodes&&!page)return null
     return {name:tree?.name,title:page?.name,icon:page?.icon}
   }
-  return {render,publish,saved,sharePage,loadFavorites,favorite,join:code=>update('join',{code}),get busy(){return busy>0}}
+  function searchEntries(){
+    const result=[]
+    for(const tree of workspaces.values()){
+      if(!tree.nodes)continue
+      const folders=new Map(tree.nodes.filter(n=>n.kind==='folder').map(n=>[n.id,n]))
+      for(const item of tree.nodes){
+        if(item.kind!=='page')continue
+        const path=[]
+        for(let parent=folders.get(item.parent);parent;parent=folders.get(parent.parent))path.unshift(parent.name)
+        result.push({id:'shared:'+tree.id+':'+item.id,title:item.name,icon:item.icon,
+          path:[tree.name,...path].join(' / '),open:()=>open(tree.id,item.id,tree.name)})
+      }
+    }
+    return result
+  }
+  async function loadSearch(active){
+    await listing
+    let failed=false
+    for(const [id,tree] of workspaces){
+      if(!active())break
+      if(!tree.nodes)await refresh(id).catch(()=>{failed=true})
+    }
+    return failed
+  }
+  return {render,publish,saved,sharePage,loadFavorites,favorite,searchEntries,loadSearch,join:code=>update('join',{code}),get busy(){return busy>0}}
 }

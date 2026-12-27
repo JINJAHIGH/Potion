@@ -54,6 +54,7 @@ export async function initWindowBar(api,flushPreferences,report,closeCurrentTab)
       if(data?.type==='window'&&typeof data.maximized==='boolean'){
         render({enabled:true,maximized:data.maximized})
       }else if(data?.type==='close-tab')closeCurrentTab()
+      else if(data?.type==='search-page')window.dispatchEvent(new Event('potion-search'))
     })
     run('state')
   }else{

@@ -93,17 +93,19 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
     exit.onclick=()=>close(id)
     item.onauxclick=event=>{if(event.button===1){event.preventDefault();close(id)}}
     if(tab.external)item.classList.add('external-tab')
+    if(tab.temporary)item.classList.add('temporary-tab')
     item.append(button,state,exit)
     items.set(id,item)
     return item
   }
   function update(item,tab,current){
     const [button,state,exit]=item.children,active=tab.id===current
-    if(!tab.external&&!tab.shared&&!item.draggable)bind(item,tab.id)
+    if(!tab.external&&!tab.shared&&!tab.temporary&&!item.draggable)bind(item,tab.id)
     const title=titleFor(tab.id),glyph=info(tab.id).icon||''
     if(button.title!==title||button.dataset.icon!==glyph||button.hasAttribute('data-locked')!==!!tab.protected){
       button.title=title;button.dataset.icon=glyph;button.toggleAttribute('data-locked',!!tab.protected)
-      button.replaceChildren(...(tab.protected?['🔒 ']:[]),glyph?glyph+' ':icon(tab.shared?'person':'file'),title)
+      button.replaceChildren(...(tab.protected?['🔒 ']:[]),tab.temporary?icon('private'):glyph?glyph+' ':icon(tab.shared?'person':'file'),title)
+      if(tab.temporary)button.setAttribute('aria-label',title+'（一時ページ）')
       exit.setAttribute('aria-label',title+'のタブを閉じる')
     }
     if(button.getAttribute('aria-selected')!==String(active)){
@@ -131,7 +133,7 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
     const item=items.get(id)
     items.delete(id)
     // 閉じた瞬間に操作と読み上げの対象から外す。表示だけを短く残す。
-    if(rect&&!item.firstChild.hasAttribute('data-locked')){
+    if(rect&&!item.classList.contains('temporary-tab')&&!item.firstChild.hasAttribute('data-locked')){
       const label=document.createElement('span'),base=list.getBoundingClientRect()
       label.className='tab-leaving';label.setAttribute('aria-hidden','true')
       Object.assign(label.style,{left:rect.left-base.left+list.scrollLeft+'px',top:rect.top-base.top+list.scrollTop+'px',width:rect.width+'px'})

@@ -75,7 +75,35 @@
   color:inherit;background:var(--tint);font-size:13px;width:auto;max-width:46%;
   min-width:0;border:1px solid var(--line);border-radius:8px;padding:6px 8px;
 }
-.settings-row input[type=color]{width:68px;padding:3px}
+.settings-palette{display:flex;gap:7px;flex-wrap:wrap;max-width:60%;justify-content:flex-end}
+.settings-hub .settings-palette button{
+  display:grid;place-items:center;width:24px;height:24px;padding:0;text-align:center;border:0;border-radius:50%;
+  color:white;background:var(--swatch);font:600 15px/24px "Segoe UI Symbol",sans-serif
+}
+.settings-palette button:hover{background:var(--swatch);transform:scale(1.1)}
+.settings-palette button[aria-pressed=true]{outline:2px solid var(--swatch);outline-offset:2px}
+.settings-palette button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.settings-row .settings-choose-font{
+  max-width:46%;min-width:105px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  background:var(--tint);padding:7px 26px 7px 10px;text-align:left;position:relative
+}
+.settings-choose-font::after{position:absolute;content:'⌄';right:9px;top:5px}
+.settings-font-picker{
+  width:min(430px,calc(100vw - 28px));height:min(480px,calc(100vh - 28px));
+  box-sizing:border-box;background:var(--panel);color:var(--fg);padding:16px;
+  border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow)
+}
+.settings-font-picker[open]{display:flex;flex-direction:column;gap:12px}
+.settings-font-picker::backdrop{background:#24203444;backdrop-filter:blur(3px)}
+.settings-font-picker>div:first-child{display:flex;align-items:center;justify-content:space-between;font-size:15px}
+.settings-font-picker>div:first-child button{color:var(--blue);font-size:13px}
+.settings-font-picker input{background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:8px 10px;border-radius:9px;font-size:13px}
+.settings-font-picker small:empty{display:none}
+.settings-font-list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.settings-font-list button{display:flex;width:100%;gap:12px;text-align:left;padding:8px;align-items:center;font-size:13px}
+.settings-font-list button[aria-pressed=true]::after{content:'✓';margin-left:auto;color:var(--blue)}
+.settings-font-list .highlight{background:var(--selected)}
+.settings-font-list span{flex:0 0 60px;overflow:hidden;white-space:nowrap;font-size:16px}
 .settings-row input[type=checkbox]{
   appearance:none;display:flex;flex:none;width:38px;height:22px;align-items:center;margin:0;padding:3px;
   border:0;border-radius:14px;cursor:pointer;background:color-mix(in srgb,var(--muted) 42%,var(--panel));
@@ -106,8 +134,60 @@
 .settings-startup-pages button{font-size:13px;color:var(--blue)}
 .settings-hub .settings-about{justify-content:safe center;padding:20px var(--gutter);gap:12px}
 .settings-about-logo,.settings-about-logo:hover{padding:0;background:none;border-radius:20px}
-.settings-about-logo img{display:block}
-.developer :is(.settings-about-logo,.settings-brand) img{filter:invert(1)}
+.potion-logo{display:block;position:relative;flex:none;pointer-events:none;user-select:none}
+.potion-logo>*{display:block;position:absolute}
+.potion-logo img{inset:0;width:100%;height:100%;image-rendering:pixelated}
+.potion-bottle{clip-path:inset(25% 0 0)}
+.potion-cork{clip-path:inset(0 0 75%);transform-origin:50% 20%}
+.potion-crest{top:56.25%;height:18.75%;width:6.3%;background:linear-gradient(#bc91e7 20%,#a078cb 20%)}
+.potion-bubble{top:75%;width:6.25%;height:6.25%;background:#f4d7ff;opacity:0}
+.potion-splash{left:47%;top:25%;width:6.25%;height:34%;transform-origin:bottom}
+.potion-drop{position:absolute;width:6px;height:6px;background:#995bd4;opacity:0}
+.potion-drop:nth-child(3n){width:4px;height:4px;background:#d29af8}
+.potion-splash::before,.potion-splash::after{
+  content:'';position:absolute;inset:0;background:#ad6be2;animation:potion-jet .78s steps(6,end) both;transform-origin:bottom
+}
+.potion-splash::after{inset:0 auto auto 9px;width:6px;height:110%;background:#9750ca;transform-origin:top;animation:potion-spill .8s .1s steps(6,end) both}
+.developer .potion-logo{filter:invert(1)}
+.settings-about{position:relative}
+.developer-unlock::after{
+  content:'';position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,transparent 0 3px,#0bd4ed42 3px 4px),linear-gradient(transparent,#2beac166,transparent);
+  background-size:auto,100% 20%;background-repeat:repeat,no-repeat
+}
+@media(prefers-reduced-motion:no-preference){
+  body:not(.no-motion) .potion-crest{animation:potion-wave 1.85s steps(4,end) infinite}
+  body:not(.no-motion) .potion-bubble{animation:potion-bubble 1.5s steps(5,end) infinite}
+  body:not(.no-motion) .uncorked .potion-cork{animation:potion-cork .86s steps(10,end)}
+  body:not(.no-motion) .developer-unlock::after{animation:potion-scan .8s steps(16,end) both}
+  body:not(.no-motion) .developer-unlock :is(h3,.potion-logo){animation:potion-glitch .66s steps(1,end) both}
+  body:not(.no-motion) .developer-unlock .developer-badge{animation:potion-unlock .85s steps(6,end) both}
+}
+@keyframes potion-wave{
+  0%,100%{transform:translateY(0)}
+  45%{transform:translateY(-38%)}
+  75%{transform:translateY(-10%)}
+}
+@keyframes potion-bubble{
+  0%,75%,100%{opacity:0}
+  5%{opacity:.85;transform:translateY(0) scale(.6)}
+  49%{opacity:1;transform:translateY(-300%) scale(1)}
+  72%{opacity:0;transform:translateY(-440%) scale(.65)}
+}
+@keyframes potion-cork{
+  15%{transform:translate(-11%,-41%) rotate(-27deg)}
+  45%{transform:translate(-21%,-32%) rotate(-41deg)}
+  80%{transform:translate(0,-19%) rotate(7deg)}
+}
+@keyframes potion-jet{0%,100%{transform:scaleY(0)}20%,70%{transform:scaleY(1.36)}}
+@keyframes potion-spill{0%{transform:scaleY(0)}55%{transform:scaleY(1)}100%{transform:translateY(150%) scaleY(.2);opacity:0}}
+@keyframes potion-scan{from{opacity:0;background-position:0 0,0 -20%}20%{opacity:.9}to{opacity:0;background-position:0 0,0 125%}}
+@keyframes potion-glitch{
+  5%,35%,58%{translate:-3px;filter:drop-shadow(5px 0 #e64b91) drop-shadow(-3px 0 #21e2ef);clip-path:polygon(0 0,100% 0,100% 35%,6% 35%,6% 45%,100% 45%,100% 100%,0 100%)}
+  11%,44%,65%{translate:4px;filter:drop-shadow(-4px 0 #d934ba) drop-shadow(3px 0 #15d5dd);clip-path:inset(0)}
+  22%,50%,80%{translate:0;filter:none;clip-path:inset(0)}
+}
+@keyframes potion-unlock{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 .settings-about h3{display:flex;align-items:center;gap:10px}
 .developer-badge{font-size:12px;color:white;background:#098777;padding:3px 8px;border-radius:6px}
 .settings-row output{color:var(--ink);font-variant-numeric:tabular-nums}
@@ -136,6 +216,8 @@ body.hide-unread .shared-unread,body.hide-unread-counts .folder-row .shared-unre
 @media(max-width:480px){
   .settings-hub[open]{--gutter:8px;width:calc(100vw - 8px);height:calc(100vh - 8px)}
   .setting-icon{display:none}
+  .settings-palette{max-width:100%;justify-content:flex-start;gap:9px}
+  .settings-row:has(.settings-palette) .setting-caption{flex-basis:100%}
   .settings-startup-pages{padding-left:0}
   .settings-row select,.settings-row button{max-width:100%}
   .settings-row:has(>button) .setting-caption,.settings-row:has(>select) .setting-caption{flex-basis:100%}

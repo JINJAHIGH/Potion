@@ -2,6 +2,7 @@ import {tabWindows} from './tab-windows.js'
 import {initWindowBar,nativeHost} from './window-bar.js'
 import {createTabStrip} from './tab-strip.js'
 import {pageActions} from './page-actions.js'
+import {initPageSearch} from './page-search.js'
 import {showTemplates} from './templates.js'
 import {diagramPending,ownsDiagram,focusDiagram} from './diagram-window.js'
 import './editor.js'
@@ -23,7 +24,7 @@ if(token) sessionStorage.setItem('potion-token',token)
 history.replaceState(null,'','/')
 const client=crypto.randomUUID(), tabs=new Map(),closingTabs=new Map()
 const settingsUpdates=new BroadcastChannel('potion-settings')
-let windows,shared,actions;let sidebar,creationTail=Promise.resolve(),openSequence=0,deleting=false
+let windows,shared,actions,refreshSearch;let sidebar,creationTail=Promise.resolve(),openSequence=0,deleting=false
 let lastExport=null,fileBusy=0,deletingIds=new Set()
 let tree,current=null,pages=[],root='',active=true,closing=false,restoring=true,importBusy=0,navigation=Promise.resolve()
 let preferences={recentEmoji:[],sidebarPinned:true,sidebarWidth:236,tabs:[],activeTab:'',dark:false}, preferencesReady=true
@@ -50,9 +51,10 @@ function updateState(tab) {
   if(tab.id!==current) return
   byId('auto-save').checked=autosave.automatic(tab)
   sharedControls.render(tab)
-  byId('page-kind').textContent=tab.shared?'共有ページ':tab.external?'元ファイル':'ページ'
+  byId('page-kind').textContent=tab.temporary?'一時ページ':tab.shared?'共有ページ':tab.external?'元ファイル':'ページ'
   byId('save').title=tab.external?tab.external.filename+' を上書き (Ctrl+S)':'保存 (Ctrl+S)'
-  const text=tab.transient?'未入力':tab.error?'保存できていません':tab.saving?'保存中…':autosave.dirty(tab)?'未保存の変更':'保存済み'
+  const text=tab.temporary?'閉じると破棄':tab.transient?'未入力':tab.error?'保存できていません':tab.saving?'保存中…':autosave.dirty(tab)?'未保存の変更':'保存済み'
+  byId('status').title=tab.temporary?'一時ページは保存されません。タブや画面を閉じると内容が消えます。':''
   byId('status').textContent=restoring||tab.loading?'読み込み中…':tab.shared&&!tab.shared.editing?'':text
   if(tab.error) notice(tab.error.message+' 編集内容は残っています。再試行するか、別ページに保護してください。',true)
 }
@@ -113,13 +115,21 @@ async function flushPreferences() {
   preferenceTail=preferenceTail.catch(()=>{}).then(()=>api('preferences',{patch}))
   return preferenceTail
 }
-function rememberTabs() { if(!restoring&&!detachedWindow)queuePreferences({tabs:[...tabs.values()].filter(t=>!t.external&&!t.shared&&!t.loading&&t.revision&&!t.deleting).map(t=>t.id),activeTab:tabs.get(current)?.external||tabs.get(current)?.shared?'':current||''}) }
+function rememberTabs() {
+  if(restoring||detachedWindow)return
+  const ids=[...tabs.values()].filter(t=>!t.external&&!t.shared&&!t.temporary&&!t.loading&&t.revision&&!t.deleting).map(t=>t.id)
+  queuePreferences({tabs:ids,activeTab:ids.includes(current)?current:''})
+}
 function forgetProtectedTitle(id){
   titleCache.delete(id)
   const page=pages.find(p=>p.id===id)
   if(page)Object.assign(page,{protected:true,title:'保護されたページ',icon:''})
 }
 function titleFor(id) {
+  if(tabs.get(id)?.temporary){
+    const title=Note.tabInfo(id).title
+    return title&&title!=='無題'?title:'一時ページ'
+  }
   if(tabs.get(id)?.shared)return Note.tabInfo(id).title||'共有ページ'
   if(tabs.get(id)?.external)return tabs.get(id).external.filename
   const raw=key=>Note.tabInfo(key).title||titleCache.get(key)?.title||pages.find(p=>p.id===key)?.title||'無題'
@@ -135,12 +145,13 @@ Note.flushCurrent=()=>autosave.flush(tabs.get(current))
 Note.pageMetadata=()=>tabs.get(current)?.metadata||{}
 Note.externalFile=()=>tabs.get(current)?.external
 Note.sharedPage=()=>tabs.get(current)?.shared
+Note.temporaryPage=(id=current)=>!!tabs.get(id)?.temporary
 async function foreground(action,text){
   const dialog=document.createElement('dialog');dialog.className='settings-dialog';dialog.textContent=text;dialog.oncancel=e=>e.preventDefault();document.body.append(dialog);dialog.showModal();fileBusy++
   try{return await action()}finally{fileBusy--;dialog.close();dialog.remove()}
 }
 async function setPassword(id=current){
-  const tab=tabs.get(id);if(!tab||tab.loading||tab.shared)return
+  const tab=tabs.get(id);if(!tab||tab.loading||tab.shared||tab.temporary)return
   if(tab.protected){notice('このページはパスワードで保護されています。');return}
   const password=await passwordDialog(true);if(password===null)return
   Note.setTabsEditable([tab.id],false);fileBusy++
@@ -188,13 +199,17 @@ function reorderTab(id,target,after){
   for(const tab of order)tabs.set(tab.id,tab)
 }
 const recentFiles=new Map()
+function updateRecents(recentPages,opened){
+  const recentOpened=Object.fromEntries(recentPages.map(id=>[id,id===opened?Date.now():preferences.recentOpened?.[id]||0]))
+  queuePreferences({recentPages,recentOpened})
+}
 function rememberPage(id){
   if(preferences.keepHistory===false)return
   const tab=tabs.get(id)
-  if(tab?.shared||tab?.transient||(tab?.external&&!tab.recentId))return
+  if(tab?.shared||tab?.temporary||tab?.transient||(tab?.external&&!tab.recentId))return
   const key=tab?.recentId||id
   const recentPages=[key,...(preferences.recentPages||[]).filter(item=>item!==key)].slice(0,50)
-  queuePreferences({recentPages})
+  updateRecents(recentPages,key)
   for(const item of recentFiles.keys())if(!recentPages.includes(item))recentFiles.delete(item)
   renderRecent()
 }
@@ -239,7 +254,7 @@ function renderRecent(){
   }
 }
 Note.folderPath=()=>tabs.get(current)?.shared?[tabs.get(current).shared.name]:tree?.path(current)||[]
-Note.blockTargets=()=>pages.filter(page=>{
+Note.blockTargets=()=>Note.temporaryPage()?[]:pages.filter(page=>{
   const tab=tabs.get(page.id)
   return page.id!==current&&!page.invalid&&!page.protected&&!tab?.protected&&!tab?.external&&
     !tab?.loading&&!tab?.deleting&&!closingTabs.has(page.id)&&!deletingIds.has(page.id)&&(!tab||tab.revision)
@@ -283,7 +298,7 @@ Note.moveToPage=async(id,nodes,remove)=>{
   notice('「'+target.label+'」に移動しました。'+(autosave.dirty(source)?'移動元の変更を保存してください。':''))
 }
 
-function renderPages() { tree?.render();shared?.render();actions?.render();renderRecent();Note.refreshOutline() }
+function renderPages() { tree?.render();shared?.render();actions?.render();renderRecent();Note.refreshOutline();refreshSearch?.() }
 async function refreshPages() {
   const info=await api('list',{brief:true});pages=[...info.pages,...pages.filter(p=>tabs.has(p.id)&&!info.pages.some(item=>item.id===p.id))];root=info.root
   byId('version').textContent=info.version;if(tree)await tree.refresh();renderPages()
@@ -322,13 +337,13 @@ function requestOpen(id){
   return task
 }
 function isEmptyPage(tab){
-  if(!tab||tab.external||tab.shared||tab.loading||tab.deleting)return false
+  if(!tab||tab.external||tab.shared||tab.temporary||tab.loading||tab.deleting)return false
   const doc=Note.snapshotFor(tab.id).document
   const meaningful=node=>!!node.text?.trim()||['image','horizontalRule','tableOfContents','table'].includes(node.type)||(node.content||[]).some(meaningful)
   return !doc.attrs?.icon&&!meaningful(doc)
 }
 function leavePage(tab){
-  if(tab.deleting)return
+  if(tab.deleting||tab.temporary)return
   titleCache.set(tab.id,Note.tabInfo(tab.id))
   if(ownsDiagram(tab.id)&&isEmptyPage(tab))return
   if(isEmptyPage(tab))queueMicrotask(()=>deletePage({id:tab.id,kind:'page'},true).catch(report))
@@ -336,6 +351,7 @@ function leavePage(tab){
 }
 byId('auto-save').onchange=()=>{
   const tab=tabs.get(current),enabled=byId('auto-save').checked
+  if(tab?.temporary)return
   if(tab?.autoSave!==undefined){tab.autoSave=enabled;autosave.schedule(tab);return}
   autosave.enabled=enabled;queuePreferences({autoSave:enabled})
   for(const tab of tabs.values())autosave.schedule(tab)
@@ -397,9 +413,11 @@ async function openPage(id,background=false,automatic=false,before=null,location
   if(!background){current=id;openSequence++;loadingState()}renderTabs(automatic)
   try{
     const page=location?await api('shared',{action:'read',workspace:location.workspace,id:location.id}):await readPage(id,automatic)
-    if(!page){tabs.delete(id);if(current===id)current=null;const summary=pages.find(p=>p.id===id);if(summary)Object.assign(summary,{protected:true,title:'保護されたページ'});renderPages();return false}
+    if(!page){tabs.delete(id);if(current===id)current=null;const summary=pages.find(p=>p.id===id);if(summary)Object.assign(summary,{protected:true,title:'保護されたページ',pending:false});renderPages();return false}
     if(tabs.get(id)!==tab)return
     Object.assign(tab,{loading:false,revision:page.revision,protected:page.protected,metadata:page.metadata||{},dirtySince:0,pending:null,saving:false})
+    const summary=pages.find(p=>p.id===id)
+    if(summary)delete summary.pending
     const selected=current
     if(location)setSharedInfo(tab,page)
     Note.openTab(id,page)
@@ -415,6 +433,20 @@ async function openPage(id,background=false,automatic=false,before=null,location
     if(tabs.get(id)===tab){tabs.delete(id);if(current===id){current=null;const next=tabs.has(previous)?previous:[...tabs.keys()][0];if(next)activate(next)}}
     throw error
   }finally{loadingState();renderTabs()}
+}
+// 一時ページは保管庫のIDを持たず、現在のウィンドウ内のエディターだけで扱う。
+function newTemporaryPage(){
+  checkCapacity()
+  openSequence++
+  const previous=tabs.get(current)
+  if(previous&&!previous.loading)leavePage(previous)
+  const id='private-'+crypto.randomUUID()
+  const tab={id,temporary:true,metadata:{},change:0,committed:0}
+  tabs.set(id,tab)
+  current=id
+  Note.openTab(id,{document:{type:'doc',content:[{type:'pageTitle'},{type:'paragraph'}]}})
+  loadingState();renderPages();updateState(tab);sidebar?.closeDrawer()
+  window.noteEditor.commands.focus('start')
 }
 async function newPage(parent=tree?.parent,snapshot=null,copy=true,manual=false,recentId=null) {
   openSequence++
@@ -474,6 +506,7 @@ async function removeFinishedTab(tab){
 async function closeTab(id,transferred=false,waitForSave=false) {
   const tab=tabs.get(id);if(!tab||tab.deleting||tab.moving)return
   if(ownsDiagram(id)){focusDiagram();throw Error('図の編集を閉じてから元のタブを閉じてください。')}
+  if(tab.temporary)return removeFinishedTab(tab)
   if(tab.shared&&!tab.loading){
     if(tab.shared.busy)return
     tab.shared.busy=true
@@ -539,6 +572,7 @@ async function closeTab(id,transferred=false,waitForSave=false) {
 }
 addEventListener('potion-change',()=>{
   const tab=tabs.get(current);if(!tab||tab.loading||!active)return
+  if(tab.temporary){renderTabs();return}
   if(tab.shared&&!tab.shared.editing)return
   if(tab.transient){tab.transient=false;rememberPage(tab.id)}
   autosave.changed(tab);titleCache.set(tab.id,Note.tabInfo(tab.id))
@@ -678,7 +712,7 @@ async function openExternal(file,handle,previousId,received){
       else{
         const ids=(preferences.recentPages||[]).filter(id=>id!==key)
         ids.splice(current?1:0,0,key)
-        queuePreferences({recentPages:ids.slice(0,50)})
+        updateRecents(ids.slice(0,50),key)
         renderRecent()
       }
     }
@@ -703,6 +737,7 @@ async function duplicatePage(){
 }
 async function protect() {
   const original=tabs.get(current);checkCapacity()
+  if(original.temporary)return
   if(original.pending)try{await original.pending}catch{}
   const value=Note.snapshotFor(original.id),change=original.change
   const page=await api('create',{document:value.document,assets:value.assets})
@@ -712,7 +747,7 @@ async function protect() {
   byId('status').textContent='別ページに保存済み';notice('別ページに保存しました。元のタブと、保存中に追加した編集も残しています。')
 }
 async function publishPage(id=current,copyLink=false){
-  if(importBusy||fileBusy||closing||restoring)return
+  if(importBusy||fileBusy||closing||restoring||tabs.get(id)?.temporary)return
   if(id!==current)await openPage(id)
   if(current!==id)return
   if(preferences.confirmPublish&&!confirm('このページを共有するためのコピーを作成しますか？'))return
@@ -721,7 +756,7 @@ async function publishPage(id=current,copyLink=false){
 }
 Note.canSaveTemplate=()=>{
   const tab=tabs.get(current)
-  return !!tab&&!tab.external&&!tab.shared&&!tab.protected&&!tab.loading&&!tab.transient&&!tab.deleting
+  return !!tab&&!tab.temporary&&!tab.external&&!tab.shared&&!tab.protected&&!tab.loading&&!tab.transient&&!tab.deleting
 }
 function templates(save=false){
   const tab=tabs.get(current)
@@ -734,25 +769,20 @@ function templates(save=false){
   showTemplates({api,source,notice,create:snapshot=>navigate(()=>newPage(tree.parent,snapshot,false),true)})
 }
 addEventListener('potion-action',event=>{
+  if(Note.temporaryPage()&&(typeof event.detail==='object'||['save','saveAs','duplicate','password','template-save','publish'].includes(event.detail))){
+    notice('一時ページは保存されません。残したい内容は個人ページにコピーしてください。')
+    return
+  }
   if(event.detail==='template-save'){try{templates(true)}catch(error){notice(error.message)}return}
   if(event.detail==='publish'){publishPage().catch(error=>notice(error.message));return}
   if(event.detail==='save'&&tabs.get(current)?.shared&&!tabs.get(current).shared.editing)return
   const actions={password:()=>setPassword(),print:()=>exportPage('print'),save:async()=>{await autosave.flush(tabs.get(current));notice('')},new:()=>navigate(newPage),open:importPage,saveAs:()=>exportPage(),duplicate:()=>navigate(duplicatePage),copy:()=>Note.copy('markdown',true),force:showForce,restart:requestRestart,exit:()=>api('exit').then(heartbeat)}
   const action=event.detail;Promise.resolve().then(typeof action==='object'?()=>exportPage(action.format):actions[action]||(()=>{})).catch(report)
 })
-byId('new-page').onclick=()=>navigate(newPage);byId('new-tab').onclick=()=>navigate(newPage)
-byId('search').oninput=renderPages;byId('protect').onclick=()=>protect().catch(report)
+byId('new-tab').onclick=()=>navigate(newPage)
+byId('protect').onclick=()=>protect().catch(report)
 byId('retry').onclick=()=>autosave.flush(tabs.get(current)).then(()=>notice('')).catch(report)
 for(const target of ['folder','file'])byId('open-export-'+target).onclick=async()=>{const button=byId('open-export-'+target);button.disabled=true;try{await api('open-export',{exportId:lastExport,target})}catch(error){report(error)}finally{button.disabled=false}}
-byId('theme').onclick=async()=>{
- const theme=document.body.classList.contains('dark')?'light':'dark'
- queuePreferences({theme,dark:theme==='dark'})
- const apply=()=>applyAppearance(preferences)
- if(!document.startViewTransition||preferences.animations===false||matchMedia('(prefers-reduced-motion: reduce)').matches){apply();return}
- const transition=document.startViewTransition(apply)
- await transition.ready
- document.documentElement.animate({clipPath:['circle(0px at 0% 100%)',`circle(${Math.hypot(innerWidth,innerHeight)}px at 0% 100%)`]}, {duration:550,easing:'ease-out',pseudoElement:'::view-transition-new(root)'})
-}
 byId('settings').onclick=()=>showSettings({read:()=>({...preferences}),api,preview:previewAppearance,exported:showExport,
   pages:()=>pages,templates:()=>templates(),save:async patch=>{
     if(!preferencesReady)throw Error('既存の設定を読み込めないため上書きできません。')
@@ -800,7 +830,8 @@ function showForce(){
   if(closing||!active)return
   const tab=tabs.get(current)
   byId('rescue-info').textContent=''
-  byId('rescue').disabled=forceDialog.querySelector('[data-force="tab"]').disabled=!tab||tab.loading
+  forceDialog.querySelector('[data-force="tab"]').disabled=!tab||tab.loading
+  byId('rescue').disabled=!tab||tab.loading||!!tab.temporary
   forceDialog.showModal()
 }
 byId('connection-force').onclick=byId('notice-force').onclick=showForce
@@ -808,7 +839,7 @@ byId('force-cancel').onclick=()=>forceDialog.close()
 forceDialog.onkeydown=event=>event.stopPropagation()
 byId('rescue').onclick=()=>{
   const tab=tabs.get(current),info=byId('rescue-info')
-  if(!tab||tab.loading)return
+  if(!tab||tab.loading||tab.temporary)return
   if(tab.protected&&!confirm('保護ページの内容を暗号化されていないファイルに退避しますか？'))return
   try{
     const snapshot=Note.snapshotFor(tab.id)
@@ -891,7 +922,7 @@ addEventListener('pagehide',()=>{
   if(nativeHost&&!active)return
   active=false
   const body={token,client,drafts:[]};let size=0
-  for(const tab of [...tabs.values(),...closingTabs.values()])if(!discardWindow&&!tab.loading&&!tab.discarded&&autosave.dirty(tab)){
+  for(const tab of [...tabs.values(),...closingTabs.values()])if(!discardWindow&&!tab.temporary&&!tab.loading&&!tab.discarded&&autosave.dirty(tab)){
     const value={...Note.snapshotFor(tab.id),id:tab.shared?.id||tab.id,revision:tab.revision};delete value.composing
     const length=new Blob([JSON.stringify(value)]).size
     if(size+length<54000){body.drafts.push(value);size+=length}
@@ -954,7 +985,7 @@ async function finishWindow(request,force){
     if(closingTabs.size||[...tabs.values()].some(t=>t.pending||t.loading||t.change!==request.changes.get(t)))
       throw Error('確認後に編集や保存状態が変わりました。もう一度操作してください。')
     for(const tab of tabs.values())clearTimeout(tab.timer)
-  }else for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading){
+  }else for(const tab of [...tabs.values(),...closingTabs.values()])if(!tab.loading&&!tab.temporary){
     if(tab.external){
       if(!await finishExternal(tab))throw Error('終了をキャンセルしました。')
     }else await autosave.flush(tab)
@@ -1040,7 +1071,9 @@ async function deletePage(node,automatic=false){
       const result=unsaved?{deleted:affected}:await enqueueMutation(async()=>{const plan=await api('delete-plan',{id:node.id});if(plan.nodes.some(id=>!affected.includes(id)))throw Error('削除対象が変更されました。もう一度確認してください。');return api('delete',plan)})
       deleted=true
       for(const id of result.deleted){const tab=tabs.get(id);if(tab){autosave.forget(tab);tabs.delete(id);Note.closeTab(id)}}
-      for(const id of result.deleted)titleCache.delete(id);pages=pages.filter(p=>!result.deleted.includes(p.id));queuePreferences({recentPages:(preferences.recentPages||[]).filter(id=>!result.deleted.includes(id))})
+      for(const id of result.deleted)titleCache.delete(id)
+      pages=pages.filter(p=>!result.deleted.includes(p.id))
+      updateRecents((preferences.recentPages||[]).filter(id=>!result.deleted.includes(id)))
       for(const id of result.deleted)if(preferences.favorites?.includes(id))await actions.remove(id)
       await refreshPages();rememberTabs()
     }catch(error){if(deleted){report(Error('削除は完了しましたが一覧を更新できません。'+error.message));return}for(const tab of affectedTabs)tab.deleting=false;Note.setTabsEditable(affectedTabs.map(t=>t.id),true);if(tabs.has(previous))activate(previous);report(Error('削除できなかったため表示を戻しました。'+error.message))}
@@ -1062,7 +1095,7 @@ async function start(){
   sidebar=initSidebar(preferences,queuePreferences)
   applySettings(preferences)
   tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>requestOpen(id),publishPage,protection:(id,action)=>navigate(()=>pageProtection(id,action)),createPage:parent=>navigate(()=>newPage(parent)),deletePage:node=>navigate(()=>deletePage(node)),preferences,savePreferences:queuePreferences,report})
-  shared=initShared({api,notice,current:()=>current,open:openShared,folder:()=>tree.rootFolder(),templates:()=>templates(),changed:()=>actions?.render(),
+  shared=initShared({api,notice,current:()=>current,open:openShared,folder:()=>tree.rootFolder(),newPage:()=>navigate(newPage),temporary:()=>navigate(newTemporaryPage),changed:()=>actions?.render(),
     preferences,savePreferences:queuePreferences,removed:closeRemoved,link:code=>copyCode('potion://open/'+code)})
   actions=pageActions({api,preferences,savePreferences:queuePreferences,shared,active:()=>tabs.get(current),
     open:requestOpen,openShared,publish:publishPage,flush:tab=>autosave.flush(tab),report:error=>notice(error.message),
@@ -1070,6 +1103,7 @@ async function start(){
       const page=pages.find(p=>p.id===id)
       if(page&&!page.invalid&&!deletingIds.has(id))return {title:titleFor(id),icon:page.icon}
     }})
+  refreshSearch=initPageSearch({pages:()=>pages,preferences,recentFiles,open:requestOpen,reopen:id=>reopenFile(id).catch(report),titleFor,path:id=>tree.path(id),shared})
   const info=await listing;pages=info.pages;root=info.root;byId('version').textContent=info.version;renderPages()
   const startupSequence=openSequence;restoring=false
   const listingTree=tree.refresh()
@@ -1107,7 +1141,12 @@ async function start(){
   for(const page of [...pages]){
     if(!active)break
     await navigation
-    try{const summary=await api('page-summary',{id:page.id});const existing=pages.find(p=>p.id===page.id);if(existing&&!tabs.has(page.id))Object.assign(existing,summary);renderPages()}catch{}
+    try{
+      const summary=await api('page-summary',{id:page.id})
+      const existing=pages.find(p=>p.id===page.id)
+      if(existing&&!tabs.has(page.id))Object.assign(existing,summary,{pending:false})
+      renderPages()
+    }catch{}
   }
   api('recoveries').then(renderRecoveries).catch(report)
 }

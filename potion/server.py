@@ -14,7 +14,7 @@ from .storage import MAX_DOCUMENT, ConflictError, fingerprint, image_info, valid
 from .external import ExternalFiles, convert_local, potion_file
 from .diagram_export import DiagramExports, DiagramExportError
 from .filesystem import FileCheckError, LocalReader, local_reader
-from .preferences import Preferences, SETTINGS, validate
+from .preferences import Preferences, SETTINGS, upgrade, validate
 from .tree import PageTree
 from .templates import Templates, TemplateError
 from .shared import Shared, SharedError
@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             "diagram-export.js", "diagrams.js", "tab-windows.js", "tab-strip.js", "window-bar.js",
             "window-bar.css", "toc.js", "save-worker.js", "shared.js", "shared.css", "shared-page.js",
             "shared-dialogs.js", "history.js", "page-actions.js", "page-actions.css",
-            "settings.css", "templates.js", "templates.css",
+            "settings.css", "templates.js", "templates.css", "sidebar.css", "page-search.js", "potion-logo.js",
             "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
             "sidebar.js", "block-menu.js", "block-selection.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
             *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
@@ -370,6 +370,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.server.preferences.read()
         if self.path == '/api/settings':
             action = body.get('action', 'info')
+            if action == 'fonts':
+                from .fonts import installed_fonts
+                return {'fonts': installed_fonts()}
             if action == 'startup':
                 if not getattr(self.server, 'allow_registration', False):
                     raise ValueError('通常起動したPotion.exeから設定してください。')
@@ -398,8 +401,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ImportFailure('更新先を確認できませんでした。接続先とアクセス権をご確認ください。') from None
                 self.server.update_version = latest
                 return {'message': '新しいバージョン ' + latest + ' が利用できます。終了後にランチャーから起動してください。' if latest else '既に最新の状態です'}
-            values = body.get('values')
-            if not isinstance(values, dict) or set(values) - (SETTINGS.keys() | {'sidebarPinned'}):
+            values = upgrade(body.get('values'))
+            if set(values) - (SETTINGS.keys() | {'sidebarPinned'}):
                 raise ValueError('Potionの個人設定を選んでください。')
             validate(values)
             if action == 'validate': return values

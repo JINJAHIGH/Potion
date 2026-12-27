@@ -38,8 +38,9 @@ export function sharedPageControls({api,active,autosave,navigate,notice,updateSt
     const state=tab.shared,viewing=state&&!state.editing
     bar.hidden=!state||!!tab.loading
     document.body.classList.toggle('shared-view',!!viewing)
-    document.getElementById('save').disabled=!!(tab.loading||viewing||state?.busy)
-    document.getElementById('auto-save').disabled=!!(tab.loading||viewing||state?.busy)
+    const save=document.getElementById('save'),automatic=document.getElementById('auto-save')
+    save.disabled=automatic.disabled=!!(tab.temporary||tab.loading||viewing||state?.busy)
+    save.hidden=automatic.parentElement.hidden=!!tab.temporary
     if(bar.hidden)return
     const message=state.busy?'処理中…':state.releasing?'編集終了を確認できません':
       state.editing?'編集中':state.editor?'読み取り専用 · '+state.editor+' さんが編集中':'読み取り専用'

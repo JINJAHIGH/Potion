@@ -4,8 +4,8 @@ export class Autosave {
     Object.assign(this,{snapshot,send,notify,idle,interval})
     this.tail=Promise.resolve();this.enabled=true
   }
-  dirty(tab) { return tab.change !== tab.committed }
-  automatic(tab) { return tab?.autoSave ?? this.enabled }
+  dirty(tab) { return !tab.temporary && tab.change !== tab.committed }
+  automatic(tab) { return !tab?.temporary && (tab?.autoSave ?? this.enabled) }
   changed(tab) {
     tab.change++
     tab.dirtySince ||= Date.now()

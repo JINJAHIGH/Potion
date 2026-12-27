@@ -1,15 +1,21 @@
 import {icon} from './icons.js'
+import {logo,overflow,unlock} from './potion-logo.js'
 
 export const fonts={sans:'"Segoe UI","Yu Gothic UI",Meiryo,sans-serif',meiryo:'Meiryo,sans-serif',serif:'Georgia,"Yu Mincho",serif',mono:'Consolas,"MS Gothic",monospace'}
+const fontLabels={sans:'標準',meiryo:'メイリオ',serif:'明朝',mono:'等幅'}
+function fontValue(name){
+  if(typeof name==='string'&&name.startsWith('win:'))return JSON.stringify(name.slice(4))+','+fonts.sans
+  return Object.hasOwn(fonts,name)?fonts[name]:fonts.sans
+}
 export function applyAppearance(p){
  document.body.classList.toggle('dark',p.theme==='dark'||(p.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))
  document.body.classList.toggle('no-motion',p.animations===false)
  const style=document.body.style
  style.setProperty('--blue',p.accent||'#7952dc');style.setProperty('--accent',p.accent||'#7952dc')
- style.setProperty('--ui-font',fonts[p.uiFont]||fonts.sans);style.setProperty('--text-font',fonts[p.textFont]||fonts.sans)
+ if(p.accent&&p.accent!=='#7952dc')style.setProperty('--selected','color-mix(in srgb,var(--blue) 24%,var(--panel))')
+ else style.removeProperty('--selected')
+ style.setProperty('--ui-font',fontValue(p.uiFont));style.setProperty('--text-font',fontValue(p.textFont))
  style.setProperty('--text-size',(p.textSize||16)+'px');style.setProperty('--code-size',(p.codeSize||14)+'px')
- const season=p.season==='auto'?['winter','spring','summer','autumn'][Math.floor((new Date().getMonth()+1)%12/3)]:p.season
- document.body.dataset.season=season||'none'
  const classes=document.body.classList
  const vertical=p.showTabs!==false&&!!p.verticalTabs
  classes.toggle('hide-tabs',p.showTabs===false)
@@ -30,12 +36,71 @@ const el=(tag,text,cls)=>{
 }
 const categories=[
   [0,'基本','layout'],[1,'外観','theme'],[3,'通知','clock'],[4,'プライバシー','person'],
-  [5,'ページテンプレート','copy'],[2,'情報','info'],[6,'開発','code']
+  [5,'ページテンプレート','copy'],[2,'Potion について','info'],[6,'開発','code']
 ]
-function logo(size){
-  const img=el('img')
-  img.src='potion.png';img.width=img.height=size;img.alt=''
-  return img
+const accents=[
+  ['バイオレット','#7952dc'],['インディゴ','#5154c9'],['ブルー','#2468cb'],['シアン','#007da6'],['ティール','#008074'],
+  ['グリーン','#287e4e'],['オレンジ','#bc5b17'],['レッド','#c73945'],['ピンク','#bd3a7a'],['スレート','#58647a']
+]
+
+// 画面起動時のフォント列挙を避ける。設定を開いている間は両方の選択欄で結果を共有する。
+function chooseFont({label,current,load,select}){
+  const picker=el('dialog',null,'settings-font-picker'),close=el('button','キャンセル')
+  picker.setAttribute('aria-label',label)
+  const head=el('div'),query=el('input'),list=el('div',null,'settings-font-list')
+  query.type='search';query.placeholder='フォント名で絞り込み'
+  query.setAttribute('aria-label',query.placeholder)
+  const status=el('small','フォントを読み込んでいます…')
+  status.setAttribute('role','status')
+  const options=Object.entries(fontLabels)
+  let active
+  function highlight(item){
+    active?.classList.remove('highlight')
+    active=item
+    active?.classList.add('highlight')
+    active?.scrollIntoView({block:'nearest'})
+  }
+  function filter(){
+    const needle=query.value.trim().normalize('NFKC').toLowerCase()
+    const entries=document.createDocumentFragment()
+    for(const [value,name] of options){
+      if(!name.normalize('NFKC').toLowerCase().includes(needle))continue
+      const button=el('button',name)
+      button.setAttribute('aria-pressed',String(value===current))
+      button.setAttribute('aria-label',name)
+      const preview=el('span','Aa あ')
+      preview.style.fontFamily=fontValue(value)
+      button.prepend(preview)
+      button.onclick=()=>{select(value);picker.close()}
+      entries.append(button)
+    }
+    if(!entries.childElementCount)entries.append(el('p','該当するフォントはありません。'))
+    list.replaceChildren(entries)
+    highlight(list.querySelector('[aria-pressed=true]')||list.querySelector('button'))
+  }
+  query.oninput=filter
+  picker.onkeydown=e=>{
+    e.stopPropagation()
+    if(e.isComposing)return
+    if(e.key==='Enter'&&e.target===query){e.preventDefault();active?.click()}
+    if(!active||!['ArrowDown','ArrowUp'].includes(e.key))return
+    e.preventDefault()
+    const item=e.target.closest('.settings-font-list button')||active
+    highlight(e.key==='ArrowDown'?item.nextElementSibling||list.firstChild:item.previousElementSibling||list.lastChild)
+    query.focus()
+  }
+  close.onclick=()=>picker.close()
+  picker.onclose=()=>picker.remove()
+  head.append(el('strong',label),close)
+  picker.append(head,query,status,list);document.body.append(picker)
+  picker.showModal();query.focus();filter()
+  load().then(names=>{
+    if(!picker.open)return
+    const presets=new Set(Object.values(fontLabels))
+    for(const name of names)if(!presets.has(name))options.push(['win:'+name,name])
+    status.textContent=names.length?'':'Windowsのフォントを取得できませんでした。'
+    filter()
+  }).catch(()=>{status.textContent='Windowsのフォントを取得できませんでした。'})
 }
 
 export async function showSettings({read,save,api,preview,exported,pages,templates}){
@@ -63,7 +128,7 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   const visible=()=>categories.filter(([i])=>!buttons[i].hidden).map(([i])=>i)
   function select(index){
     const previous=selected;selected=index
-    heading.textContent=index===2?'Potion について':buttons[index].textContent
+    heading.textContent=buttons[index].textContent
     nav.style.setProperty('--selected-tab',visible().indexOf(index))
     panels.forEach((panel,i)=>{
       panel.hidden=panel.inert=i!==index
@@ -150,7 +215,6 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
     startup.checked=initialStartup=enabled;startup.disabled=false
   }).catch(error=>{signIn.querySelector('small').textContent=error.message})
   field(general,'closeToTray','pin','画面を閉じた後も通知領域に常駐する','次回の起動から反映します。')
-  field(general,'launchAnimation','smile','起動アニメーションを表示する','次回の起動から反映します。')
   const launch=group(0,'起動時の動作')
   const mode=el('select');mode.setAttribute('aria-label','起動時に開くページ')
   for(const [value,title] of [['restore','前回のタブを復元する'],['default','最初のページを開く'],['set','特定のページを開く']]){
@@ -258,9 +322,30 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   }
 
   const look=group(1,'表示')
-  field(look,'theme','theme','テーマ','画面の配色を選択します。',[['light','ライト'],['dark','ダーク'],['system','Windowsに合わせる']])
-  field(look,'season','smile','季節の配色','',[['none','なし'],['auto','季節に合わせる'],['spring','春'],['summer','夏'],['autumn','秋'],['winter','冬']])
-  field(look,'accent','highlight','アクセントカラー','',{type:'color'})
+  field(look,'theme','theme','テーマ','画面の配色を選択します。',[['system','システムに合わせる'],['light','ライト'],['dark','ダーク']])
+  const palette=el('div',null,'settings-palette')
+  palette.setAttribute('role','group');palette.setAttribute('aria-label','アクセントカラー')
+  row(look,'highlight','アクセントカラー','',palette,'div')
+  function choose(key,value){
+    draft[key]=value;syncControl(key);preview(draft);schedule(key)
+  }
+  const accent=el('input');accent.type='hidden';accent.name='accent'
+  palette.append(accent)
+  fields.set('accent',{input:accent,index:1,sync:value=>{
+    const presets=accents.some(([,hex])=>hex===value.toLowerCase())?accents:[...accents,['以前の色',value]]
+    const focused=palette.contains(document.activeElement)
+    palette.replaceChildren(accent)
+    for(const [name,hex] of presets){
+      const selected=value.toLowerCase()===hex.toLowerCase()
+      const swatch=el('button',selected?'✓':'')
+      swatch.style.setProperty('--swatch',hex)
+      swatch.title=name;swatch.setAttribute('aria-label',name)
+      swatch.setAttribute('aria-pressed',String(selected))
+      swatch.onclick=()=>choose('accent',hex)
+      palette.append(swatch)
+      if(focused&&selected)swatch.focus({preventScroll:true})
+    }
+  }})
   field(look,'animations','preview','アニメーションを有効にする','Windowsで動きを減らす設定を優先します。')
   field(look,'sidebarPinned','pin','サイドバーの展開を固定する')
   field(look,'showModified','clock','ページの更新日時を表示')
@@ -272,8 +357,20 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   field(tabs,'compactTabs','collapse','縦型タブを自動で折りたたむ')
   field(tabs,'tabRows','table','タブの最大行数','横型のタブに適用します。',[1,2,3,4,5].map(n=>[n,n+'行']))
   const text=group(1,'フォントと文字サイズ')
-  field(text,'uiFont','font','画面のフォント','',[['sans','標準'],['meiryo','メイリオ']])
-  field(text,'textFont','font','本文のフォント','',[['sans','標準'],['serif','明朝'],['mono','等幅']])
+  let installed
+  async function loadFonts(){
+    if(!installed)installed=(await api('settings',{action:'fonts'})).fonts
+    return installed
+  }
+  for(const [key,label] of [['uiFont','画面のフォント'],['textFont','本文のフォント']]){
+    const input=el('button',null,'settings-choose-font')
+    input.name=key;input.setAttribute('aria-label',label);input.setAttribute('aria-haspopup','dialog')
+    input.onclick=()=>chooseFont({label,current:draft[key],load:loadFonts,select:value=>choose(key,value)})
+    row(text,'font',label,'',input,'div')
+    fields.set(key,{input,index:1,sync:value=>{
+      input.textContent=input.title=fontLabels[value]||value.slice(4)
+    }})
+  }
   field(text,'textSize','font','本文の文字サイズ（px）','',range(12,24))
   field(text,'codeSize','code','コードの文字サイズ（px）','',range(10,24))
   const unread=group(3,'共有ページ')
@@ -290,7 +387,7 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
 
   const about=panels[2],trigger=el('button',null,'settings-about-logo')
   trigger.id='about-logo';trigger.setAttribute('aria-label','Potion')
-  trigger.append(logo(84))
+  trigger.append(logo(96))
   const product=el('h3','Potion'),badge=el('span','開発モード','developer-badge')
   product.append(badge)
   const updateStatus=el('p',null,'update-status');updateStatus.setAttribute('role','status')
@@ -335,11 +432,11 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
     draft.developer=developer
     showDeveloper();schedule('developer')
     status.textContent=developer?'開発モードを有効にしました。':'開発モードを解除しました。'
-    if(motion())product.animate([{opacity:0,filter:'blur(5px)'},{opacity:1,filter:'blur(0px)'}],{duration:320})
+    if(motion()&&developer)unlock(about)
   }
   disable.onclick=toggleDeveloper
   trigger.onclick=()=>{
-    if(motion())trigger.firstChild.animate([{transform:'scale(.93) rotate(-7deg)'},{transform:'scale(1)'}],{duration:220})
+    if(motion())overflow(trigger.firstChild)
     if(++logoClicks>=(draft.developer?5:10))toggleDeveloper()
   }
 
@@ -351,9 +448,10 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
     fields.get('recentPageCount').input.disabled=!draft.keepHistory
   }
   function syncControl(key){
-    const {input,kind}=fields.get(key)
+    const {input,kind,sync}=fields.get(key)
     if(kind==='checkbox')input.checked=!!draft[key]
     else input.value=draft[key]??info.defaults[key]
+    sync?.(input.value)
   }
   function refresh(){
     for(const key of fields.keys())syncControl(key)

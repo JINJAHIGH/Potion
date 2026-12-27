@@ -1,4 +1,5 @@
 import {icon} from './icons.js'
+import {foldBranch} from './sidebar.js'
 export function createTree({api,pages,current,title,openPage,publishPage,protection,createPage,deletePage,preferences,savePreferences,report}){
   const nav=document.getElementById('pages'),sidebar=document.getElementById('sidebar'),menu=document.getElementById('sidebar-menu')
   let state={nodes:[],revision:null},parent=null,dragged=null,contextNode=null
@@ -32,7 +33,11 @@ export function createTree({api,pages,current,title,openPage,publishPage,protect
     });tail=task;return task
   }
   const children=id=>[...state.nodes,...pages().filter(p=>!state.nodes.some(n=>n.id===p.id)).map(p=>({id:p.id,kind:'page',parent:p.parent??null}))].filter(node=>node.parent===id&&!removed.has(node.id))
-  function toggle(id){collapsed.has(id)?collapsed.delete(id):collapsed.add(id);savePreferences({collapsedFolders:[...collapsed]});render()}
+  function toggle(id){
+    collapsed.has(id)?collapsed.delete(id):collapsed.add(id)
+    savePreferences({collapsedFolders:[...collapsed]})
+    foldBranch(nav,id,!collapsed.has(id),render)
+  }
   async function folder(){const name=prompt('フォルダ名','新しいフォルダ');if(!name?.trim())return;const action={operation:'folder',name:name.trim(),parent};const task=update(action);parent=action.id;collapsed.delete(parent);render();try{await task}catch(error){parent=null;throw error}}
   async function move(id,targetParent,index,reveal=true){
     if(targetParent&&reveal){collapsed.delete(targetParent);savePreferences({collapsedFolders:[...collapsed]})}
@@ -41,16 +46,14 @@ export function createTree({api,pages,current,title,openPage,publishPage,protect
     await update({operation:'move',id,parent:targetParent,index})
   }
   function render(){
-    window.Note.refreshOutline?.();nav.replaceChildren();const query=document.getElementById('search').value.trim().toLocaleLowerCase(),pageMap=new Map(pages().map(page=>[page.id,page]))
-    const matches=node=>node.kind==='folder'?(node.name.toLocaleLowerCase().includes(query)||children(node.id).some(matches)):title(node.id).toLocaleLowerCase().includes(query)
+    window.Note.refreshOutline?.();nav.replaceChildren();const pageMap=new Map(pages().map(page=>[page.id,page]))
     function branch(id,depth){for(const node of children(id)){
-      if(query&&!matches(node))continue
       if(node.kind==='page'&&!pageMap.has(node.id))continue
       const row=document.createElement('div');row.className='tree-row';row.dataset.id=node.id;row.dataset.kind=node.kind;row.style.setProperty('--depth',depth);row.draggable=true;row.setAttribute('role','treeitem')
       const button=document.createElement('button');button.className=node.kind==='page'?'page-row':'folder-row';button.dataset.id=node.id;button.title=node.kind==='folder'?node.name:title(node.id)
       const label=document.createElement('span');label.className='tree-label';label.textContent=button.title
       if(node.kind==='folder'){
-        const expanded=!collapsed.has(node.id);button.append(icon(expanded?'down':'right'),icon(expanded?'folderOpen':'folder'),label);button.querySelectorAll('svg')[1].style.color=node.color||'';row.setAttribute('aria-expanded',String(expanded));button.onclick=()=>{parent=node.id;toggle(node.id)}
+        const expanded=!collapsed.has(node.id);button.append(icon('right'),icon(expanded?'folderOpen':'folder'),label);button.querySelectorAll('svg')[1].style.color=node.color||'';row.setAttribute('aria-expanded',String(expanded));button.onclick=()=>{parent=node.id;toggle(node.id)}
       }else{
         const page=pageMap.get(node.id),emoji=window.Note.tabInfo(node.id).icon||page.icon
         if(page.protected){

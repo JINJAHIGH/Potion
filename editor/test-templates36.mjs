@@ -23,8 +23,9 @@ try{
   const create=button(picker,'このテンプレートで作成')
   const active=()=>page.locator('.tab-select[aria-selected=true]').getAttribute('id')
   async function open(){
-    await page.locator('#new-page-menu').click()
-    await page.locator('#shared-menu [data-action=templates]').click()
+    await page.locator('#settings').click()
+    await page.locator('#settings-tab-5').click()
+    await button(page,'テンプレートを開く').click()
     await picker.waitFor()
   }
   async function edit(dialogName,name,submit){

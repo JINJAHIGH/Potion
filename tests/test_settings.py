@@ -1,11 +1,37 @@
 import tempfile
 import unittest
 from pathlib import Path
-from potion.preferences import Preferences, validate, SETTINGS
+from potion.preferences import Preferences, validate, upgrade, SETTINGS
 from unittest.mock import patch, MagicMock
 from potion.startup import startup
 
 class SettingsTests(unittest.TestCase):
+ def test_appearance_defaults_and_previous_version(self):
+  with tempfile.TemporaryDirectory() as folder:
+   prefs=Preferences(folder)
+   self.assertEqual(prefs.read()['theme'],'system')
+   self.assertEqual(prefs.read()['openExport'],'folder')
+   old='{"version":1,"values":{"theme":"light","openExport":"none","launchAnimation":true,"season":"auto","accent":"#145c9d"}}'
+   prefs.path.write_text(old,encoding='utf-8')
+   updated=prefs.read()
+   self.assertEqual((updated['theme'],updated['openExport'],updated['accent']),('system','folder','#145c9d'))
+   self.assertFalse({'season','launchAnimation'}&updated.keys())
+   self.assertEqual(prefs.path.read_text(encoding='utf-8'),old)
+   prefs.path.write_text(old.replace('light','dark'),encoding='utf-8')
+   self.assertEqual((prefs.read()['theme'],prefs.read()['openExport']),('dark','none'))
+   self.assertEqual(upgrade({'season':'spring','launchAnimation':False,'theme':'light'}),{'theme':'light'})
+   with self.assertRaises(ValueError):upgrade({'season':'unknown'})
+ def test_windows_font_and_recent_times(self):
+  with tempfile.TemporaryDirectory() as folder:
+   prefs=Preferences(folder)
+   values={'uiFont':'win:Segoe UI','textFont':'win:メイリオ','recentOpened':{'a'*32:1760000000000}}
+   prefs.update(values)
+   updated=prefs.read()
+   for key in values:self.assertEqual(updated[key],values[key])
+   for name in ['win:','win: font','win:A"B','win:\n','win:'+129*'a','win:bad;url(http)','win:a\\b']:
+    with self.assertRaises(ValueError):validate({'textFont':name})
+   for opened in [{str(i):0 for i in range(51)},{'':0},{'id':-1},{'id':True},{'id':8640000000000001},[]]:
+    with self.assertRaises(ValueError):validate({'recentOpened':opened})
  def test_favorite_updates_target_only_and_validates_ids(self):
   with tempfile.TemporaryDirectory() as folder:
    prefs=Preferences(folder)

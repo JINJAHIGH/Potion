@@ -14,8 +14,6 @@ body{position:fixed;inset:0}
 #sidebar{background:#f5f3f6;border-right:1px solid var(--line);padding:26px 16px 16px;display:flex;flex-direction:column;min-height:0;gap:10px}
 .brand{display:flex;align-items:center;gap:9px;padding:0 8px 22px}.brand img{image-rendering:pixelated}.brand strong{font-size:22px;letter-spacing:-.6px}.brand #version{margin-left:auto;color:var(--muted);font-size:10px}
 .workspace-label{font-size:10px;letter-spacing:1.8px;color:var(--muted);padding:0 10px 6px}
-#search{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:13px;min-width:0}
-#new-page{text-align:left;font-size:13px;color:var(--blue);padding:9px 11px}
 .section-label{font-size:11px;color:var(--muted);padding:20px 11px 3px}
 #pages{overflow:auto;min-height:70px;flex:1}.page-row{display:block;width:100%;padding:9px 12px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;margin:3px 0}.page-row:before{content:'▤';padding-right:10px;color:var(--muted)}.page-row[aria-current=true]{background:#e8e1ef;color:#594171;font-weight:600}.empty-list{font-size:12px;color:var(--muted);padding:12px}
 #recovery{max-height:160px;overflow:auto}.recovery-row{font-size:12px;text-align:left;color:#866023;display:block}.sidebar-bottom{border-top:1px solid var(--line);padding:14px 4px 0}.sidebar-bottom button{font-size:12px;color:var(--muted)}.sidebar-bottom p{font-size:11px;color:var(--muted);padding:9px 8px 0;margin:0}
@@ -54,7 +52,7 @@ button:not([draggable]):active{transform:scale(.97)}
 #workspace {
   --rail-width:68px;
   --sidebar-width:236px;
-  --sidebar-motion:var(--motion-normal) cubic-bezier(.65,0,.35,1);
+  --sidebar-motion:350ms cubic-bezier(.215,.61,.355,1);
   grid-template-columns:var(--sidebar-width) minmax(0,1fr);
   transition:grid-template-columns var(--sidebar-motion);
 }
@@ -71,27 +69,18 @@ button:not([draggable]):active{transform:scale(.97)}
 #sidebar-toggle{display:block}
 
 /* 展開ボタンはスクロールの外に置き、一時表示でも同じ場所で固定できる。 */
-.brand{position:relative;flex:none;height:72px;padding:0 10px;white-space:nowrap}
+.brand{position:relative;flex:none;height:54px;padding:0 10px;white-space:nowrap}
 .brand-name{min-width:0;overflow:hidden}
 .brand strong{font-size:20px;line-height:1.4}
 .brand img,.brand-name{transition:transform var(--sidebar-motion),opacity var(--motion-fast)}
 #sidebar-pin {
-  position:absolute;right:4px;top:20px;display:flex;align-items:center;
+  position:absolute;right:4px;top:11px;display:flex;align-items:center;
   width:32px;height:32px;padding:0 6px;font-size:20px;color:var(--muted);
 }
-:is(.sidebar-collapsed,.sidebar-preview) .brand img,
-.sidebar-preview .brand-name{transform:translateY(20px)}
-:is(.sidebar-collapsed,.sidebar-preview) #sidebar-pin{top:0;left:10px;right:auto}
-.sidebar-collapsed #sidebar-pin svg{transform:rotate(180deg)}
-.sidebar-preview #sidebar-pin{font-size:14px;width:calc(100% - 20px);padding-left:9px;gap:12px}
-.sidebar-preview #sidebar-pin:after{content:attr(aria-label);font-size:12px}
-#sidebar-search{display:none}
-#search,#sidebar-search{height:36px}
-
 /* 幅と同じ進み方で上下の余白も詰める。アイコン自体のサイズは変えない。 */
 #sidebar .sidebar-scroll{transition:row-gap var(--sidebar-motion)}
 #sidebar .sidebar-bottom{transition:padding-top var(--sidebar-motion)}
-#sidebar :is(#new-page,.section-label,.page-row,.folder-row,.sidebar-bottom button){
+#sidebar :is(.section-label,.page-row,.folder-row,.sidebar-bottom button){
   transition:min-height var(--sidebar-motion),height var(--sidebar-motion),padding-block var(--sidebar-motion),
     margin-block var(--sidebar-motion),background-color var(--motion-fast),color var(--motion-fast),box-shadow var(--motion-fast);
 }
@@ -105,14 +94,16 @@ button:not([draggable]):active{transform:scale(.97)}
 #sidebar ::-webkit-scrollbar{width:4px;height:4px}
 #sidebar ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted) 40%,transparent);border-radius:4px}
 #sidebar ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
-#sidebar :is(#new-page,.section-label,.sidebar-bottom button,#recent-pages .page-row){
+#sidebar :is(.section-label,.sidebar-bottom button,#recent-pages .page-row){
   display:flex;align-items:center;white-space:nowrap;overflow:hidden;
 }
-#sidebar :is(#new-page,.sidebar-bottom button,#recent-pages .page-row){min-height:34px;gap:9px;padding:6px 14px}
+#sidebar :is(.sidebar-bottom button,:where(#recent-pages) .page-row){min-height:34px;gap:9px;padding:6px 14px}
 #sidebar #recent-pages .page-row{padding-inline:10px}
-.sidebar-collapsed #sidebar :is(#new-page,.sidebar-bottom button,.page-row,.folder-row){min-height:30px;padding-block:3px}
+.sidebar-collapsed #sidebar :is(.sidebar-bottom button,.page-row,.folder-row){min-height:30px;padding-block:3px}
 .sidebar-collapsed #sidebar #recent-pages .page-row{margin-block:1px}
-#sidebar :is(#new-page,.sidebar-bottom button,#sidebar-search,#recent-pages .page-row)>.fa-icon{width:16px;height:16px;margin:0}
+#emoji:disabled:has(.private-icon){opacity:1;cursor:default;color:var(--muted)}
+#emoji .private-icon{display:block;width:54px;height:54px;margin:0}
+#sidebar :is(.sidebar-bottom button,#sidebar-search,#recent-pages .page-row)>.fa-icon{width:16px;height:16px;margin:0}
 #sidebar .section-label{height:26px}
 #sidebar .section-label:before{font-size:12px}
 #sidebar .section-label .fa-icon{display:none}
@@ -122,17 +113,17 @@ button:not([draggable]):active{transform:scale(.97)}
 .sidebar-collapsed .tree-row .page-lock + .page-symbol{display:none}
 #sidebar :is(.tree-label,#recent-pages span){transition:opacity var(--motion-fast)}
 .sidebar-collapsed :is(.brand-name,.tree-label,#recent-pages span){opacity:0;pointer-events:none}
-.sidebar-collapsed :is(#search,#recovery,.empty-list,.folder-row>.fa-icon:first-child){display:none}
+.sidebar-collapsed :is(#recovery,.empty-list,.folder-row>.fa-icon:first-child){display:none}
 .sidebar-collapsed :is(.sidebar-scroll,.sidebar-bottom){max-width:calc(var(--rail-width) - 17px)}
-.sidebar-collapsed #sidebar :is(#new-page,#sidebar-search,.section-label,.sidebar-bottom button,.page-row,.folder-row) {
+.sidebar-collapsed #sidebar :is(#sidebar-search,.section-label,.sidebar-bottom button,.page-row,.folder-row) {
   display:flex;align-items:center;justify-content:center;gap:0;padding-inline:0;
 }
-.sidebar-collapsed #sidebar :is(#new-page,.section-label,.sidebar-bottom button){font-size:0}
+.sidebar-collapsed #sidebar :is(.section-label,.sidebar-bottom button){font-size:0}
 .sidebar-collapsed #sidebar-search{color:var(--muted)}
 .sidebar-collapsed .tree-row{padding-left:0}
 .sidebar-collapsed :is(.tree-label,#recent-pages span){max-width:0}
 #sidebar-resize{position:absolute;right:0;top:0;bottom:0;width:5px;cursor:ew-resize;touch-action:none}
-#sidebar-resize:hover,#sidebar-resize:focus-visible{background:var(--blue)}
+#sidebar-resize{transition:background-color .2s ease}#sidebar-resize:hover,#sidebar-resize:focus-visible{background:var(--blue)}
 #workspace.sidebar-resizing{transition:none;user-select:none}
 #sidebar-menu{width:190px;z-index:60}#sidebar-menu button{display:block;text-align:left;width:100%;padding:8px}
 #tab-bar{display:flex;align-items:center;flex:none;height:40px;border-bottom:1px solid var(--line);background:var(--panel);padding:4px 8px;gap:4px}
@@ -250,10 +241,6 @@ body{font-family:var(--ui-font,"Segoe UI","Yu Gothic UI",sans-serif)}
   color:var(--fg);background:color-mix(in srgb,var(--bg) 91%,var(--fg));font:13px/1.5 var(--ui-font,sans-serif);text-align:center
 }
 body.no-motion *,body.no-motion *::before,body.no-motion *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-body[data-season=spring] #sidebar{background:color-mix(in srgb,var(--bg) 94%,#db739b)}
-body[data-season=summer] #sidebar{background:color-mix(in srgb,var(--bg) 94%,#168c85)}
-body[data-season=autumn] #sidebar{background:color-mix(in srgb,var(--bg) 94%,#bc783b)}
-body[data-season=winter] #sidebar{background:color-mix(in srgb,var(--bg) 94%,#769dc9)}
 .settings-dialog,#force-dialog{width:min(650px,calc(100vw - 28px));max-height:calc(100vh - 40px);padding:24px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--fg);box-shadow:var(--shadow);font-size:14px}
 .settings-dialog::backdrop,#force-dialog::backdrop{background:#0005}.settings-dialog h2,#force-dialog h2{margin:0 0 16px;font-size:20px}
 .settings-tabs{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(3,1fr);padding:4px;border-radius:10px;background:var(--code);margin-bottom:20px}
@@ -281,8 +268,6 @@ body.no-motion .settings-tabs:before,body.no-motion .settings-tabs button{transi
 .sidebar-bottom{display:flex;flex-direction:column;align-items:stretch;flex:none;margin-top:auto}
 .sidebar-bottom button{text-align:left}.settings-panel h3{font-size:32px}.update-check{padding:12px 24px}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}::view-transition-new(root){z-index:9999}
-#theme .fa-icon{transition:transform .3s ease,opacity .3s}body.dark #theme .fa-icon{transform:rotate(90deg)}
-@media(prefers-reduced-motion:reduce){#theme .fa-icon{transition:none}}
 
 #handles button{width:var(--handle-size,16px);height:var(--handle-size,16px);padding:0;min-width:0;font-size:var(--handle-size,16px)}#handles .fa-icon{width:75%;height:75%}#handles{gap:4px}
 
@@ -320,7 +305,7 @@ body.no-motion .settings-tabs:before,body.no-motion .settings-tabs button{transi
 
 /* 即時切替、折り畳み、印刷 */
 #tab-bar{height:auto;min-height:42px;align-items:flex-start}
-.section-label{text-align:left;display:flex;gap:6px}.section-label:before{content:'▾'}.section-label[aria-expanded=false]:before{content:'▸'}
+.section-label{text-align:left;display:flex;gap:6px}.section-label:before{content:'▸';transform:rotate(90deg);transition:transform var(--sidebar-motion)}.section-label[aria-expanded=false]:before{transform:none}
 #scroll{position:relative}#page-loading{position:absolute;inset:0;z-index:15;display:grid;place-items:center;background:color-mix(in srgb,var(--code) 88%,transparent);color:var(--muted);font-size:18px}.page-is-loading{opacity:.25;pointer-events:none}
 #updated-at{position:absolute;font-size:12px;color:var(--muted);font-weight:400;line-height:1.5}.tiptap .page-title{margin-bottom:40px}
 .password-dialog input{display:block;width:100%;padding:10px;margin:12px 0;background:var(--bg);border:1px solid var(--line)}.color-dialog button svg{width:30px;height:30px}

@@ -11,7 +11,7 @@ export function pageActions({api,preferences,savePreferences,shared,active,perso
   const star=()=>favorite.querySelector('svg').cloneNode(true)
   label.prepend(star())
   function controls(){
-    const tab=active(),unavailable=!tab||tab.loading||tab.deleting||tab.moving||tab.external
+    const tab=active(),unavailable=!tab||tab.loading||tab.deleting||tab.moving||tab.external||tab.temporary
     const marked=preferences.favorites?.includes(tab?.id)??false
     const caption=marked?'お気に入りから削除':'お気に入りに追加'
     favorite.setAttribute('aria-pressed',String(marked))
@@ -21,21 +21,17 @@ export function pageActions({api,preferences,savePreferences,shared,active,perso
     share.disabled=link.disabled=!!(unavailable||tab.shared?.busy)
     share.title=tab?.shared?'共有とアクセス権':'共有ページにコピー'
     link.title=tab?.shared?'共有リンクをコピー':'共有ページを作成してリンクをコピー'
-    for(const button of [favorite,share,link])button.hidden=!!tab?.external
+    for(const button of [favorite,share,link])button.hidden=!!(tab?.external||tab?.temporary)
   }
   function render(){
     controls()
-    list.hidden=!!preferences.favoritesCollapsed
-    label.setAttribute('aria-expanded',String(!list.hidden))
-    if(list.hidden)return
-    const query=byId('search').value.trim().toLocaleLowerCase()
+    label.setAttribute('aria-expanded',String(!preferences.favoritesCollapsed))
     const entries=document.createDocumentFragment()
     for(const key of preferences.favorites||[]){
       const [,workspace,id]=key.split(':')
       const info=workspace?shared.favorite(workspace,id):personal(key)
       if(!info)continue
       const title=info.title||(workspace?'共有ページ':'無題')
-      if(query&&!title.toLocaleLowerCase().includes(query))continue
       const row=document.createElement('div'),button=document.createElement('button')
       const text=document.createElement('span'),remove=document.createElement('button')
       row.className='favorite-row'
@@ -57,16 +53,12 @@ export function pageActions({api,preferences,savePreferences,shared,active,perso
       row.append(button,remove)
       entries.append(row)
     }
-    if(!entries.childElementCount&&!query){
-      const hint=document.createElement('span')
-      hint.className='favorite-hint'
-      hint.textContent='ページの ☆ で追加'
-      entries.append(hint)
-    }
+    label.hidden=!entries.childElementCount
+    list.hidden=label.hidden||!!preferences.favoritesCollapsed
     list.replaceChildren(entries)
   }
   async function toggle(key,enabled){
-    if(busy.has(key))return
+    if(busy.has(key)||(active()?.id===key&&active()?.temporary))return
     busy.add(key)
     controls()
     try{
@@ -101,11 +93,13 @@ export function pageActions({api,preferences,savePreferences,shared,active,perso
   }
   share.onclick=()=>{
     const tab=active()
+    if(tab?.temporary)return
     if(tab?.shared)shared.sharePage(share,tab.shared)
     else if(tab)publish(tab.id).catch(report)
   }
   link.onclick=()=>{
     const tab=active()
+    if(tab?.temporary)return
     if(tab?.shared)copyCode('potion://open/'+tab.shared.code)
     else if(tab)publish(tab.id,true).catch(report)
   }

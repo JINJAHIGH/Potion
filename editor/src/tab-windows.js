@@ -8,7 +8,7 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
   function release(item){clearTimeout(item.timer);outgoing.delete(item.nonce);const tab=tabs.get(item.id);if(tab?.moveNonce===item.nonce){tab.moving=false;delete tab.moveNonce;freeze(item.id,false)}render()}
   function offer(id){
     if(ownsDiagram(id)){report(Error('図の編集を閉じてからタブを移動してください。'));return null}
-    const tab=tabs.get(id);if(!tab||tab.loading||tab.deleting||tab.moving)return null
+    const tab=tabs.get(id);if(!tab||tab.temporary||tab.loading||tab.deleting||tab.moving)return null
     const item={id,source:client,nonce:crypto.randomUUID()}
     item.timer=setTimeout(()=>{if(item.target)report(Error('移動先の確認ができないため、元のタブを残しました。'));release(item)},120000)
     outgoing.set(item.nonce,item);return item
@@ -117,7 +117,7 @@ export function tabWindows({client,token,launch,tabs,current,flush,empty,open,cr
     }
     const down=vertical(),after=ids.slice(index+1).reverse(),others=ids.filter(key=>key!==id).reverse()
     const duplicates=duplicateIds(ids,id)
-    command('別ウィンドウへ移動','export',!tab.shared&&!tab.external&&!tab.loading&&!ownsDiagram(id),()=>detach(id))
+    command('別ウィンドウへ移動','export',!tab.shared&&!tab.external&&!tab.temporary&&!tab.loading&&!ownsDiagram(id),()=>detach(id))
     command(down?'上へ移動':'左へ移動',down?'up':'back',index>0,()=>move(-1))
     command(down?'下へ移動':'右へ移動',down?'down':'next',after.length,()=>move(1))
     const heading=document.createElement('div');heading.className='menu-heading';heading.textContent='タブを整理'

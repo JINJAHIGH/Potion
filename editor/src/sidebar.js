@@ -1,10 +1,75 @@
 import {icon,iconButton} from './icons.js'
 
-const HOVER_DELAY=300, FOLD_DELAY=500
+const HOVER_DELAY=300, FOLD_DELAY=1000
+// ツリーは表示中の項目だけを平らに並べる。開閉時だけ子の範囲をまとめて高さを変える。
+export function foldBranch(nav,id,opening,render){
+  if(document.body.classList.contains('no-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches){
+    render()
+    return
+  }
+  for(const block of nav.querySelectorAll('.fold-branch'))block.getAnimations().forEach(a=>a.finish())
+  const find=()=>nav.querySelector('.tree-row[data-id="'+id+'"]')
+  function children(row){
+    const result=[],depth=Number(row.style.getPropertyValue('--depth'))
+    for(let node=row.nextElementSibling;node;node=node.nextElementSibling){
+      if(node.matches('.tree-row')&&Number(node.style.getPropertyValue('--depth'))<=depth)break
+      result.push(node)
+    }
+    return result
+  }
+  const before=find(),rows=!opening&&before?children(before):[]
+  const focused=before?.contains(document.activeElement)
+  render()
+  const row=find()
+  if(!row)return
+  const timing={duration:350,easing:'cubic-bezier(.215,.61,.355,1)'}
+  const button=row.querySelector('button')
+  if(focused)button.focus({preventScroll:true})
+  button.firstElementChild.animate([{transform:opening?'rotate(0deg)':'rotate(90deg)'},{transform:opening?'rotate(90deg)':'rotate(0deg)'}],timing)
+  if(opening)rows.push(...children(row))
+  if(!rows.length)return
+  const group=document.createElement('div')
+  group.className='fold-branch'
+  group.append(...rows)
+  if(!opening){
+    group.inert=true
+    group.setAttribute('aria-hidden','true')
+    for(const item of group.querySelectorAll('[data-id]'))item.removeAttribute('data-id')
+  }
+  row.after(group)
+  const folded={height:'0px',opacity:0},full={height:group.scrollHeight+'px',opacity:1}
+  group.animate(opening?[folded,full]:[full,folded],timing).onfinish=()=>{
+    if(opening)group.replaceWith(...rows)
+    else group.remove()
+  }
+}
+
+function glide(sidebar){
+  const mark=document.createElement('div')
+  mark.className='sidebar-glide'
+  sidebar.prepend(mark)
+  const hide=()=>mark.classList.remove('on')
+  function follow(event){
+    const button=event.target.closest('.page-row,.folder-row,.section-label,.sidebar-bottom button')
+    if(!button||button.matches('[aria-current=true],:disabled'))return hide()
+    const rect=button.getBoundingClientRect(),parent=sidebar.getBoundingClientRect()
+    mark.style.transform='translate('+(rect.left-parent.left)+'px,'+(rect.top-parent.top)+'px)'
+    mark.style.width=rect.width+'px'
+    mark.style.height=rect.height+'px'
+    mark.classList.add('on')
+  }
+  sidebar.addEventListener('pointerover',follow)
+  sidebar.addEventListener('focusin',follow)
+  sidebar.addEventListener('pointerleave',hide)
+  sidebar.addEventListener('focusout',hide)
+  sidebar.addEventListener('scroll',hide,true)
+  sidebar.addEventListener('click',hide)
+  sidebar.addEventListener('transitionstart',event=>{if(event.target===sidebar)hide()})
+}
 export function initSidebar(preferences, save) {
   const workspace=document.getElementById('workspace'),sidebar=document.getElementById('sidebar')
   const toggle=document.getElementById('sidebar-toggle'),pin=document.getElementById('sidebar-pin'),grip=document.getElementById('sidebar-resize')
-  const menu=document.getElementById('sidebar-menu'),search=document.getElementById('search'),quickSearch=document.getElementById('sidebar-search')
+  const menu=document.getElementById('sidebar-menu'),quickSearch=document.getElementById('sidebar-search')
   const sharedMenu=document.getElementById('shared-menu')
   const narrow=matchMedia('(max-width:680px)')
   let pinned=preferences.sidebarPinned,width=preferences.sidebarWidth
@@ -28,6 +93,7 @@ export function initSidebar(preferences, save) {
       button.setAttribute('aria-label',label)
       button.title=label
     }
+    pin.hidden=!expanded
     iconButton(pin,preview?'pin':'collapse')
     if(!preview){
       const glyph=pin.querySelector('svg')
@@ -50,8 +116,10 @@ export function initSidebar(preferences, save) {
   document.getElementById('pages-label').prepend(icon('list'))
   document.getElementById('shared-label').prepend(icon('link'))
   iconButton(document.getElementById('shared-add'),'plus')
-  iconButton(quickSearch,'search','ページを検索')
-  quickSearch.onclick=()=>{change(true);search.focus()}
+  iconButton(document.getElementById('new-page-menu'),'plus')
+  iconButton(quickSearch,'search')
+  quickSearch.title='ページを検索（Ctrl+K）'
+  glide(sidebar)
   sidebar.addEventListener('dblclick',event=>{
     if(!event.target.closest('button,input,a,[role=separator],.tree-row')){event.preventDefault();toggleOpen()}
   })
@@ -61,7 +129,7 @@ export function initSidebar(preferences, save) {
   // 一時表示は幅・固定設定を書き換えず、入力中やメニュー操作中は折りたたまない。
   function schedulePreview() {
     clearTimeout(timer)
-    if(narrow.matches||pinned||over===preview||dragging||!menu.hidden||!sharedMenu.hidden||document.activeElement===search)return
+    if(narrow.matches||pinned||over===preview||dragging||!menu.hidden||!sharedMenu.hidden)return
     timer=setTimeout(()=>{
       if(over&&document.querySelector('dialog[open]'))return
       preview=over
@@ -73,8 +141,6 @@ export function initSidebar(preferences, save) {
     over=type==='pointerenter'
     schedulePreview()
   })
-  search.addEventListener('focus',()=>clearTimeout(timer))
-  search.addEventListener('blur',schedulePreview)
   sidebar.addEventListener('dragstart',()=>{dragging=true;clearTimeout(timer)})
   // 並べ替えでドラッグ元の行が置き換わり、dragendが届かない場合もある。
   function endDrag(){if(dragging){dragging=false;schedulePreview()}}
@@ -98,7 +164,7 @@ export function initSidebar(preferences, save) {
     if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!sharedMenu.hidden||document.querySelector('dialog[open]'))return
     if(!menu.hidden){menu.hidden=true;schedulePreview();return}
     if(preview||drawer){
-      const trigger=drawer?toggle:pin
+      const trigger=drawer?toggle:quickSearch
       const restoreFocus=sidebar.contains(document.activeElement)
       change(false)
       if(restoreFocus)trigger.focus()

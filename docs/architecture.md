@@ -20,9 +20,17 @@
 
 ## 境界
 
-`potion.py → potion/app.py → potion/server.py → potion/storage.py` が起動・通信・保存を担当する。ブラウザの `editor.js` はTiptapの文書編集だけ、`app.js` はページ管理と通信を担当する。Qt/QWebChannel、WebView2、SQL設定への依存はない。
+`potion.py → potion/app.py → potion/server.py → potion/storage.py` が起動・通信・保存を担当する。画面の `editor.js` はTiptapの文書編集、`app.js` はページ管理と通信を担当する。
 
-### アプリ画面のタブバー
+### 0.1.34のWindows画面
+
+Pythonが `potion/window_host.py` からC#の `PotionWindow.exe` を起動する。WinForms側で `PotionFrame` を作り、ウィンドウの上端からWebView2を配置する。最大化にはモニターの作業領域を使う。ウィンドウの復元にはOSが保持する位置とサイズを使い、枠の高さを加算しない。タブバーと編集画面は従来と同じWeb資材を使用する。
+
+起動URLは親子間の標準入力パイプだけで渡す。ページの移動先とウィンドウ操作メッセージの送信元は本体のループバックURLに限定する。画面から受ける操作名は固定し、任意のファイルやWindowsのハンドルを指定する手段は提供しない。WebView2のデータフォルダは利用者別のローカル領域に置き、通常のEdgeプロファイルにはアクセスしない。
+
+×・Alt＋F4ではC#側が閉じる処理を一度保留し、画面が保存・設定の反映・離脱通知を終えてから閉じる。失敗時や外部ファイルの確認でキャンセルしたときは画面を残す。本体の終了と再起動では全画面の保存確認を待つ。通知領域からの再表示と新規画面の要求は、同じ起動セッション内のC#プロセスに送る。
+
+### Edgeアプリモードへの切り替え
 
 Edgeのアプリモードでのみ、`window-bar.js` が認可付きの `/api/window` を使って画面を登録する。`potion/window_bar.py` は一時的な照合用タイトルとEdgeの実行パス、ウィンドウクラス、描画領域を確認する。候補が一つに絞れない場合や既存の表示領域が設定されている場合は標準枠を残す。登録後の操作はクライアントごとのウィンドウ属性で照合し、ブラウザから任意のウィンドウ番号やWindowsメッセージを指定することはできない。
 
@@ -40,8 +48,9 @@ Windows環境でのファイル確認を統一するため、`potion/filesystem.
 
 | 対象 | Potionでの扱い |
 | --- | --- |
-| Edge探索 | App Paths HKLM/HKCU → ProgramFiles(x86)/ProgramFiles/LOCALAPPDATA |
-| 起動引数 | `--app=URL --no-first-run --no-default-browser-check` |
+| 通常の画面 | 同梱のWinFormsホストと端末のWebView2 Runtime |
+| 代替のEdge探索 | App Paths HKLM/HKCU → ProgramFiles(x86)/ProgramFiles/LOCALAPPDATA |
+| 代替のEdge起動引数 | `--app=URL --no-first-run --no-default-browser-check` |
 | 管理プロファイル | 既定のまま。GPU、プロファイル、管理ポリシーを変更しない |
 | HTTP | ループバック、空きポート、HTTP/1.0、資材の同梱 |
 | 同時接続 | 32接続、待受キュー32、受付前に枠を取得 |

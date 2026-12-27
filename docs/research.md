@@ -1,6 +1,8 @@
 # 設計時の調査
 
-既存のMicrosoft Edgeをアプリモードで開き、PythonのループバックHTTPサーバーからローカル資材を配信する構成を採用した。Qt WebEngine、WebView2、Chromium本体は同梱しない。
+0.1.34から、WinForms内に[Microsoft Edge WebView2](https://learn.microsoft.com/ja-jp/microsoft-edge/webview2/)を配置する。以前の方式ではWindowsの表示領域の検査に通っても、復元後に空白が見えるケースがあった。専用のフォームで枠を管理し、ブラウザのタイトルバーを切り取る必要をなくした。WebView2の[ユーザーデータフォルダー](https://learn.microsoft.com/ja-jp/microsoft-edge/webview2/concepts/user-data-folder)と[メッセージの送信元の確認](https://learn.microsoft.com/ja-jp/microsoft-edge/webview2/concepts/security)はMicrosoftの資料を参照した。
+
+WebView2を起動できない場合は既存のMicrosoft Edgeをアプリモードで開く。どちらもPythonのループバックHTTPサーバーからローカル資材を配信し、ブラウザ本体は同梱しない。
 
 既定のEdgeプロファイルと最小限の起動引数を使い、GPU・ブラウザ管理ポリシーは変更しない。Edge起動プロセスの終了はウィンドウ閉鎖を意味しないため、生存通知と終了要求を別に扱う。
 

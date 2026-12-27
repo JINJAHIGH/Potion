@@ -1,4 +1,10 @@
-# Potion 0.1.33
+# Potion 0.1.34
+
+## 0.1.34の変更
+
+- Windowsの画面をC#（WinForms）で作成し、タブと編集画面をWebView2で上端から表示するようにしました。最大化を解除したときにタブの上に出ていた空白をなくすため、標準のタイトルバーを使わず、ウィンドウの移動・サイズ変更・最大化と復元をPotionで扱います。
+- WebView2 Runtimeが利用できないときは、既存のEdgeアプリモードで起動します。その場合は元のウィンドウ枠の制約が残ります。WebView2の利用データは端末内の利用者別フォルダに置き、保管庫と分けて管理します。
+- タブの既定2行・最大5行、Ctrl＋Wを引き続き使えます。ネイティブ画面の×やAlt＋F4では、保存と共有ページの編集終了を確認してから画面を閉じます。
 
 ## 0.1.33の変更
 
@@ -128,8 +134,8 @@ Windowsで使える、保管庫に保存するノートアプリです。ペー�
 
 配布ZIPを展開し、`Potion_START.cmd` をダブルクリックしてください。`Potion.exe` からも起動できます。
 
-- Windows x64、Microsoft Edge、Windows PowerShell 5.1が必要です。
-- Python・Node.js・npm・WebView2の追加インストールは不要です。
+- Windows x64、Windows PowerShell 5.1、.NET Framework 4.8を利用します。通常は端末のMicrosoft Edge WebView2 Runtimeで編集画面を表示し、利用できない場合は既存のMicrosoft Edgeを使います。
+- 配布先へのPython・Node.js・npmの追加インストールは不要です。
 - 画面の資材は同梱され、CDNへの接続を必要としません。
 - EXEは未署名です。アプリの実行やローカル通信を制限する環境での動作は、利用環境で確認してください。
 
@@ -243,15 +249,18 @@ Markdown・HTML・テキスト・設定JSONの書出しは、その都度Windows
 
 ## 開発とビルド（Node.js不要）
 
-Windows x64、Python 3.12以降、既存のMicrosoft Edge、Windows PowerShell 5.1を使用します。会社PCへのNode.js/npm導入は不要です。
+Windows x64、Python 3.12以降、.NET Framework 4.8のC#コンパイラ、Windows PowerShell 5.1を使用します。WebView2 SDKは初回ビルド時に固定版をNuGetから取得します。オフライン用の配置先は[依存ライブラリの説明](docs/licenses.md#webview2)を参照してください。Edgeによる回帰試験には既存のMicrosoft Edgeが必要です。
 
 ```powershell
 python -m pip install -r requirements-build.txt
 python scripts/build_assets.py
+python scripts/build_webview.py
 powershell -NoProfile -File scripts/build.ps1 -Mode Development -Yes
 ```
 
 画面のJavaScriptはブラウザー標準のES modulesとして読み込み、Pythonがソースと同梱済み `editor/vendor/vendor.js` を配置します。フォント・絵文字・ライセンスもローカル同梱で、CDNは不要です。`editor/test-features.mjs` は開発用の隔離Edge試験です（実行にはNode.jsとeditorの固定開発依存を使用）。配布ビルドでは実行しません。依存ライブラリの版と由来はeditorのロックファイルとvendorの記録に残します。通常の画面修正・ビルドではJavaScriptのパッケージ導入やバンドル処理を行いません。
+
+配布ビルドでは画面資材とC#のホストを自動生成します。ソースから直接起動する場合は先に上記2つのPythonスクリプトを実行します。Windowsの対話可能なデスクトップで `python scripts/test_native_window.py` を実行すると、一時保管庫と専用のWebView2画面で最大化・復元と保存を検証できます。
 
 通常ビルドは固定依存・画面資材・実行時DLLの取込元・EXEのバージョンを確認し、Python全件試験・変換試験・Edge画面試験は省略します。導入済みの依存が固定値と一致する場合、pipの導入計画は再実行しません。PyInstallerのキャッシュも維持します。SeleniumやEdge WebDriverの導入・取得は行いません。各試験の省略はログに「未実施」、配布物の `build-verification.json` に `not_run` と記録します。Python試験の失敗や試験中のスレッド例外はビルドを停止します。
 

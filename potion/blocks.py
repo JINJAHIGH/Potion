@@ -19,6 +19,11 @@ LIMITS['pdf'] = LIMITS['attachment']
 def validate_block(node):
     kind = node['type']
     a = node.get('attrs', {})
+    if kind == 'details':
+        for key, palette in [('ink', INKS), ('tone', TONES)]:
+            color = a.get(key, 'default')
+            if not isinstance(color, str) or color not in palette:
+                raise ValueError('トグルの色が不正です。')
     if kind == 'detailsSummary' and a.get('level') not in (None, 1, 2, 3):
         raise ValueError('トグル見出しの段階が不正です。')
     if kind not in LIMITS and kind != 'breadcrumb':
@@ -86,7 +91,8 @@ def block_html(kind, a, body):
     if kind == 'callout':
         icon = f'<img width="24" src="{picture}" alt="">' if picture else escape(a['icon'])
         border = 'border:1px solid #ddd;' if a['tone']=='default' else ''
-        return f'<aside style="{border}display:flex;gap:14px;padding:14px;border-radius:6px;color:{INKS[a.get("ink","default")]};background:{TONES[a["tone"]]}"><span>{icon}</span><div>{body}</div></aside>'
+        badge = f'<span>{icon}</span>' if icon else ''
+        return f'<aside style="{border}display:flex;gap:14px;padding:14px;border-radius:6px;color:{INKS[a.get("ink","default")]};background:{TONES[a["tone"]]}">{badge}<div style="min-width:0;flex:1">{body}</div></aside>'
     if kind == 'equation':
         return math_html(a)
     if kind == 'breadcrumb':

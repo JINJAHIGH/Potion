@@ -1,4 +1,4 @@
-import {colors,blockExtensions,choices,insertBlock,refreshPaths} from './blocks.js'
+import {Toggle,colors,blockExtensions,choices,insertBlock,refreshPaths} from './blocks.js'
 import {blockSelection} from './block-selection.js'
 import {setPageTitle} from './window-bar.js'
 import {openBlockMenu} from './block-menu.js'
@@ -18,7 +18,7 @@ import {v5 as Placeholder} from './vendor.js'
 import {v6 as TableKit} from './vendor.js'
 import {v7 as TaskList} from './vendor.js'
 import {v8 as TaskItem} from './vendor.js'
-import {v9 as Details,v11 as DetailsContent} from './vendor.js'
+import {v11 as DetailsContent} from './vendor.js'
 import {v12 as Image} from './vendor.js'
 import {v13 as CodeBlockLowlight} from './vendor.js'
 import {v14 as PMDOMParser} from './vendor.js'
@@ -313,7 +313,7 @@ function chooseBlock(kind) {
   if (range) chain = chain.deleteRange(range)
   chain.run()
   if(choices.some(c=>c[0]===kind)){insertBlock(editor,kind);return}
-  if(kind.startsWith('columns')){if(!insertColumns(editor,Number(kind.slice(-1))))toast('列の外にある本文ブロックで選んでください');return}
+  if(kind.startsWith('columns')){if(!insertColumns(editor,Number(kind.slice(-1))))toast('本文の段落や見出しで選んでください');return}
   if (kind === 'image') { imagePosition=editor.state.selection.from;imageMenu();return }
   if (kind === 'text') editor.chain().focus().clearNodes().setParagraph().run()
   else if (/^h[123]$/.test(kind)) editor.chain().focus().clearNodes().setHeading({ level: Number(kind[1]) }).run()
@@ -378,8 +378,7 @@ function updateOverlays() {
 function hoveredBlock(target) {
   let dom = target.closest('.note-callout,.note-bookmark,.note-equation,.note-breadcrumb,.note-attachment,.note-pdf,.toc-block,.code-block,.image-block,.tableWrapper,[data-type=details],summary,p,h1,h2,h3,h4,h5,h6,li,blockquote,hr,pre')
   if (!dom || !editor.view.dom.contains(dom) || dom.classList.contains('page-title')) return null
-  if(dom.closest('.note-callout')&&dom.matches('p,.note-callout'))dom=dom.closest('.note-callout')
-  else if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
+  if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
   else if (dom.closest('.tableWrapper')) dom = dom.closest('.tableWrapper')
   else if (dom.closest('.code-block')) dom = dom.closest('.code-block')
   else if (dom.tagName === 'SUMMARY') dom = dom.closest('[data-type=details]')
@@ -394,6 +393,10 @@ function showHandle(target, x, y) {
   if(!editor?.isEditable)return
   if (dragBlock || menuMode || blocks.selecting() || target.closest('#handles')) return
   const block = hoveredBlock(target)
+  if(hovered?.dom.isConnected&&!$('handles').hidden&&block?.dom!==hovered.dom){
+    const row=hovered.dom.getBoundingClientRect(),handle=$('handles').getBoundingClientRect()
+    if(x>=handle.left-4&&x<=row.left&&y>=row.top&&y<=row.bottom)return
+  }
   if (!block) {
     // 本文とボタンの間の余白も移動経路に含める。速度やhoverの偶然に依存させない。
     if (hovered?.dom.isConnected && !$('handles').hidden) {
@@ -402,11 +405,11 @@ function showHandle(target, x, y) {
     }
     $('handles').hidden = true; return
   }
-  hovered = block; const rect = block.dom.getBoundingClientRect()
+  hovered = block; const rect = (block.dom.querySelector(':scope > div > summary')||block.dom).getBoundingClientRect()
   const style=getComputedStyle(block.dom),line=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.6,size=Math.max(12,Math.min(24,line/2))
   const center=rect.top+rect.height/2
   $('handles').style.setProperty('--handle-size',size+'px')
-  $('handles').hidden=false;$('handles').style.left=`${Math.max(4,rect.left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
+  $('handles').hidden=false;$('handles').style.left=`${Math.max(4,block.dom.getBoundingClientRect().left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
 }
 function blockMenu(point,extra=[]) {
   if(!hovered||!editor.isEditable||editor.view.composing)return
@@ -430,7 +433,7 @@ $('drag-block').ondragstart = event => {
   if(!hovered || hovered.node.type.name==='tableOfContents' || editor.view.composing){event.preventDefault();return}
   const batch=blocks.group(hovered.pos)
   if(!batch)blocks.reset()
-  dragBlock={...hovered,batch};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-potion-block',String(hovered.pos));event.dataTransfer.setData('text/plain',batch?batch.blocks().map(node=>node.textContent).join('\n'):hovered.node.textContent)
+  dragBlock={...hovered,batch,doc:editor.state.doc};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-potion-block',String(hovered.pos));event.dataTransfer.setData('text/plain',batch?batch.blocks().map(node=>node.textContent).join('\n'):hovered.node.textContent)
   dragPreview=el('div','drag-preview');const copy=hovered.dom.cloneNode(true)
   for(const node of [copy,...copy.querySelectorAll('*')]){node.removeAttribute('id');node.removeAttribute('contenteditable');node.removeAttribute('tabindex')}
   if(batch){
@@ -448,17 +451,35 @@ $('drag-block').ondragend=clearDrag
 document.addEventListener('dragover', event => {
   if (!dragBlock) return
   movePreview(event.clientX,event.clientY)
-  const block = hoveredBlock(event.target); if (!block) {dropTarget=null;$('drop-line').hidden=true;return}
-  event.preventDefault(); const r = block.dom.getBoundingClientRect(), after = event.clientY > r.top + r.height / 2; dropTarget = dragBlock.batch ? dragBlock.batch.destination(block.pos,after) : after ? block.pos + block.node.nodeSize : block.pos
-  const line = $('drop-line'); line.hidden = false; line.style.left = `${r.left}px`; line.style.top = `${after ? r.bottom : r.top}px`; line.style.width = `${r.width}px`
+  const block=hoveredBlock(event.target)
+  event.preventDefault()
+  const line=$('drop-line')
+  if(!block){dropTarget=null;line.hidden=true;return}
+  const {dom,pos,node}=block
+  let r=dom.getBoundingClientRect()
+  const y=event.clientY
+  const toggle=node.type.name==='details'
+  const summary=toggle&&dom.querySelector('summary')
+  const inBody=event.target.closest('[data-type=detailsContent],.callout-body')
+  const inside=(toggle||node.type.name==='callout')&&event.clientX>r.left+18&&
+    (inBody&&dom.contains(inBody)||y>r.top+3&&y<r.bottom-3)
+  let after=y>r.top+r.height/2
+  if(inside){
+    const body=dom.querySelector(toggle?'[data-type=detailsContent]':'.callout-body')
+    r=body.getBoundingClientRect()
+    if(!r.width&&summary)r=summary.getBoundingClientRect()
+    after=!toggle||!!inBody&&dom.contains(inBody)
+    dropTarget={pos:pos+node.nodeSize-(toggle?2:1),inside:true,first:!after,open:toggle&&!node.attrs.open?pos:null}
+  }else dropTarget={pos,after}
+  line.hidden=false;line.style.left=r.left+'px';line.style.top=(after?r.bottom:r.top)+'px';line.style.width=r.width+'px'
   const scroll = $('scroll'); if (event.clientY > innerHeight - 55) scroll.scrollTop += 14; else if (event.clientY < 100) scroll.scrollTop -= 14
 }, true)
 document.addEventListener('drop', event => {
   if (!dragBlock) return
-  event.preventDefault(); event.stopPropagation(); const { pos, node, batch } = dragBlock, target = dropTarget;clearDrag()
-  if(batch){if(target!==null)batch.drop(target);return}
-  if (target == null || (target >= pos && target <= pos + node.nodeSize) || target < editor.state.doc.firstChild.nodeSize) return
-  try { const tr = editor.state.tr.delete(pos, pos + node.nodeSize); tr.insert(tr.mapping.map(target), node); tr.doc.check(); editor.view.dispatch(closeHistory(tr)); editor.commands.focus() } catch { toast('このブロックはそこに移動できません') }
+  event.preventDefault();event.stopPropagation()
+  const source=dragBlock,target=dropTarget
+  clearDrag()
+  blocks.move(source,target)
 }, true)
 
 async function importFiles(files, pos = editor.state.selection.from) {
@@ -553,7 +574,9 @@ function contextMenu(event) {
   if(event.target.closest('#drag-block')){blockMenu();return}
   if (editor.view.composing || !editor.isEditable) return
   closeMenu(); $('bubble').hidden=true; menuMode='context'; menuIndex=0
-  const input=event.target.closest('input,textarea'), block=hoveredBlock(event.target)
+  const input=event.target.closest('input,textarea')
+  const single=event.target.closest('.callout-body > p:only-child')
+  const block=hoveredBlock(single&&!blocks.active()?single.closest('.note-callout'):event.target)
   const at=editor.view.posAtCoords({left:event.clientX,top:event.clientY})
   if(!block||input||!blocks.contains(block.pos))blocks.reset()
   if (!input && !blocks.active() && editor.view.dom.contains(event.target) && at) {
@@ -628,7 +651,7 @@ function createEditor(content) {
     element: $('editor'), content,
     extensions: [TableOfContents,TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3, 4, 5, 6] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
-      TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Details.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), ...blockExtensions, DetailsContent, NoteImage, NoteCode],
+      TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Toggle.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), ...blockExtensions, DetailsContent, NoteImage, NoteCode],
     editorProps: {
       handleDOMEvents:{copy:(view,event)=>copyEvent(view,event),cut:(view,event)=>copyEvent(view,event,true)},
       attributes: { 'aria-label': 'ページの本文', spellcheck: 'false' },

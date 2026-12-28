@@ -11,6 +11,26 @@ function builtins(){
   const page=(name,glyph,...blocks)=>({name,glyph,snapshot:{
     document:{type:'doc',attrs:{icon:glyph},content:[text('pageTitle',name),...blocks]},assets:{}
   }})
+  const marked=(value,...marks)=>({type:'paragraph',content:[{type:'text',text:value,marks:marks.map(type=>({type}))}]})
+  const callout=(icon,...content)=>({type:'callout',attrs:{icon,ink:'purple',tone:'default'},content})
+  const column=(weight,...content)=>({type:'column',attrs:{weight},content})
+  const columns=(...content)=>({type:'columns',content})
+  const hub=page('チームポータル','🗂️',
+    {type:'callout',attrs:{icon:'📢',tone:'red'},content:[marked('お知らせをここに記入してください。','underline')]},
+    columns(
+      column(375,
+        callout('ⓘ',marked('基本情報','bold'),paragraph('連絡先'),marked('担当窓口','code'),paragraph('更新日'),marked(today,'code')),
+        callout('↗',marked('関連資料','bold'),{type:'bulletList',content:['手順書','よくある質問'].map(label=>({type:'listItem',content:[marked(label,'bold')]}))})),
+      column(1625,
+        callout('⚑',marked('今週の予定','bold','underline'),tasks('予定を共有する','進捗を確認する')),
+        callout('◎',marked('担当別メモ','bold','underline'),
+          columns(...['企画','制作','運用'].map(title=>column(1000,marked(title,'bold'),paragraph('メモ'))))),
+        callout('✦',marked('作業記録','bold','underline'),
+          callout('',columns(column(750,paragraph('日付')),column(667,paragraph('担当')),column(583,paragraph('状況')))),
+          paragraph('ここに記録を追記します。')))),
+    {type:'details',attrs:{open:false,ink:'brown'},content:[
+      text('detailsSummary','過去のお知らせ'),{type:'detailsContent',content:[paragraph('日付と内容を記入してください。')]}]})
+  hub.snapshot.document.attrs.wide=true
   return [
     page('議事録','📝',paragraph('日時　'+today),paragraph('出席者　'),
       heading('議題'),paragraph('話し合うこと'),heading('決定事項'),paragraph('決まったこと'),
@@ -21,7 +41,8 @@ function builtins(){
       heading('課題・相談'),paragraph('困っていること'),heading('明日の予定'),tasks('最初に取り組むこと')),
     page('プロジェクト計画','📌',heading('目的'),paragraph('達成したいこと'),
       heading('体制と期限'),paragraph('担当者　'),paragraph('完了予定日　'),
-      heading('マイルストーン'),tasks('要件を確認する','初稿を共有する','最終確認を行う'))
+      heading('マイルストーン'),tasks('要件を確認する','初稿を共有する','最終確認を行う')),
+    hub
   ]
 }
 

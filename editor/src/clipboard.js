@@ -17,7 +17,7 @@ function html(node){
  if(node.type==='horizontalRule')return '<hr>'
  if(node.type==='codeBlock')return '<pre><code>'+escape(textOf(node))+'</code></pre>'
  if(node.type==='columns')return '<div style="display:flex;gap:24px">'+body+'</div>'
- if(node.type==='column')return '<div style="flex:1;min-width:0">'+body+'</div>'
+ if(node.type==='column')return '<div style="flex:'+(Number(a.weight)||1000)+';min-width:0">'+body+'</div>'
  if(node.type==='details')return '<details'+(a.open?' open':'')+'>'+body+'</details>'
  if(node.type==='taskItem')return '<li><input type="checkbox" disabled'+(a.checked?' checked':'')+'>'+body+'</li>'
  if(['tableCell','tableHeader'].includes(node.type)){const tag=node.type==='tableHeader'?'th':'td';return `<${tag} colspan="${Number(a.colspan)||1}" rowspan="${Number(a.rowspan)||1}">${body}</${tag}>`}

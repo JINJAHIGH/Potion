@@ -32,7 +32,7 @@ ATTRS = {
     "attachment": {"filename", "data", "caption"}, "pdf": {"filename", "data", "caption"},
     "equation": {"formula", "mathml"},
     "orderedList": {"start", "type"}, "taskItem": {"checked"},
-    "codeBlock": {"language", "lines", "wrap"}, "details": {"open"},
+    "codeBlock": {"language", "lines", "wrap"}, "details": {"open", "tone", "ink"}, "column": {"weight"},
     "image": {"src", "alt", "title", "width", "height", "align", "reference"},
     "tableCell": {"colspan", "rowspan", "colwidth", "align"},
     "tableHeader": {"colspan", "rowspan", "colwidth", "align"},
@@ -123,6 +123,9 @@ def validate(document, assets):
             raise ValueError('画像の配置が不正です。')
         if node['type']=='columns' and (not 2<=len(node.get('content',[]))<=4 or any(child.get('type')!='column' for child in node.get('content',[]))):
             raise ValueError('列は2〜4列にしてください。')
+        if node['type']=='column' and 'weight' in attrs:
+            if type(attrs['weight']) is not int or not 1 <= attrs['weight'] <= 100000:
+                raise ValueError('列幅が不正です。')
         if node['type']=='column' and not node.get('content'):
             raise ValueError('列の本文がありません。')
         if "text" in node and not isinstance(node["text"], str):

@@ -72,7 +72,7 @@ function convertedNodes(schema,node,kind){
     result[0]={type:'codeBlock',attrs:{language:'text'},content:text?[{type:'text',text}]:[]}
   }
   if(listTypes[kind])result=[{type:listTypes[kind],content:[{type:kind==='task'?'taskItem':'listItem',content:result}]}]
-  if(kind.startsWith('toggle'))result=[{type:'details',attrs:{open:true},content:[
+  if(kind.startsWith('toggle'))result=[{type:'details',attrs:{...(type==='details'?node.attrs:{}),open:true},content:[
     {type:'detailsSummary',attrs:{level:Number(kind.slice(6))||null},content:inline},{type:'detailsContent',content:rest.length?rest:[paragraph([])]}]}]
   return result.map(value=>schema.nodeFromJSON(value))
 }
@@ -147,13 +147,14 @@ function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
     const description=batch&&eligible<batch.count?eligible+'件を変換し、ほかはそのまま残します':''
     actions.push({label:'ブロックタイプの変換',symbol:'layout',choices,description})
   }
-  if(batch||name==='callout'||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
+  const container=name==='callout'||name==='details'
+  if(batch||container||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
     const choices=['textColor','highlight'].flatMap((mark,i)=>colors.map(([label,hex],index)=>{
       const color=i?backgrounds[index-1]:hex
       return {label:i?(index?label+'の背景':'背景なし'):label,symbol:'font',color,background:i,
         group:i?'背景色':'文字色',
-        checked:!batch&&name==='callout'&&node.attrs[i?'tone':'ink']===toneNames[index],
-        run:()=>!batch&&name==='callout'?apply(state=>state.tr.setNodeMarkup(pos,undefined,{...node.attrs,tone:'default',ink:'default',[i?'tone':'ink']:toneNames[index]})):batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))}
+        checked:!batch&&container&&node.attrs[i?'tone':'ink']===toneNames[index],
+        run:()=>!batch&&container?apply(state=>state.tr.setNodeMarkup(pos,undefined,{...node.attrs,tone:'default',ink:'default',[i?'tone':'ink']:toneNames[index]})):batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))}
     }))
     actions.push({label:'カラー',symbol:'highlight',choices})
   }

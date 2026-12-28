@@ -3,10 +3,20 @@ import {clipboardBlocks} from './clipboard.js'
 
 const isList=node=>['bulletList','orderedList','taskList'].includes(node.type.name)
 
-// 本文直下のリストだけ項目ごとに扱う。入れ子や表はその中身と一緒に運ぶ。
-function rowsOf(nodes){
+// 選択はドラッグを始めた本文領域の兄弟に限定する。baseは領域の内容開始位置。
+function scopeAt(doc,pos){
+  const at=doc.resolve(pos)
+  for(let d=at.depth;d>0;d--){
+    if(['detailsContent','callout','column'].includes(at.node(d).type.name))return at.start(d)
+  }
+  return 0
+}
+function rowsAt(doc,base){
+  return rowsOf(doc.resolve(base).parent.content.content,base)
+}
+function rowsOf(nodes,base=0){
   const rows=[]
-  let pos=0
+  let pos=base
   for(const node of nodes){
     if(isList(node)){
       node.forEach((child,offset,index)=>rows.push({node:child,pos:pos+offset+1,list:node,index}))
@@ -30,24 +40,30 @@ function blocksOf(rows){
   return blocks
 }
 function editableStart(rows){
+  if(rows[0]?.node.type.name!=='pageTitle')return 0
   return rows[1]?.node.type.name==='tableOfContents'?2:1
 }
 function rowAt(rows,pos){
   return rows.findLastIndex(row=>row.pos<=pos)
 }
 // 変更のない前後はそのままにし、1回の「元に戻す」で全体を戻せるようにする。
-function rewrite(editor,rows,cursor){
-  const {doc,tr,schema}=editor.state
+function replaceRows(tr,base,rows){
+  const doc=tr.doc.resolve(base).parent
   const blocks=blocksOf(rows)
-  if(blocks.length===1)blocks.push(schema.nodes.paragraph.create())
-  let start=0,end=doc.childCount,last=blocks.length,from=0,to=doc.content.size
+  if(!blocks.length||(!base&&blocks.length===editableStart(rows)))blocks.push(doc.type.schema.nodes.paragraph.create())
+  doc.type.createChecked(doc.attrs,blocks)
+  let start=0,end=doc.childCount,last=blocks.length,from=base,to=base+doc.content.size
   while(start<end&&doc.child(start)===blocks[start])from+=blocks[start++].nodeSize
   while(end>start&&last>start&&doc.child(end-1)===blocks[last-1]){
     to-=blocks[--last].nodeSize;end--
   }
   tr.replaceWith(from,to,blocks.slice(start,last))
+}
+function rewrite(editor,rows,cursor,base){
+  const tr=editor.state.tr
+  replaceRows(tr,base,rows)
   tr.doc.check()
-  const updated=rowsOf(tr.doc.content.content)
+  const updated=rowsAt(tr.doc,base)
   const anchor=updated[Math.min(cursor,updated.length-1)]
   tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(anchor.pos+1,tr.doc.content.size))))
   editor.view.dispatch(closeHistory(tr))
@@ -73,7 +89,7 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
   }
   function render(){
     if(!active())return
-    const {editor,rows,start,end}=selected
+    const {editor,rows,start,end,base}=selected
     const rect=scroll.getBoundingClientRect(),body=editor.view.dom.getBoundingClientRect()
     const fragment=document.createDocumentFragment()
     for(const row of rows.slice(start,end)){
@@ -83,7 +99,7 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
       const tint=document.createElement('div')
       tint.className='block-target'
       Object.assign(tint.style,{top:r.top-rect.top+scroll.scrollTop+1+'px',height:Math.max(2,r.height-2)+'px',
-        left:body.left-rect.left-5+'px',width:body.width+10+'px'})
+        left:(base?r:body).left-rect.left-5+'px',width:(base?r:body).width+10+'px'})
       fragment.append(tint)
     }
     layer.replaceChildren(fragment)
@@ -91,8 +107,8 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
   const observer=new ResizeObserver(render)
   observer.observe(document.getElementById('editor'))
   window.addEventListener('resize',render)
-  function select(editor,rows,start,end){
-    selected={editor,doc:editor.state.doc,rows,start,end}
+  function select(editor,rows,start,end,base){
+    selected={editor,doc:editor.state.doc,rows,start,end,base}
     document.body.classList.add('has-blocks')
     render()
   }
@@ -100,10 +116,10 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     if(!active())return false
     const {rows,start,end}=selected
     const index=rowAt(rows,pos)
-    return index>=start&&index<end
+    return index>=start&&index<end&&pos<rows[index].pos+rows[index].node.nodeSize
   }
   function measure(){
-    const editor=getEditor(),rows=rowsOf(editor.state.doc.content.content)
+    const editor=getEditor(),rows=rowsAt(editor.state.doc,drag.base)
     const top=scroll.getBoundingClientRect().top-scroll.scrollTop
     const bounds=rows.map(row=>{
       const r=editor.view.nodeDOM(row.pos).getBoundingClientRect()
@@ -128,7 +144,7 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     const start=bounds.findIndex((item,i)=>i>=editableStart(rows)&&item.bottom>=a)
     const end=bounds.findLastIndex(item=>item.top<=b)+1
     if(start<0||end<=start){clear();return}
-    if(start!==selected?.start||end!==selected?.end)select(editor,rows,start,end)
+    if(start!==selected?.start||end!==selected?.end)select(editor,rows,start,end,drag.base)
   }
   function stop(){
     if(!drag)return
@@ -146,24 +162,39 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     reset()
     if(event.button!==0||event.pointerType==='touch'||!scroll.contains(event.target))return
     const editor=getEditor()
-    if(!editor?.isEditable||editor.view.composing||event.target.closest('button,input,textarea,a,select,dialog,.columns-block,.tableWrapper,.code-block,.image-block'))return
+    if(!editor?.isEditable||editor.view.composing||event.target.closest('button,input,textarea,a,select,dialog,.columns-tools,.tableWrapper,.code-block,.image-block'))return
     const r=editor.view.dom.getBoundingClientRect(),pane=scroll.getBoundingClientRect()
     const x=event.clientX,y=event.clientY
     if(x>=pane.left+scroll.clientWidth||y<r.top||y>r.bottom+40)return
     // 行末の余白からも開始できる。文字の上から始めた場合は通常の文字選択に任せる。
     let caret
+    const selector='[data-type=detailsContent],.callout-body,.potion-column'
+    let area=event.target.closest(selector)
+    // 余白から始めても、その高さに見えているトグル本文の行を選ぶ。
+    if(x<r.left||x>r.right){
+      const edge=x<r.left?r.left+2:r.right-2
+      const hit=document.elementFromPoint(edge,y)
+      const parent=hit?.closest('[data-type=details],.note-callout')
+      if(parent){
+        for(const body of parent.querySelectorAll('[data-type=detailsContent],.callout-body')){
+          const rect=body.getBoundingClientRect()
+          if(rect.top<=y&&y<rect.bottom&&!body.closest('.potion-column'))area=body
+        }
+      }
+    }
     if(x>=r.left&&x<=r.right&&event.target!==editor.view.dom){
       const line=event.target.closest('p,h1,h2,h3,h4,h5,h6')
-      if(!line||line.classList.contains('page-title')||!line.textContent)return
+      if(!line||line.classList.contains('page-title')||!line.textContent&&!area)return
       const range=document.createRange()
       range.selectNodeContents(line)
       const textRects=[...range.getClientRects()].filter(rect=>rect.top<=y&&rect.bottom>=y)
-      if(!textRects.length||textRects.some(rect=>x<rect.right+10))return
+      if(line.textContent&&(!textRects.length||textRects.some(rect=>x<rect.right+10)))return
       caret=editor.view.posAtCoords({left:x,top:y})?.pos
     }
     closeMenu()
     event.preventDefault()
-    drag={left:x,origin:y-pane.top+scroll.scrollTop,initial:y,id:event.pointerId,caret}
+    const base=area?scopeAt(editor.state.doc,editor.view.posAtDOM(area,0)):0
+    drag={base,left:x,origin:y-pane.top+scroll.scrollTop,initial:y,id:event.pointerId,caret}
     scroll.setPointerCapture(event.pointerId)
   },true)
   scroll.addEventListener('pointermove',event=>{
@@ -188,7 +219,9 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
       cancelAnimationFrame(frame);sweep()
       if(selected){
         const {rows,end,editor}=selected
+        stop()
         showHandle(editor.view.nodeDOM(rows[end-1].pos),event.clientX,event.clientY)
+        return
       }
     }else if(drag.caret!=null){
       getEditor().commands.setTextSelection(drag.caret)
@@ -204,40 +237,76 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     const {rows,start,end}=selected
     return rows.slice(start,end)
   }
-  function change(action,target){
+  function change(action){
     if(!active())return
-    const {editor,rows,start,end}=selected
+    const {editor,rows,start,end,base}=selected
     const next=rows.slice(),items=picked()
     let at=start
     if(action!=='duplicate')next.splice(start,items.length)
     if(action==='duplicate')at=end
     if(action==='up')at--
     if(action==='down')at++
-    if(action==='drop'){
-      if(target>=start&&target<=end)return
-      at=target>end?target-items.length:target
-    }
     if(at<editableStart(rows)||at>next.length)return
     if(action!=='delete')next.splice(at,0,...items)
     clear()
-    rewrite(editor,next,at)
-    if(action!=='delete')select(editor,rowsOf(editor.state.doc.content.content),at,at+items.length)
+    rewrite(editor,next,at,base)
+    if(action!=='delete')select(editor,rowsAt(editor.state.doc,base),at,at+items.length,base)
     editor.view.focus()
   }
   function color(mark,hex){
     if(!active())return
-    const {editor,rows,start,end}=selected
+    const {editor,rows,start,end,base}=selected
     const from=rows[start].pos,last=rows[end-1],to=last.pos+last.node.nodeSize
     const type=editor.schema.marks[mark]
     const tr=editor.state.tr.removeMark(from,to,type)
     if(hex)tr.addMark(from,to,type.create({color:hex}))
     editor.view.dispatch(closeHistory(tr))
-    select(editor,rowsOf(editor.state.doc.content.content),start,end)
+    select(editor,rowsAt(editor.state.doc,base),start,end,base)
     editor.view.focus()
   }
-  function destination(rows,pos,after){
-    const index=rowAt(rows,pos)
-    return Math.max(editableStart(rows),index+(after?1:0))
+  // 元と先が違う領域でも削除と挿入を同じ履歴にまとめる。
+  function move(source,target){
+    const editor=getEditor(),{doc,tr}=editor.state
+    if(!target||source.doc!==doc||!editor.isEditable||editor.view.composing)return
+    const base=source.batch?.base??scopeAt(doc,source.pos),rows=rowsAt(doc,base)
+    const start=source.batch?source.batch.start:rows.findIndex(row=>row.pos===source.pos)
+    const count=source.batch?.count||1
+    if(start<editableStart(rows))return
+    const items=rows.slice(start,start+count)
+    if(items.some(row=>target.pos>=row.pos&&target.pos<row.pos+row.node.nodeSize))return
+    const dest=scopeAt(doc,target.pos)
+    const destRows=dest===base?rows:rowsAt(doc,dest)
+    const index=target.inside?(target.first?0:destRows.length):destRows.findIndex(row=>row.pos===target.pos)
+    if(index<0)return
+    let at=Math.max(editableStart(destRows),index+(target.after?1:0))
+    if(dest===base&&at>=start&&at<=start+count)return
+    try{
+      rows.splice(start,count)
+      if(dest===base){
+        if(at>start)at-=count
+        destRows.splice(at,0,...items)
+        replaceRows(tr,base,destRows)
+      }else{
+        replaceRows(tr,base,rows)
+        const mapped=tr.mapping.map(dest)
+        const next=rowsAt(tr.doc,mapped)
+        if(next.length===1&&next[0].node.type.name==='paragraph'&&!next[0].node.content.size){
+          next.length=0;at=0
+        }
+        next.splice(at,0,...items)
+        replaceRows(tr,mapped,next)
+      }
+      if(target.open!=null){
+        const pos=tr.mapping.map(target.open)
+        const toggle=tr.doc.nodeAt(pos)
+        if(toggle?.type.name!=='details')return
+        tr.setNodeMarkup(pos,undefined,{...toggle.attrs,open:true})
+      }
+      tr.doc.check()
+      clear()
+      editor.view.dispatch(closeHistory(tr))
+      editor.view.focus()
+    }catch{notify('このブロックはそこに移動できません')}
   }
   function group(pos){
     if(!contains(pos))return null
@@ -246,20 +315,15 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
       count:snapshot.end-snapshot.start,rows:picked(),blocks:()=>blocksOf(picked()),color,change,
       replace(blocks){
         if(!active()||selected!==snapshot)return
-        const {editor,rows,start,end}=snapshot,next=rows.slice(),items=rowsOf(blocks)
+        const {editor,rows,start,end,base}=snapshot,next=rows.slice(),items=rowsOf(blocks)
         next.splice(start,end-start,...items)
         clear()
-        rewrite(editor,next,start)
-        select(editor,rowsOf(editor.state.doc.content.content),start,start+items.length)
+        rewrite(editor,next,start,base)
+        select(editor,rowsAt(editor.state.doc,base),start,start+items.length,base)
         editor.view.focus()
       },
       canUp:snapshot.start>editableStart(snapshot.rows),canDown:snapshot.end<snapshot.rows.length,
-      destination:(pos,after)=>destination(snapshot.rows,pos,after),
-      drop(target){
-        if(snapshot.editor!==getEditor()||snapshot.doc!==getEditor().state.doc||!getEditor().isEditable)return
-        selected=snapshot
-        change('drop',target)
-      },
+      start:snapshot.start,base:snapshot.base,
       copy,canPaste:!!clipboard,paste:()=>paste(clipboard),
       removeAfterSave(){
         if(!active()||snapshot!==selected)throw Error('移動先には保存しました。選択が変わったため元のブロックは残しました。')
@@ -296,15 +360,16 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
   function paste(value){
     const editor=getEditor()
     if(!value||!editor.isEditable||editor.view.composing)return
-    const rows=rowsOf(editor.state.doc.content.content)
+    const base=active()?selected.base:scopeAt(editor.state.doc,editor.state.selection.from)
+    const rows=rowsAt(editor.state.doc,base)
     const items=rowsOf(value.blocks.map(item=>editor.schema.nodeFromJSON(item)))
     const index=rowAt(rows,editor.state.selection.from)
     const empty=!active()&&rows[index]?.node.type.name==='paragraph'&&!rows[index].node.content.size
     const at=active()?selected.end:Math.max(editableStart(rows),empty?index:index+1)
     rows.splice(at,empty?1:0,...items)
     Object.assign(getAssets(),value.media)
-    rewrite(editor,rows,at+items.length-1)
-    select(editor,rowsOf(editor.state.doc.content.content),at,at+items.length)
+    rewrite(editor,rows,at+items.length-1,base)
+    select(editor,rowsAt(editor.state.doc,base),at,at+items.length,base)
     editor.view.focus()
   }
   function inEditor(event){
@@ -346,5 +411,5 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     if(action)change(action)
     return true
   }
-  return {active,group,reset,key,contains,selecting:()=>!!drag?.started}
+  return {active,group,reset,key,move,contains,selecting:()=>!!drag?.started}
 }

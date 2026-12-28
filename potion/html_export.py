@@ -47,7 +47,7 @@ def render_html(node, assets, outline=None):
                     body = f'<a href="{escape(href)}">{body}</a>'
         return body
     if kind=='columns':return '<div style="display:flex;gap:24px">'+body+'</div>'
-    if kind=='column':return '<div style="flex:1;min-width:0">'+body+'</div>'
+    if kind=='column':return f'<div style="flex:{int(attrs.get("weight",1000))};min-width:0">{body}</div>'
     if kind == 'image':
         source = assets.get(attrs.get('src'), attrs.get('src', ''))
         if attrs.get('reference'):source=attrs['reference']
@@ -67,7 +67,11 @@ def render_html(node, assets, outline=None):
     if kind == 'rawBlock':
         return '<pre>' + escape(''.join(child.get('text','') for child in children)) + '</pre>'
     if kind == 'details':
-        return '<details' + (' open' if attrs.get('open') else '') + '>' + body + '</details>'
+        from .blocks import INKS, TONES
+        style = ''
+        if attrs.get('ink', 'default') != 'default' or attrs.get('tone', 'default') != 'default':
+            style = f' style="color:{INKS[attrs.get("ink","default")]};background:{TONES[attrs.get("tone","default")]}"'
+        return '<details' + (' open' if attrs.get('open') else '') + style + '>' + body + '</details>'
     if kind in {'tableCell','tableHeader'}:
         tag = 'th' if kind == 'tableHeader' else 'td'
         span = ''.join(f' {name}="{int(attrs[name])}"' for name in ('colspan','rowspan') if attrs.get(name,1)>1)

@@ -1,4 +1,4 @@
-import {v0 as Node, v10 as DetailsSummary, v17 as closeHistory} from './vendor.js'
+import {v0 as Node, v9 as Details, v10 as DetailsSummary, v17 as closeHistory} from './vendor.js'
 import {icon} from './icons.js'
 import {showEmojiPicker} from './emoji.js'
 import katex from './katex.js'
@@ -76,6 +76,28 @@ function replace({editor,getPos,node},attrs){
   if(pos==null||editor.state.doc.nodeAt(pos)!==node)return
   editor.view.dispatch(closeHistory(editor.state.tr.setNodeMarkup(pos,undefined,{...node.attrs,...attrs})))
 }
+// 本文にマークを上書きせず、トグルの矢印、見出し、子ブロックに色を継承する。
+export const Toggle=Details.extend({
+  addAttributes(){return {...this.parent(),ink:{default:'default'},tone:{default:'default'}}},
+  addNodeView(){
+    const build=this.parent()
+    return ctx=>{
+      const view=build(ctx),update=view.update
+      function paint({attrs}){
+        view.dom.style.color=colors[toneNames.indexOf(attrs.ink)]?.[1]||''
+        view.dom.dataset.tone=attrs.tone
+        view.dom.style.setProperty('--toggle-color',colors[toneNames.indexOf(attrs.tone)]?.[1]||'transparent')
+      }
+      paint(ctx.node)
+      view.update=(node,...args)=>{
+        if(!update(node,...args))return false
+        paint(node)
+        return true
+      }
+      return view
+    }
+  }
+})
 const Summary=DetailsSummary.extend({
   addAttributes(){return {level:{default:null,renderHTML:a=>a.level?{'data-level':a.level,role:'heading','aria-level':a.level}:{}}}}
 })

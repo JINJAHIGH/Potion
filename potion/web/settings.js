@@ -1,4 +1,5 @@
 import {icon} from './icons.js'
+import {replayOpening} from './opening.js'
 import {logo,overflow,unlock} from './potion-logo.js'
 
 export const fonts={sans:'"Segoe UI","Yu Gothic UI",Meiryo,sans-serif',meiryo:'Meiryo,sans-serif',serif:'Georgia,"Yu Mincho",serif',mono:'Consolas,"MS Gothic",monospace'}
@@ -400,6 +401,9 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   }
   about.classList.add('settings-about')
   about.append(trigger,product,el('p','バージョン '+info.version),check,updateStatus)
+  const replay=el('button','再生')
+  row(group(6,'プレビュー'),'preview','起動アニメーション','設定を閉じてから約3秒間再生します。',replay,'div')
+  replay.onclick=()=>finish('close',replayOpening)
   const dev=group(6,'動作情報')
   const metrics=[]
   for(const [symbol,label,measure] of [

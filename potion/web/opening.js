@@ -77,9 +77,22 @@ function bottle(ctx,img,t){
   }
 }
 
+export function replayOpening(){
+  if(document.getElementById('opening'))return
+  const layer=document.createElement('div')
+  layer.id='opening'
+  layer.className='manual'
+  layer.setAttribute('aria-hidden','true')
+  document.body.prepend(layer)
+  return prepareOpening(true).play()
+}
+
 export function prepareOpening(enabled){
   const layer=document.getElementById('opening'),img=document.querySelector('.brand img')
   const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+  // 明示的なプレビューだけは自動再生の設定を変更せずに再生する。
+  const manual=layer.classList.contains('manual')
+  const suppressed=()=>!manual&&(reduced.matches||document.body.classList.contains('no-motion'))
   let frame,started
   const timeout=setTimeout(stop,6000)
   function stop(){
@@ -89,14 +102,14 @@ export function prepareOpening(enabled){
     window.removeEventListener('keydown',stop,true)
     window.removeEventListener('pagehide',stop)
   }
-  if(!enabled||reduced.matches)stop()
+  if(!enabled||suppressed())stop()
   else{
     layer.onpointerdown=stop
     window.addEventListener('keydown',stop,true)
     window.addEventListener('pagehide',stop)
   }
   async function play(){
-    if(!layer.isConnected||document.body.classList.contains('no-motion'))return stop()
+    if(!layer.isConnected||suppressed())return stop()
     try{await img.decode()}catch{return stop()}
     if(!layer.isConnected)return
     const canvas=document.createElement('canvas')
@@ -110,7 +123,7 @@ export function prepareOpening(enabled){
     function draw(now){
       started??=now
       const t=now-started
-      if(t>=3000||reduced.matches||document.body.classList.contains('no-motion'))return stop()
+      if(t>=3000||suppressed())return stop()
       ctx.clearRect(-240,-278,480,400)
       bottle(ctx,img,t)
       files.forEach((file,i)=>ingredient(ctx,file,t,i))

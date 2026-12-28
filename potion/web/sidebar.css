@@ -73,4 +73,4 @@
 #opening canvas{position:absolute;left:50%;top:50%;margin:-278px -240px;transform-origin:240px 278px;width:480px;height:400px;image-rendering:pixelated}
 #opening.playing ~ #workspace .brand img{visibility:hidden}
 @keyframes opening-timeout{to{visibility:hidden}}
-@media(prefers-reduced-motion:reduce){#opening{display:none}}
+@media(prefers-reduced-motion:reduce){#opening:not(.manual){display:none}}

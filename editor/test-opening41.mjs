@@ -56,6 +56,38 @@ try{
       await page.waitForFunction(()=>document.querySelector('#version').textContent)
       assert.equal(await layer.count(),0)
     }
+    if(mode!=='dark'){
+      await page.waitForFunction(()=>document.querySelectorAll('.document-tab').length===2)
+      const active=page.locator('.tab-select[aria-selected=true]')
+      const selected=await active.getAttribute('id')
+      await page.evaluate(()=>{
+        window.previewOrder=[]
+        new MutationObserver(records=>{
+          for(const record of records){
+            for(const node of record.removedNodes)if(node.matches?.('.settings-dialog'))window.previewOrder.push('closed')
+            for(const node of record.addedNodes)if(node.id==='opening')window.previewOrder.push('opening')
+          }
+        }).observe(document.body,{childList:true})
+      })
+      for(let attempt=0;attempt<2;attempt++){
+        await page.locator('#settings').click()
+        const dev=page.locator('#settings-tab-6')
+        await page.locator('.settings-dialog').waitFor()
+        if(!await dev.isVisible()){
+          await page.locator('#settings-tab-2').click()
+          await page.locator('#about-logo').click({clickCount:10})
+        }
+        await dev.click()
+        await page.locator('#settings-panel-6').getByRole('button',{name:'再生',exact:true}).click()
+        await page.waitForSelector('#opening.playing canvas',{timeout:5000})
+        assert.deepEqual(await page.evaluate(()=>window.previewOrder.splice(0)),['closed','opening'])
+        if(attempt)await page.keyboard.press('Escape')
+        await layer.waitFor({state:'detached',timeout:4200})
+        assert.equal(await active.getAttribute('id'),selected)
+        assert.equal(await page.locator('.document-tab').count(),2)
+      }
+      console.log('PASS',mode,'close before preview, repeat, preserve tabs')
+    }
     assert.deepEqual(errors,[])
     await page.close()
   }

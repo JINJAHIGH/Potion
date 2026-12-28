@@ -5,13 +5,11 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import urllib.request
 import zipfile
 
 ROOT = Path(__file__).absolute().parents[1]
 VERSION = '1.0.4402.50'
 PACKAGE = f'microsoft.web.webview2.{VERSION}.nupkg'
-URL = f'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/{VERSION}/{PACKAGE}'
 SHA256 = 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'
 ASSEMBLIES = ('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll')
 LOADER = 'WebView2Loader.dll'
@@ -19,27 +17,17 @@ WINDOW_FILES = ('PotionWindow.exe', *ASSEMBLIES, LOADER)
 
 
 def sdk_bytes(root):
-    """NuGetからの初回取得と、オフラインでの再利用のどちらも同じ指紋で検証する。"""
+    """開発ソース同梱版を優先し、旧ビルドのキャッシュも同じ指紋で検証する。"""
+    bundled = root / 'scripts/nuget' / PACKAGE
     cache = root / 'build/nuget' / PACKAGE
-    cached = cache.is_file()
-    if cached:
-        with cache.open('rb') as stream:
-            data = stream.read(16 * 1024 * 1024)
-    else:
-        print(f'NuGetからWebView2 SDK {VERSION} を取得しています。', flush=True)
-        try:
-            with urllib.request.urlopen(URL, timeout=60) as response:
-                data = response.read(16 * 1024 * 1024)
-        except OSError as exc:
-            raise ValueError(f'WebView2 SDKを取得できません。オフラインの場合は {URL} を {cache} に配置してください。') from exc
+    path = bundled if bundled.is_file() else cache
+    if not path.is_file():
+        raise ValueError(f'WebView2 SDKがありません。開発ソースから {bundled} を復元してください。')
+    with path.open('rb') as stream:
+        data = stream.read(16 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != SHA256:
-        raise ValueError(f'WebView2 SDKのSHA-256が一致しません。{cache} の取得元と版を確認してください。')
-    if not cached:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=cache.parent) as folder:
-            download = Path(folder) / PACKAGE
-            download.write_bytes(data)
-            download.replace(cache)
+        raise ValueError(f'WebView2 SDKのSHA-256が一致しません。{path} の取得元と版を確認してください。')
+    print(f'WebView2 SDK {VERSION} を確認しました（{path.relative_to(root)}）。', flush=True)
     return data
 
 

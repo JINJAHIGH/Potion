@@ -32,7 +32,7 @@ markdown-itは新規追加時に監査で既知の問題が報告された14.1.0
 
 ## WebView2
 
-開発時に `python scripts/build_webview.py` で、Windowsの .NET Framework 64ビット版C#コンパイラを使って表示ホストを作成する。通常の配布ビルドでも同じ処理を行う。[NuGet公式のMicrosoft.Web.WebView2 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) を初回のみ取得する。オフラインでビルドする場合は、[同じパッケージ](https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg)を `build/nuget/microsoft.web.webview2.1.0.4402.50.nupkg` に置く。いずれもSHA-256を `ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b` と照合する。
+開発時に `python scripts/build_webview.py` で、Windowsの .NET Framework 64ビット版C#コンパイラを使って表示ホストを作成する。通常の配布ビルドでも同じ処理を行う。[NuGet公式のMicrosoft.Web.WebView2 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) を `scripts/nuget/microsoft.web.webview2.1.0.4402.50.nupkg` に同梱する。同梱ファイルがない場合のみ、従来の `build/nuget/` にある同名ファイルを使用する。自動ダウンロードは行わない。いずれもSHA-256を `ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b` と照合する。
 
 SDKからは .NET Framework 4.6.2 用のCoreとWinForms、x64のWebView2Loaderの3つのDLLを同梱する。SDKの使用条件は [LICENSE](../licenses/WebView2-LICENSE.txt)、第三者の通知は [NOTICE](../licenses/WebView2-NOTICE.txt) に収録した。配布先ではPCの[WebView2 Runtime](https://learn.microsoft.com/ja-jp/microsoft-edge/webview2/concepts/distribution)を使用する。ランタイム本体やインストーラーは同梱しない。
 

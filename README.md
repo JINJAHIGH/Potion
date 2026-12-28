@@ -1,4 +1,8 @@
-# Potion 0.1.38
+# Potion 0.1.39
+
+## 0.1.39の変更
+
+WebView2 SDKを開発ソースに同梱しました。社内PCへコピーするときは `scripts/nuget` も含めてください。
 
 ## 0.1.38の変更
 
@@ -314,7 +318,7 @@ Markdown・HTML・テキスト・設定JSONの書出しは、その都度Windows
 
 ## 開発とビルド（Node.js不要）
 
-Windows x64、Python 3.12以降、.NET Framework 4.8のC#コンパイラ、Windows PowerShell 5.1を使用します。WebView2 SDKは初回ビルド時に固定版をNuGetから取得します。オフライン用の配置先は[依存ライブラリの説明](docs/licenses.md#webview2)を参照してください。Edgeによる回帰試験には既存のMicrosoft Edgeが必要です。
+Windows x64、Python 3.12以降、.NET Framework 4.8のC#コンパイラ、Windows PowerShell 5.1を使用します。WebView2 SDKは初回からNuGetに接続せずに使用できます。配置先は[依存ライブラリの説明](docs/licenses.md#webview2)を参照してください。Edgeによる回帰試験には既存のMicrosoft Edgeが必要です。
 
 ```powershell
 python -m pip install -r requirements-build.txt

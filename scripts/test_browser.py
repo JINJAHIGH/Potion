@@ -112,10 +112,12 @@ def main():
    driver.find_element(By.CSS_SELECTOR,'.color-dialog [aria-label="緑"]').click()
    wait.until(lambda d:'#4a996b' in str(server.tree.read(store.list())))
    print('次の検証へ',flush=True)
-   # 手で閉じた直後は再展開しない。余白のダブルクリックで固定する。
+   # 閉じた直後と、再進入して0.1秒後の一時表示を区別する。
    driver.find_element(By.ID,'sidebar-pin').click()
-   ActionChains(driver).move_to_element(driver.find_element(By.CSS_SELECTOR,'.brand img')).perform()
    assert 'sidebar-collapsed' in driver.find_element(By.ID,'workspace').get_attribute('class')
+   ActionChains(driver).move_to_element(driver.find_element(By.ID,'editor')).perform()
+   ActionChains(driver).move_to_element(driver.find_element(By.CSS_SELECTOR,'.brand img')).perform()
+   wait.until(lambda d:'sidebar-preview' in d.find_element(By.ID,'workspace').get_attribute('class'))
    js("document.getElementById('sidebar').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))")
    assert 'sidebar-pinned' in driver.find_element(By.ID,'workspace').get_attribute('class')
    print('次の検証へ',flush=True)

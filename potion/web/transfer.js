@@ -16,6 +16,40 @@ export function filePayload(file) {
   })
 }
 
+export function chooseSheets(filename,names){
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog')
+    dialog.className='transfer-dialog excel-picker'
+    dialog.setAttribute('aria-labelledby','sheet-heading')
+    dialog.innerHTML='<h2 id="sheet-heading">取り込むシートを選択</h2><p class="transfer-hint"></p>'+
+      '<label class="sheet-all"><input type="checkbox">すべて選択<small aria-live="polite"></small></label>'+
+      '<div class="sheet-list"></div><footer><button>キャンセル</button><button class="primary">取り込む</button></footer>'
+    dialog.querySelector('p').textContent=filename
+    const all=dialog.querySelector('input'),list=dialog.querySelector('.sheet-list')
+    const [cancel,accept]=dialog.querySelectorAll('button')
+    const checks=names.map(name=>{
+      const row=document.createElement('label'),check=document.createElement('input')
+      check.type='checkbox';check.checked=true
+      row.append(check,document.createTextNode(name));list.append(row)
+      return check
+    })
+    const selected=()=>names.filter((_,i)=>checks[i].checked)
+    function update(){
+      const n=selected().length
+      all.checked=n===names.length;all.indeterminate=n>0&&!all.checked
+      dialog.querySelector('small').textContent=n+' / '+names.length+' 枚'
+      accept.disabled=!n
+    }
+    all.onchange=()=>{for(const check of checks)check.checked=all.checked;update()}
+    list.onchange=update
+    cancel.onclick=()=>dialog.close()
+    accept.onclick=()=>dialog.close('accept')
+    dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='accept'?selected():null)}
+    dialog.onkeydown=event=>event.stopPropagation()
+    document.body.append(dialog);update();dialog.showModal()
+  })
+}
+
 export function showImport({convert,commit}) {
   document.getElementById('import-dialog')?.remove()
   const dialog=document.createElement('dialog')
@@ -44,7 +78,15 @@ export function showImport({convert,commit}) {
     for(const button of [...kinds.children,drop,open])button.disabled=true
     status.textContent='読み込み中…'
     try{
-      const result=await convert(await payload)
+      const request=await payload
+      if(request.mode==='file'&&/\.xlsx?$/i.test(request.name)){
+        const result=await convert({...request,mode:'sheets'})
+        if(!dialog.open)return
+        const sheets=await chooseSheets(request.name,result.sheetNames)
+        if(!sheets){status.textContent='';return}
+        request.sheets=sheets
+      }
+      const result=await convert(request)
       if(!dialog.open||!dialog.isConnected)return
       await commit(result)
       dialog.close()

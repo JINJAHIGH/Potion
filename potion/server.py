@@ -356,6 +356,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ImportFailure('16MB以下のファイルを選んでください。')
                 if name.lower().endswith('.potion.json'):
                     return {**potion_file(raw), 'kind': 'potion'}
+                if name.lower().endswith(('.xlsx', '.xls')) and 'sheets' in body:
+                    return convert_request(body)
                 return convert_local(name, raw)
             return convert_request(body)
         if self.path == '/api/tree':

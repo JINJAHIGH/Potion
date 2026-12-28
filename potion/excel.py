@@ -1,13 +1,13 @@
 """Excelを再計算せずに、表示セル・書式・挿入位置を読み取る。"""
 import io
 import re
-from collections import Counter
 from datetime import datetime, time
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
 
 from .excel_drawings import read_drawings
+from .excel_links import Links
 from .excel_markdown import Cell, render_sheet
 from .excel_xml import sheet_paths, xml
 
@@ -38,10 +38,8 @@ def hidden_cells(sheet):
     return hidden, hidden_cols
 
 
-def read_rows(ws, sheet, hidden, hidden_cols):
+def read_rows(ws, sheet, hidden, hidden_cols, links):
     merged = {m.get('ref').split(':')[0] for m in sheet.findall('{*}mergeCells/{*}mergeCell')}
-    links = {h.get('ref'): h.get('location') for h in sheet.findall('{*}hyperlinks/{*}hyperlink')
-             if h.get('location')}
     # 値が未保存の式は、式や外部ファイル名を展開せずに欠落がわかるようにする。
     missing = {c.get('r') for c in sheet.iterfind('{*}sheetData/{*}row/{*}c')
                if c.find('{*}f') is not None and not c.findtext('{*}v') and c.get('t') != 'str'}
@@ -54,7 +52,8 @@ def read_rows(ws, sheet, hidden, hidden_cols):
                 continue
             if cell.row in hidden or cell.column in hidden_cols:
                 continue
-            text = display(cell.value, cell.number_format) if cell.value is not None else '（未計算）'
+            url, label = links.pop((cell.row, cell.column), (None, ''))
+            text = display(cell.value, cell.number_format) if cell.value is not None else label or '（未計算）'
             if not text:
                 continue
             size += len(text)
@@ -63,38 +62,82 @@ def read_rows(ws, sheet, hidden, hidden_cols):
             cells.append(Cell(cell.row, cell.column, text, cell.font.sz or 11, cell.font.bold,
                               cell.coordinate in merged, bool(cell.fill.patternType),
                               cell.font.name in ('Consolas', 'Courier New', 'ＭＳ ゴシック', 'MS Gothic'),
-                              links.get(cell.coordinate)))
+                              url))
         if cells:
             rows.append(cells)
-    # 右端に繰り返し配置された「先頭に戻る」などの内部リンクだけを外す。
-    nav = Counter((r[-1].text, r[-1].link) for r in rows if len(r) >= 2 and r[-1].link)
-    for row in rows:
-        if (len(row) >= 2 and row[-1].col > row[-2].col + 2 and row[0].bold
-                and nav[row[-1].text, row[-1].link] >= 2):
-            row.pop()
+    # 値のないセルでも、ハイパーリンク自体に表示文字列がある場合がある。
+    by_row = {row[0].row: row for row in rows}
+    for (r, c), (url, label) in links.items():
+        if label and r not in hidden and c not in hidden_cols:
+            by_row.setdefault(r, []).append(Cell(r, c, label, 11, False, False, False, False, url))
+    rows = [sorted(by_row[r], key=lambda cell: cell.col) for r in sorted(by_row)]
     return rows
 
 
-def workbook_markdown(data, name, assets, widths):
+def selected_names(visible, selected):
+    if not visible:
+        raise ValueError('表示されているシートがありません。')
+    if selected is None:
+        return visible
+    if not isinstance(selected, list) or not selected or len(selected) > len(visible) or any(
+            not isinstance(n, str) or n not in visible for n in selected):
+        raise ValueError('取り込むシートを選び直してください。')
+    return [name for name in visible if name in selected]
+
+
+def legacy_workbook(data, name, selected, preview):
+    import xlrd
+    book = xlrd.open_workbook(file_contents=data, on_demand=True)
+    try:
+        visible = [n for n in book.sheet_names() if book.sheet_by_name(n).visibility == 0]
+        names = selected_names(visible, selected)
+        if preview:
+            return names
+        parts = []
+        for title in names:
+            sheet = book.sheet_by_name(title)
+            if sheet.ncols > 100 or sheet.nrows * (1 + 3*sheet.ncols) > 29000:
+                raise ValueError('Excelの表が大きすぎます。')
+            rows = []
+            for i in range(sheet.nrows):
+                row = [Cell(i+1, j+1, str(v), 11, False, False, False, False, None)
+                       for j,v in enumerate(sheet.row_values(i)) if v != '']
+                if row:
+                    rows.append(row)
+            if rows:
+                parts.append(render_sheet(title, rows, [], first=not parts, book_name=name if len(names)>1 else None))
+        return '\n\n'.join(parts)
+    finally:
+        book.release_resources()
+
+
+def workbook_markdown(data, name, assets, widths, selected=None, preview=False):
     with ZipFile(io.BytesIO(data)) as archive:
         paths = sheet_paths(archive)
+        visible = [s.get('name') for s in xml(archive, 'xl/workbook.xml').findall('{*}sheets/{*}sheet')
+                   if s.get('state', 'visible') == 'visible' and paths.get(s.get('name'), '').startswith('xl/worksheets/')]
+        names = selected_names(visible, selected)
+        if preview:
+            return names
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
         try:
             parts, size = [], 0
-            sheets = [ws for ws in book.worksheets if ws.sheet_state == 'visible']
-            for ws in sheets:
+            sheets = [ws for ws in book.worksheets if ws.title in names]
+            links = Links(archive, sheets)
+            for index, ws in enumerate(sheets):
                 path = paths[ws.title]
                 sheet = xml(archive, path)
                 hidden = hidden_cells(sheet)
-                rows = read_rows(ws, sheet, *hidden)
+                rows = read_rows(ws, sheet, *hidden, links.sheet_links(archive, path, sheet, index))
                 drawings = read_drawings(archive, path, assets, sheet, widths, hidden)
                 if rows or drawings:
                     text = render_sheet(ws.title, rows, drawings, first=not parts,
-                                        book_name=name if len(sheets) > 1 else None)
+                                        book_name=name if len(sheets) > 1 else None,
+                                        headings=links.headings, sheet_index=index)
                     size += len(text.encode())
                     if size > 1024 * 1024:
                         raise ValueError('変換後の本文は1MB以下にしてください。')
                     parts.append(text)
-            return '\n\n'.join(parts)
+            return links.resolve('\n\n'.join(parts))
         finally:
             book.close()

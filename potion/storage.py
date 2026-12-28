@@ -143,7 +143,7 @@ def validate(document, assets):
                     raise ValueError('色の形式が不正です。')
             if set(mark.get("attrs", {})) - allowed:
                 raise ValueError("未知のリンク設定があります。")
-            if mark["type"] == "link" and not re.match(r"^(https?://|mailto:)", mark.get("attrs", {}).get("href", ""), re.I):
+            if mark["type"] == "link" and not re.match(r"^(https?://|mailto:|#potion-(?:heading-\d{1,5}|path-[a-zA-Z0-9%._~-]{1,16384})\Z)", mark.get("attrs", {}).get("href", ""), re.I):
                 raise ValueError("リンク先の形式が不正です。")
         if node['type']=='image':
             source=attrs.get('src','');reference=attrs.get('reference','')

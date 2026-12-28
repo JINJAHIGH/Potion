@@ -16,7 +16,7 @@ class ImportFailure(ValueError):
 def convert_request(body):
     if not _slot.acquire(blocking=False): raise ImportFailure('別の取込を処理中です。完了してから試してください。')
     try:
-        request={key:body[key] for key in ('mode','name','data','url') if key in body}
+        request={key:body[key] for key in ('mode','name','data','url','sheets') if key in body}
         if len(str(request.get('data',''))) > MAX_IMPORT*4//3+8: raise ImportFailure('取込ファイルは16MB以下にしてください。')
         command=[sys.executable,'--convert-worker'] if getattr(sys,'frozen',False) else [sys.executable,str(Path(__file__).absolute().parents[1]/'potion.py'),'--convert-worker']
         try:

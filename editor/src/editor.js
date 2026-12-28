@@ -4,7 +4,7 @@ import {setPageTitle} from './window-bar.js'
 import {openBlockMenu} from './block-menu.js'
 import {renderDiagram} from './diagrams.js'
 import {editDiagram} from './diagram-editor.js'
-import {TableOfContents,refreshOutline} from './toc.js'
+import {TableOfContents,refreshOutline,outline,jump} from './toc.js'
 import {fonts} from './settings.js'
 import {Mark,markdownSyntax} from './vendor.js'
 import {clipboardContent,copyContent,copyEvent} from './clipboard.js'
@@ -656,7 +656,29 @@ function createEditor(content) {
       handleDOMEvents:{copy:(view,event)=>copyEvent(view,event),cut:(view,event)=>copyEvent(view,event,true)},
       attributes: { 'aria-label': 'ページの本文', spellcheck: 'false' },
       handlePaste(view, event) { const files = [...(event.clipboardData?.files || [])]; if (files.length) { importFiles(files); return true } if (event.clipboardData?.types.includes('text/html')) { editor.commands.insertContent({type:'text', text:event.clipboardData.getData('text/plain') || ' '}); toast('貼り付けた内容はテキストとして取り込みました'); return true } return false },
-      handleClick(view, pos, event) { const link = event.target.closest('a'); if (link && (event.ctrlKey || event.metaKey)) { const href = link.getAttribute('href'); if (/^(https?:|mailto:)/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer'); return true } return false },
+      handleClick(view, pos, event) {
+        const link=event.target.closest('a')
+        if(!link||!(event.ctrlKey||event.metaKey))return false
+        const href=link.getAttribute('href')||''
+        event.preventDefault()
+        if(/^#potion-heading-\d+$/.test(href)){
+          const n=Number(href.slice(16))
+          if(!n)view.dom.querySelector('.page-title')?.scrollIntoView({block:'start'})
+          else {
+            const target=outline(editor)[n-1]
+            if(target)jump(editor,target)
+            else toast('移動先の見出しがありません。')
+          }
+        }else if(href.startsWith('#potion-path-')){
+          try{
+            const path=decodeURIComponent(href.slice(13))
+            renderMenu([{label:path,description:'元のExcelからの相対パスをコピー',symbol:'copy',
+              run:()=>navigator.clipboard.writeText(path).then(()=>toast('パスをコピーしました')).catch(()=>toast('コピーできません。'))}],
+              '元のExcelからの相対パス',event.clientX,event.clientY)
+          }catch{toast('パスの形式を確認してください。')}
+        }else if(/^(https?:|mailto:)/i.test(href))window.open(href,'_blank','noopener,noreferrer')
+        return true
+      },
       handleDrop(view, event) { if (dragBlock) return true; const files = [...(event.dataTransfer?.files || [])]; if (files.length) { const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos; importFiles(files, pos); return true } return false },
     },
     onUpdate() { if (!loading) { blocks.reset();revision++; updateStatus(); applyPageStyle(); updateOverlays(); window.dispatchEvent(new Event('potion-change')) } },
@@ -806,6 +828,7 @@ window.Note.fromMarkdown = function(source, filename, warnings=new Set(), excelW
   }
   for(const link of container.querySelectorAll('a')){
     const href=link.getAttribute('href')||''
+    if(excelWidths&&/^#potion-(heading-\d{1,5}|path-[a-zA-Z0-9%._~-]{1,16384})$/.test(href))continue
     if(!/^(https?:\/\/|mailto:)/i.test(href)){
       warnings.add('相対リンクやページ内リンクは、リンク先を含めて文字として残します。')
       link.replaceWith('[',...link.childNodes,']('+href+')')

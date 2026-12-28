@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image
 
+from .excel_shapes import dimensions, grid_size, palette, render
 from .excel_xml import relationships, xml
 from .storage import MAX_IMAGE, fingerprint, image_info
 
@@ -52,10 +53,15 @@ def _shapes(parent):
             props = shape.find('*/{*}cNvPr')
             if props is not None and props.get('hidden') in {'1', 'true'}:
                 continue
-            if kind == 'grpSp':
-                yield from _shapes(shape)
-            else:
-                yield shape
+            yield shape
+
+
+def _flatten(shape):
+    if shape.tag.endswith('}grpSp'):
+        for child in _shapes(shape):
+            yield from _flatten(child)
+    else:
+        yield shape
 
 
 def _crop(fill):
@@ -81,7 +87,7 @@ def _image_size(uri):
     return blocks * 3 - padding
 
 
-def _picture(archive, path, crop, assets, widths):
+def _picture_data(archive, path, crop):
     if archive.getinfo(path).file_size > MAX_IMAGE:
         raise ValueError('画像は1枚8MB以下にしてください。')
     data = archive.read(path)
@@ -108,6 +114,10 @@ def _picture(archive, path, crop, assets, widths):
         uri = _uri(data, 'png')
         image_info(uri)
         width = area.width
+    return data, uri, width
+
+
+def _store(data, uri, width, assets, widths):
     key = 'potion-asset:' + fingerprint(data)
     if key not in assets:
         if len(assets) >= 100:
@@ -133,6 +143,22 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
         return []
     refs = relationships(archive, path)
     cache = {}
+    colors = palette(xml(archive, 'xl/theme/theme1.xml') if 'xl/theme/theme1.xml' in archive.NameToInfo else None)
+
+    def photo(node):
+        fill = node.find('{*}blipFill')
+        blip = node.find('{*}blipFill/{*}blip')
+        if blip is None:
+            return None
+        target = refs.get(_ref(blip, 'embed'), '')
+        if not target.startswith('xl/media/'):
+            return None
+        info = _picture_data(archive, target, _crop(fill))
+        if info:
+            with Image.open(io.BytesIO(info[0])) as image:
+                return image.convert('RGBA')
+
+    extent = grid_size(sheet)
     drawings = []
     for anchor in xml(archive, path):
         if anchor.tag.rsplit('}', 1)[-1] not in {'oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor'}:
@@ -142,7 +168,21 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
         if hidden and (row in hidden[0] or col in hidden[1]):
             continue
         drawing = Drawing(row, col)
+        fallback = []
         for shape in _shapes(anchor):
+            if shape.tag.endswith('}pic') or not dimensions(shape):
+                fallback.extend(_flatten(shape))
+                continue
+            bounds = extent(anchor, dimensions(shape)[0])
+            result = render(shape, _shapes, photo, colors, bounds)
+            if result:
+                data, width = result
+                uri = _uri(data, 'png')
+                image_info(uri)
+                drawing.images.append(_store(data, uri, width, assets, widths))
+            elif shape.tag.endswith('}grpSp'):
+                fallback.extend(_flatten(shape))
+        for shape in fallback:
             body = shape.find('{*}txBody')
             if body is not None and (text := _text(body)):
                 drawing.texts.append(text)
@@ -155,7 +195,8 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
                     continue
                 crop = _crop(fill)
                 if (target, crop) not in cache:
-                    cache[target, crop] = _picture(archive, target, crop, assets, widths)
+                    info = _picture_data(archive, target, crop)
+                    cache[target, crop] = _store(*info, assets, widths) if info else None
                 if key := cache[target, crop]:
                     drawing.images.append(key)
         if drawing.texts or drawing.images:

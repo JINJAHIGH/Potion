@@ -74,6 +74,24 @@ class ExcelDrawingTests(unittest.TestCase):
         self.assertEqual(list(assets), [key])
         self.assertEqual(image_info(assets[key]), (image_bytes(), (8, 4)))
 
+    def test_shape_and_nested_group_are_separate_images(self):
+        box = '<a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="381000"/></a:xfrm>'
+        group = box.replace('</a:xfrm>', '<a:chOff x="0" y="0"/><a:chExt cx="952500" cy="381000"/></a:xfrm>')
+        props = f'<x:grpSpPr>{group}</x:grpSpPr>'
+        shape = (f'<x:sp><x:spPr>{box}<a:prstGeom prst="rect"/>'
+                 '<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>'
+                 '</x:spPr><x:txBody><a:p><a:r><a:t>確認</a:t></a:r></a:p></x:txBody></x:sp>')
+        photo = picture().replace('</x:pic>', f'<x:spPr>{box}</x:spPr></x:pic>')
+        nested = f'<x:grpSp>{props}{photo}<x:grpSp>{props}{shape}</x:grpSp></x:grpSp>'
+        assets = {}
+        result = load(anchor(0, 0, shape) + anchor(1, 1, nested), assets)
+        self.assertEqual([(d.texts, len(d.images)) for d in result], [([], 1), ([], 1)])
+        self.assertEqual(len(assets), 2)
+        data, _ = image_info(assets[result[1].images[0]])
+        with Image.open(io.BytesIO(data)) as image:
+            self.assertEqual(image.getpixel((20, 15)), (128, 0, 127, 255))
+            self.assertGreater(len(image.getcolors(10000)), 3)
+
     def test_crop_only_keeps_visible_pixels_and_separates_different_crops(self):
         assets = {}
         drawings = load(anchor(0, 0, picture('jpeg', 'l="25000" t="25%" r="12500" b="25000"'))

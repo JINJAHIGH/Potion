@@ -6,7 +6,7 @@ export function outline(editor){
   return result
 }
 let highlight
-function jump(editor,item){
+export function jump(editor,item){
   const heading=editor.view.nodeDOM(item.pos)
   if(!heading?.matches('h1,h2,h3,h4,h5,h6,summary[data-level]'))return
   for(let parent=heading.parentElement;parent;parent=parent.parentElement){

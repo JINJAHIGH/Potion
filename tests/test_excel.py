@@ -28,6 +28,42 @@ def markdown(book):
 
 
 class ExcelTests(unittest.TestCase):
+    def test_only_selected_visible_sheets_are_rendered(self):
+        book = Workbook()
+        book.active['A1'] = '除外する'
+        book.create_sheet('対象')['A1'] = '採用する'
+        book.create_sheet('非表示').sheet_state = 'hidden'
+        raw = data(book)
+        names, _ = convert_bytes(raw, '例.xlsx', 'sheets')
+        self.assertEqual(names, ['Sheet', '対象'])
+        result, _ = convert_bytes(raw, '例.xlsx', sheets=['対象'])
+        self.assertIn('採用する', result)
+        self.assertNotIn('除外する', result)
+        for selection in ([], ['非表示'], ['不明'], 'Sheet'):
+            with self.assertRaises(ValueError):
+                convert_bytes(raw, '例.xlsx', sheets=selection)
+
+    def test_link_labels_and_internal_destinations(self):
+        book = Workbook()
+        sheet = book.active
+        sheet['A1'] = '手順'
+        sheet['A1'].font = Font(size=20)
+        sheet['A2'] = '参照 [詳細]'
+        sheet['A2'].hyperlink = 'https://example.invalid/a b?x=1&y=2'
+        sheet['A3'] = '=HYPERLINK("#Sheet!A6","下の章")'
+        sheet['A4'] = '実行しない'
+        sheet['A4'].hyperlink = 'javascript:alert(1)'
+        sheet['A6'] = '移動先'
+        sheet['A6'].font = Font(size=16, bold=True)
+        sheet['A8'], sheet['B8'] = '名前', '説明'
+        sheet['A9'], sheet['B9'] = 'ペン', 'サイト'
+        sheet['B9'].hyperlink = 'https://example.invalid/'
+        value = markdown(book)
+        self.assertIn(r'[参照 \[詳細\]](https://example.invalid/a%20b?x=1&amp;y=2)', value)
+        self.assertIn('[下の章](#potion-heading-1)', value)
+        self.assertIn('| ペン | [サイト](https://example.invalid/) |', value)
+        self.assertNotIn('javascript:', value)
+
     def test_document_with_numbered_headings_lists_and_merged_table(self):
         book = Workbook()
         sheet = book.active

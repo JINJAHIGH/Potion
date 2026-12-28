@@ -26,7 +26,7 @@ def check_archive(data):
         if any(item.flag_bits & 1 for item in entries): raise ValueError('暗号化されたアーカイブは取り込めません。')
 
 
-def convert_bytes(data,name,mode='file', *, extra=None):
+def convert_bytes(data,name,mode='file', *, extra=None, sheets=None):
     if len(data)>MAX_INPUT: raise ValueError('取込ファイルは16MB以下にしてください。')
     extension=PurePosixPath(name.replace('\\','/')).suffix.lower()
     if mode in {'html','text','markdown'} and (data.startswith(b'%PDF-') or data.startswith(b'PK') or b'\x00' in data[:1024]):
@@ -41,6 +41,9 @@ def convert_bytes(data,name,mode='file', *, extra=None):
             return fence + 'mermaid\n' + text + '\n' + fence, 'markdown'
         return text,'text' if mode=='text' or extension in {'.txt','.tsv'} else 'markdown'
     check_archive(data)
+    if extension == '.xls' and (mode == 'sheets' or sheets is not None):
+        from .excel import legacy_workbook
+        return legacy_workbook(data, PurePosixPath(name).stem, sheets, mode == 'sheets'), 'markdown'
     if extension == '.xlsx':
         from .excel import workbook_markdown
         if not data.startswith(b'PK'):
@@ -48,7 +51,7 @@ def convert_bytes(data,name,mode='file', *, extra=None):
         if extra is None:
             extra = {}
         text = workbook_markdown(data, PurePosixPath(name).stem, extra.setdefault('assets', {}),
-                                 extra.setdefault('excelWidths', {}))
+                                 extra.setdefault('excelWidths', {}), sheets, mode == 'sheets')
         return text, 'markdown'
     # 自動判定、外部プラグイン、画像説明、音声、YouTube、クラウド変換器を登録しない。
     from markitdown import StreamInfo
@@ -87,7 +90,10 @@ def main():
         # サイト取得を終えた後は、そのHTML内の画像等も含めて通信を拒否する。
         sys.addaudithook(deny_network)
         extra={}
-        text,kind=convert_bytes(data,name,mode,extra=extra)
+        text,kind=convert_bytes(data,name,mode,extra=extra,sheets=request.get('sheets'))
+        if mode == 'sheets' and isinstance(text,list):
+            sys.stdout.buffer.write(json.dumps({'sheetNames':text}).encode())
+            return 0
         if not text.strip() and mode not in {'text', 'markdown'}:raise ValueError('開ける本文が見つかりません。スキャン画像のOCRやログインが必要なサイトには対応していません。')
         if len(text.encode('utf-8'))>MAX_OUTPUT:raise ValueError('変換後の本文は1MB以下にしてください。')
         value={'text':text,'kind':kind,'name':PurePosixPath(name.replace('\\','/')).stem or '取込ページ',**extra}

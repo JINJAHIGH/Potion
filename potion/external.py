@@ -141,6 +141,7 @@ class ExternalFiles:
         self.shared_root = shared_root
         self.recent = RecentFiles(root, local)
         self.pending_recent = {}
+        self.pending_excel = {}
         self.backups = root / 'external-backups'
         self.author = author
         self.queue = deque()
@@ -157,6 +158,16 @@ class ExternalFiles:
             self.queue.append(path)
 
     def open(self, body):
+        if 'excelTicket' in body:
+            ticket = body['excelTicket']
+            with self.lock:
+                pending = self.pending_recent.get(ticket)
+                if not pending or pending[0] != body['client'] or ticket not in self.pending_excel:
+                    raise ImportFailure('ファイルを開き直してください。')
+                raw = self.pending_excel.pop(ticket)
+            result = convert_request({'mode':'file', 'name':pending[2], 'data':base64.b64encode(raw).decode(),
+                                      'sheets':body.get('sheets', [])})
+            return {**result, 'ticket':ticket, 'filename':pending[2], 'converted':True}
         if 'recent' in body:
             path = self.recent.resolve(body['recent'])
         elif body.get('queued') is True:
@@ -177,13 +188,23 @@ class ExternalFiles:
             name, raw = path.name, read_original(path)
         if not name or len(raw) > MAX_IMPORT:
             raise ImportFailure('16MB以下のファイルを選んでください。')
-        result = self.convert(body, path, name, raw)
+        excel = body.get('chooseSheets') and name.lower().endswith(('.xlsx', '.xls'))
+        if excel:
+            result = convert_request({'mode':'sheets', 'name':name, 'data':base64.b64encode(raw).decode()})
+        else:
+            result = self.convert(body, path, name, raw)
         result['filename'] = name
         # 安全な読み込みを取り消したファイルを履歴に残さない。
         ticket = uuid4().hex
         with self.lock:
             if len(self.pending_recent) >= 128:
-                self.pending_recent.pop(next(iter(self.pending_recent)))
+                expired = next(iter(self.pending_recent))
+                self.pending_recent.pop(expired)
+                self.pending_excel.pop(expired, None)
+            if excel:
+                if len(self.pending_excel) >= 4:
+                    raise ImportFailure('先にシートの選択を完了してください。')
+                self.pending_excel[ticket] = raw
             self.pending_recent[ticket] = (body['client'], path, name, body.get('previous'))
         result['ticket'] = ticket
         return result
@@ -195,6 +216,7 @@ class ExternalFiles:
             if not pending or pending[0] != body['client']:
                 raise ImportFailure('履歴に追加できませんでした。')
             del self.pending_recent[ticket]
+            self.pending_excel.pop(ticket, None)
         if body.get('cancel'):
             return {}
         return {'recentId': self.recent.remember(*pending[1:])}
@@ -236,6 +258,7 @@ class ExternalFiles:
         with self.lock:
             if key is None:
                 self.pending_recent = {k: v for k, v in self.pending_recent.items() if v[0] != client}
+                self.pending_excel = {k: v for k,v in self.pending_excel.items() if k in self.pending_recent}
             for tab in list(self.tabs.values()):
                 if tab.client == client and (key is None or key == tab.key):
                     del self.tabs[tab.key]

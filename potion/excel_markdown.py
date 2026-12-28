@@ -40,6 +40,10 @@ def inline(text):
     return '  \n'.join(escape(line) for line in text.splitlines())
 
 
+def linked(text, cell):
+    return f'[{text}]({cell.link})' if cell and cell.link else text
+
+
 def fenced(text, language='text'):
     length = max((len(m[0]) for m in re.finditer(TICK + '+', text)), default=0)
     fence = TICK * max(3, length + 1)
@@ -59,14 +63,14 @@ def example(text):
 def code_end(rows, start):
     """等幅のコメント行から宣言・終端までを、空行やインデントも含めて扱う。"""
     cell = rows[start][0]
-    if len(rows[start]) != 1 or not (cell.mono or VBA.match(cell.text.lstrip())):
+    if cell.link or len(rows[start]) != 1 or not (cell.mono or VBA.match(cell.text.lstrip())):
         return start
     end = start
     declaration = None
     while end < len(rows):
         row = rows[end]
         line = row[0]
-        if (len(row) != 1 or line.col != cell.col or end > start and line.row > rows[end-1][0].row + 3
+        if (line.link or len(row) != 1 or line.col != cell.col or end > start and line.row > rows[end-1][0].row + 3
                 or (cell.mono and not line.mono)):
             break
         value = line.text.strip()
@@ -123,17 +127,18 @@ def table(rows):
     header = {c.col: c.text for c in rows[0]}
     lines, notes = [], []
     for i, row in enumerate(rows):
-        values = {c.col: c.text for c in row}
+        values = {c.col: c for c in row}
         fields = []
         for col, label in header.items():
-            raw = values.get(col, '')
-            if i and (raw.count('\n') >= 5 or len(raw) > 450):
+            cell = values.get(col)
+            raw = cell.text if cell else ''
+            if i and not (cell and cell.link) and (raw.count('\n') >= 5 or len(raw) > 450):
                 number = len(notes) + 1
                 name = ' / '.join(escape(s) for s in (row[0].text, label) if s and len(s) < 100 and s != raw)
                 notes.append(f'**補足 {number}　{name}**\n\n' + example(raw))
                 fields.append(f'補足 {number}')
             else:
-                fields.append('<br>'.join(field(line) for line in raw.split('\n')))
+                fields.append(linked('<br>'.join(field(line) for line in raw.split('\n')), cell))
         lines.append('| ' + ' | '.join(fields) + ' |')
         if not i:
             lines.append('| ' + ' | '.join('---' for _ in header) + ' |')
@@ -168,7 +173,7 @@ def content(row):
         value = cell.text.strip()
         if i and cell.link and value == row[i-1].text and cell.link == row[i-1].link:
             continue
-        if not words and (marker := BULLET.match(value)):
+        if not words and (marker := BULLET.match(value)) and not (cell.link and marker.end() == len(value)):
             bullet = True
             value = value[marker.end():]
         if not value:
@@ -176,7 +181,7 @@ def content(row):
         if words and bullet and value.startswith('・・・'):
             words[-1] = '**' + words[-1] + '**'
             value = value.lstrip('・').strip()
-        text = inline(value)
+        text = linked(inline(value), cell)
         if cell.bold and not NUMBER.fullmatch(value):
             text = '**' + text + '**'
         words.append(text)
@@ -199,7 +204,7 @@ def parallel_items(header, row):
     for marker, label, detail in zip(header[::2], header[1::2], row):
         if not BULLET.fullmatch(marker.text) or label.col != detail.col:
             return None
-        lines.append('- **' + inline(label.text) + '**　' + inline(detail.text))
+        lines.append('- **' + linked(inline(label.text), label) + '**　' + linked(inline(detail.text), detail))
     return '\n'.join(lines)
 
 
@@ -226,19 +231,23 @@ def diagram_table(header, pending, until):
     return '\n'.join(lines)
 
 
-def render_sheet(name, rows, drawings, first, book_name=None):
+def render_sheet(name, rows, drawings, first, book_name=None, headings=None, sheet_index=0):
     normal = Counter(c.size for row in rows for c in row if not c.bold).most_common(1)
     normal = normal[0][0] if normal else 11
     title, titled = name, False
     if rows and len(rows[0]) == 1:
         top = rows[0][0]
-        if ('\n' not in top.text and len(top.text) <= 120 and
+        if (not top.link and '\n' not in top.text and len(top.text) <= 120 and
                 (top.text == name or top.size >= normal + 3 or top.bold and top.merged)):
             title, titled = top.text, True
             rows = rows[1:]
     parts = ['# ' + escape(book_name)] if first and book_name and not titled else []
     base = 1 if first and not parts else 2
     parts.append('#' * base + ' ' + escape(title))
+    if headings is not None:
+        if base == 2 and first:
+            headings.append((-1, 0))
+        headings.append((sheet_index, 1))
     stack = []
     pending = deque(drawings)
     diagram = 0
@@ -289,20 +298,29 @@ def render_sheet(name, rows, drawings, first, book_name=None):
                 parts.append(grid)
                 i, previous = i+1, ''
                 continue
+        # 章の右端にある戻りリンクを残し、見出し判定からだけ除外する。
+        back = None
+        if len(row) > 1 and row[-1].link and row[-1].col > row[-2].col+2 and heading(row[:-1], normal):
+            back = row[-1]
+            row = row[:-1]
         title = heading(row, normal)
         note = ''
-        if len(row) == 2 and row[1].text.startswith('※') and SECTION.match(cell.text):
+        if len(row) == 2 and not row[1].link and row[1].text.startswith('※') and SECTION.match(cell.text):
             title, note = heading([cell], normal), row[1].text
-        if (len(row) == 2 and cell.text == '●' and len(row[1].text) <= 30 and following
+        if (len(row) == 2 and not row[1].link and cell.text == '●' and len(row[1].text) <= 30 and following
                 and following[0].row == cell.row+1 and following[0].text != cell.text):
             title = row[1].text
         if title:
             # 字の大きさと左端の位置から親子を決める。同じ書式の兄弟は同じ深さ。
+            if headings is not None:
+                headings.append((sheet_index, cell.row))
             rank = (cell.col, -cell.size)
             while stack and rank <= stack[-1]:
                 stack.pop()
             stack.append(rank)
             parts.append('#' * min(6, base + len(stack)) + ' ' + escape(title))
+            if back:
+                parts.append(linked(inline(back.text), back))
             if note:
                 parts.append('> ' + inline(note))
             previous = ''

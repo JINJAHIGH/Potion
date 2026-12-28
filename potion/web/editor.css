@@ -471,3 +471,14 @@ body:has(#connection-warning:not([hidden])) #notice-force{display:none}
 #history-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 #history-dialog footer button{padding:8px 14px}
 @media(max-width:560px){.history-body{grid-template-columns:1fr;grid-template-rows:30% 1fr}}
+
+.excel-picker{max-width:min(430px,94vw);color:var(--text)}
+.excel-picker::backdrop{background:#15161940}
+.excel-picker .transfer-hint{overflow-wrap:anywhere}
+.excel-picker label{display:flex;align-items:center;gap:10px;padding:9px 8px;cursor:pointer;overflow-wrap:anywhere;font-size:14px}
+.excel-picker label:hover{background:var(--hover)}
+.excel-picker input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:#247bd5}
+.sheet-all small{margin-left:auto;color:var(--muted)}
+.sheet-list{border-block:1px solid var(--line);max-height:45vh;overflow:auto;padding:5px 0}
+.excel-picker footer{display:flex;gap:10px;justify-content:flex-end;padding-top:16px}
+.excel-picker button:disabled{opacity:.42}

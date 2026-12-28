@@ -22,6 +22,8 @@ def render_html(node, assets, outline=None):
         from .blocks import block_html
         return block_html(kind, attrs, body)
     if kind == 'tableOfContents': return toc_html(outline)
+    if kind == 'pageTitle':
+        return f'<h1 id="potion-heading-0">{body}</h1>'
     if kind == 'heading':
         anchor = outline.get(id(node), ('', None))[0]
         level = max(1, min(6, int(attrs.get('level', 1))))
@@ -43,7 +45,7 @@ def render_html(node, assets, outline=None):
                 body=f'<mark style="background-color:{background};color:{color}">{body}</mark>'
             elif mark['type'] == 'link':
                 href = mark.get('attrs', {}).get('href', '')
-                if re.match(r'^(https?://|mailto:)', href, re.I):
+                if re.match(r'^(https?://|mailto:|#potion-heading-\d{1,5}\Z)', href, re.I):
                     body = f'<a href="{escape(href)}">{body}</a>'
         return body
     if kind=='columns':return '<div style="display:flex;gap:24px">'+body+'</div>'

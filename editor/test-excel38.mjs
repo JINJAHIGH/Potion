@@ -21,6 +21,8 @@ sheet['A1'].font = Font(size=20, bold=True)
 sheet['A3'] = '貸出前の確認'
 sheet['A3'].font = Font(size=14, bold=True)
 sheet['A4'] = '・在庫を調べる'
+sheet['A4'].hyperlink = 'https://example.invalid/stock'
+sheet['A17'] = '=HYPERLINK("#手順!B13","返却手順へ")'
 sheet['A5'] = '・返却日を記入する'
 sheet['A7'], sheet['B7'] = '品名', '備考'
 sheet['A7'].font = sheet['B7'].font = Font(bold=True)
@@ -29,6 +31,8 @@ sheet['A9'], sheet['B9'] = '定規', '透明'
 sheet.add_image(Image('../assets/potion-purple-48.png'), 'A11')
 sheet['B13'], sheet['C14'] = '■ 返却', '◆ 数量'
 sheet['A15'] = '返却時に数量を確認します。'
+book.create_sheet('除外用')['A1'] = '取り込まない行'
+book.create_sheet('非表示').sheet_state = 'hidden'
 output = io.BytesIO()
 book.save(output)
 sys.stdout.buffer.write(output.getvalue())
@@ -55,6 +59,7 @@ try{
   }
   async function checkDocument(){
     await page.locator('.page-title').filter({hasText:'備品貸出の手順'}).waitFor()
+    assert.equal(await page.getByText('取り込まない行').count(),0)
     assert.equal(await page.locator('.external-tab').count(),0)
     assert.equal(await page.locator('.tiptap h2').filter({hasText:'貸出前の確認'}).count(),1)
     assert.equal(await page.locator('.tiptap h4').filter({hasText:'数量'}).count(),1)
@@ -64,15 +69,31 @@ try{
     const cells=await page.locator('.tiptap td').allInnerTexts()
     assert.deepEqual(cells.map(text=>text.trim().replace(/\n+/g,'\n')),['ペン','赤|青\n予備あり','定規','透明'])
     await page.locator('.tiptap .image-block img').waitFor()
+    assert.equal(await page.locator('.tiptap a[href="https://example.invalid/stock"]').textContent(),'在庫を調べる')
+    assert.equal(await page.locator('.tiptap a[href="#potion-heading-2"]').textContent(),'返却手順へ')
     assert.equal(await page.locator('.image-block img').evaluate(image=>image.naturalWidth),48)
     assert.match(await page.locator('.tiptap').innerText(),/返却時に数量を確認します。/)
   }
 
+  async function pick(){
+    const dialog=page.locator('.excel-picker')
+    await dialog.waitFor()
+    assert.equal(await dialog.locator('.sheet-list input').count(),2)
+    await dialog.locator('.sheet-all input').uncheck()
+    assert.ok(await dialog.locator('.primary').isDisabled())
+    await dialog.locator('.sheet-list input').first().check()
+    await dialog.locator('.primary').click()
+  }
   await choose({name,mimeType,buffer})
+  await page.locator('.excel-picker button').first().click()
+  await choose({name,mimeType,buffer})
+  await pick()
   await checkDocument()
   await saved()
   await page.reload()
   await checkDocument()
+  await page.locator('.tiptap a[href="#potion-heading-2"]').click({modifiers:['Control']})
+  await page.waitForFunction(()=>window.noteEditor.state.selection.$from.parent.textContent==='返却')
   await page.keyboard.press('Control+Shift+s')
   await page.waitForFunction(()=>document.querySelector('#notice-text').textContent.startsWith('書き出しました'))
   const folder=path.join(root,'exports')
@@ -81,7 +102,8 @@ try{
   assert.match(markdown,/^# 備品貸出の手順$/m)
   assert.match(markdown,/^## 貸出前の確認$/m)
   assert.match(markdown,/^#### 数量$/m)
-  assert.match(markdown,/^- 在庫を調べる$/m)
+  assert.match(markdown,/^- \[在庫を調べる\]\(https:\/\/example\.invalid\/stock\)$/m)
+  assert.ok(markdown.includes('[返却手順へ](#potion-heading-2)'))
   assert.match(markdown,/data:image\/png;base64,/)
   console.log('PASS: Excel file picker, headings, list, table, PNG, reload and Markdown export')
 
@@ -106,6 +128,7 @@ try{
       document.querySelector('.tiptap').dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}))
     }finally{DataTransferItem.prototype.getAsFileSystemHandle=original}
   },{name,data:buffer.toString('base64')})
+  await pick()
   await checkDocument()
   assert.equal(await page.locator('#auto-save').isChecked(),false)
   await page.locator('.tiptap p').filter({hasText:'返却時に数量を確認します。'}).click()

@@ -12,7 +12,7 @@ import {Autosave,saveTransport} from './autosave.js'
 import {initSidebar} from './sidebar.js'
 import {initShared,copyCode} from './shared.js'
 import {sharedKey,setSharedInfo,sharedPageControls,publishSnapshot} from './shared-page.js'
-import {showImport,filePayload,acceptFiles,saveExternal,confirmExternal,confirmSafeImport} from './transfer.js'
+import {chooseSheets,showImport,filePayload,acceptFiles,saveExternal,confirmExternal,confirmSafeImport} from './transfer.js'
 import {createTree} from './tree.js'
 import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 
@@ -689,7 +689,14 @@ async function openExternal(file,handle,previousId,received){
   try{
     notice('ファイルを開いています…')
     const request=file?{...await filePayload(file),previous:previousId}:previousId?{recent:previousId}:{queued:true}
-    result=received||await api('external-open',request)
+    result=received||await api('external-open',{...request,chooseSheets:true})
+    if(result.sheetNames){
+      const ticket=result.ticket
+      const sheets=await chooseSheets(result.filename,result.sheetNames)
+      if(!sheets){await api('external-remember',{ticket,cancel:true});notice('');return}
+      try{result=await api('external-open',{excelTicket:ticket,sheets})}
+      catch(error){await api('external-remember',{ticket,cancel:true}).catch(()=>{});throw error}
+    }
     if(result.code){
       notice('')
       await shared.join(result.code)
@@ -1108,7 +1115,7 @@ async function deletePage(node,automatic=false){
 async function start(){
   window.noteEditor.setEditable(false)
   let settingsError
-  const incoming=launchParams.get('open')==='1'?api('external-open',{queued:true}).catch(error=>({error})):null
+  const incoming=launchParams.get('open')==='1'?api('external-open',{queued:true,chooseSheets:true}).catch(error=>({error})):null
   const listing=api('list',{brief:true})
   try{preferences=await api('preferences')}catch(error){preferencesReady=false;settingsError=error}
   applyAppearance(preferences)

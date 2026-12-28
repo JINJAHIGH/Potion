@@ -16,6 +16,7 @@ from PIL import Image
 from .filesystem import inspect_path, ensure_directories, list_files, list_names, write_file, remove_file, read_file
 
 from . import protection
+from .blocks import validate_block, export_breadcrumbs
 
 MAX_DOCUMENT = 24 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
@@ -23,9 +24,13 @@ MAX_PIXELS = 16_000_000
 NODES = {"doc", "pageTitle", "paragraph", "text", "hardBreak", "heading", "blockquote",
          "bulletList", "orderedList", "listItem", "taskList", "taskItem", "codeBlock",
          "horizontalRule", "image", "details", "detailsSummary", "detailsContent",
-         "table", "tableRow", "tableHeader", "tableCell", "rawBlock", "columns", "column", "tableOfContents"}
+         "table", "tableRow", "tableHeader", "tableCell", "rawBlock", "columns", "column", "callout", "bookmark", "attachment", "pdf", "equation", "breadcrumb", "tableOfContents"}
 ATTRS = {
     "doc": {"icon", "wide", "small", "font"}, "heading": {"level"},
+    "callout": {"icon", "tone", "ink", "picture"}, "detailsSummary": {"level"},
+    "bookmark": {"url", "title", "description", "caption", "picture"},
+    "attachment": {"filename", "data", "caption"}, "pdf": {"filename", "data", "caption"},
+    "equation": {"formula", "mathml"},
     "orderedList": {"start", "type"}, "taskItem": {"checked"},
     "codeBlock": {"language", "lines", "wrap"}, "details": {"open"},
     "image": {"src", "alt", "title", "width", "height", "align", "reference"},
@@ -98,6 +103,11 @@ def validate(document, assets):
         attrs = node.get("attrs", {})
         if set(attrs) - ATTRS.get(node["type"], set()):
             raise ValueError("未知のブロック設定があります。元のファイルは変更しません。")
+        validate_block(node)
+        if 'picture' in attrs and attrs['picture'] != '':
+            if not isinstance(attrs['picture'], str) or len(attrs['picture']) > 800000:
+                raise ValueError('サムネイルが大きすぎます。')
+            image_info(attrs['picture'])
         for name, value in attrs.items():
             if name in {"open", "checked", "lines", "wrap", "wide", "small"} and not isinstance(value, bool):
                 raise ValueError("設定値が不正です。")
@@ -437,9 +447,10 @@ class Store:
             selected=choose_export(path.name)
             if not selected:return {'cancelled':True}
             path=Path(selected)
+        payload = export_breadcrumbs(payload)
         if format=='markdown':text=markdown(payload['document'],payload['assets'])
         elif format=='html':
-            text='<!doctype html><html lang="ja"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'"><title>'+escape(title_of(payload['document']))+'</title><style>body{max-width:900px;margin:3em auto;padding:0 2em;line-height:1.7;font-family:system-ui,sans-serif}img{max-width:100%;height:auto}pre{padding:1em;background:#f5f5f5}table{max-width:100%}</style><body>'+render_html(payload['document'],payload['assets'])+'</body></html>'
+            text='<!doctype html><html lang="ja"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; object-src data:; style-src \'unsafe-inline\'"><title>'+escape(title_of(payload['document']))+'</title><style>body{max-width:900px;margin:3em auto;padding:0 2em;line-height:1.7;font-family:system-ui,sans-serif}img{max-width:100%;height:auto}pre{padding:1em;background:#f5f5f5}table{max-width:100%}</style><body>'+render_html(payload['document'],payload['assets'])+'</body></html>'
         else:
             def text_of(node):
                 if node['type']=='text':return node.get('text','')

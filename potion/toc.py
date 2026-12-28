@@ -5,7 +5,7 @@ from html import escape
 def headings(document):
     result = []
     def visit(node):
-        if node['type'] == 'heading': result.append(node)
+        if node['type'] == 'heading' or (node['type'] == 'detailsSummary' and node.get('attrs', {}).get('level')): result.append(node)
         for child in node.get('content', []): visit(child)
     visit(document)
     return {id(node): (f'potion-heading-{index + 1}', node) for index, node in enumerate(result)}

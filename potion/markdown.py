@@ -80,7 +80,11 @@ def markdown(document, assets, *, anchors=True):
             fence = "`" * max(3, 1 + max((len(s) for s in re.findall(r"`+", code)), default=0))
             lang = re.sub(r"[^\w+-]", "", attrs.get("language") or "text")
             return fence + lang + "\n" + code + ("" if code.endswith("\n") else "\n") + fence
-        if kind in {"columns", "image"}:
+        if kind == "equation":
+            if '<' in attrs['formula'] or '\n\n' in attrs['formula']:
+                return render_html(node, assets, outline)
+            return "$$\n" + attrs["formula"] + "\n$$"
+        if kind in {"columns", "image", "callout", "bookmark", "breadcrumb", "attachment", "pdf"}:
             return render_html(node, assets, outline)
         if kind == "details":
             return render_html(node, assets, outline)

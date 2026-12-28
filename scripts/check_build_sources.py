@@ -14,7 +14,9 @@ REQUIRED = ('LICENSE', 'licenses/Python.txt', 'licenses/python-dependencies.txt'
             'scripts/build_webview.py', 'scripts/PotionWindow.cs', 'scripts/PotionFrame.cs', 'scripts/PotionOpen.cs',
             'assets/potion.ico', 'potion/web/THIRD_PARTY_LICENSES.txt',
             'potion.py', 'potion/native/shell.ps1', 'potion/native/PotionShell.cs', 'scripts/PotionLauncher.cs',
-            'editor/src/index.html', 'editor/vendor/vendor.js', 'editor/vendor/mermaid.js')
+            'editor/src/index.html', 'editor/vendor/vendor.js', 'editor/vendor/mermaid.js',
+            'editor/vendor/katex.js', 'editor/vendor/pdf.js', 'editor/vendor/pdf.worker.js',
+            'licenses/KaTeX.txt', 'licenses/PDFjs.txt')
 
 
 def verify_sources(root=ROOT):

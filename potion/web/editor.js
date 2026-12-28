@@ -1,3 +1,4 @@
+import {colors,blockExtensions,choices,insertBlock,refreshPaths} from './blocks.js'
 import {blockSelection} from './block-selection.js'
 import {setPageTitle} from './window-bar.js'
 import {openBlockMenu} from './block-menu.js'
@@ -17,7 +18,7 @@ import {v5 as Placeholder} from './vendor.js'
 import {v6 as TableKit} from './vendor.js'
 import {v7 as TaskList} from './vendor.js'
 import {v8 as TaskItem} from './vendor.js'
-import {v9 as Details,v10 as DetailsSummary,v11 as DetailsContent} from './vendor.js'
+import {v9 as Details,v11 as DetailsContent} from './vendor.js'
 import {v12 as Image} from './vendor.js'
 import {v13 as CodeBlockLowlight} from './vendor.js'
 import {v14 as PMDOMParser} from './vendor.js'
@@ -61,7 +62,7 @@ function place(panel, x, y, above = false) { panel.hidden = false; const r = pan
 function sendAction(action) { closeMenu(); window.dispatchEvent(new CustomEvent('potion-action', {detail: action})) }
 function dirtyState() { return JSON.stringify(editor.getJSON()) !== savedJSON }
 function updateStatus() {
-  requestAnimationFrame(()=>refreshOutline(editor))
+  requestAnimationFrame(()=>{refreshOutline(editor);refreshPaths(editor)})
   const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'
   $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/')
   setPageTitle(window.Note?.temporaryPage?.(activeTab)?'一時ページ — Potion':title+' — Potion')
@@ -283,6 +284,7 @@ const blockChoices = [
   ['image', '画像', 'PNG・JPEGを追加します。', '▧', 'image picture 画像'],
   ['code', 'コード', 'コードを読みやすく表示します。', '<>', 'code コード sql python vba'],
   ['divider', '区切り線', 'ブロックを視覚的に分けます。', '―', 'divider horizontal 区切り'],
+  ...choices,
   ...[2,3,4].map(count=>['columns'+count,count+'列','ブロックを横に並べます。','▦','columns カラム 列 '+count]),
 ]
 
@@ -304,12 +306,13 @@ function renderMenu(items, title, x, y, { compact = false, input = false } = {})
   if (input) { const search = menu.querySelector('input'); search.focus(); search.setSelectionRange(search.value.length, search.value.length) }
 }
 function highlightMenu() { $('menu').querySelectorAll('.menu-item').forEach((row, i) => { row.classList.toggle('active', i === menuIndex); row.setAttribute('aria-selected', String(i === menuIndex)); if (i === menuIndex) row.scrollIntoView({ block: 'nearest' }) }) }
-function showChoices(x, y, input = false) { const q = menuQuery.toLowerCase(); renderMenu(blockChoices.filter(c => (c[1] + c[4]).toLowerCase().includes(q)).map(c => ({ label: c[1], description: c[2], icon: c[3], run: () => chooseBlock(c[0]) })), '基本ブロック', x, y, { input }) }
+function showChoices(x, y, input = false) { const q = menuQuery.toLowerCase(); renderMenu(blockChoices.filter(c => (c[1] + c[4]).toLowerCase().includes(q)).map(c => ({ label: c[1], description: c[2], icon: c[3], symbol:choices.includes(c)?c[3]:null, run: () => chooseBlock(c[0]) })), '基本ブロック', x, y, { input }) }
 function chooseBlock(kind) {
   const range = slashRange && { ...slashRange }; closeMenu()
   let chain = editor.chain().focus()
   if (range) chain = chain.deleteRange(range)
   chain.run()
+  if(choices.some(c=>c[0]===kind)){insertBlock(editor,kind);return}
   if(kind.startsWith('columns')){if(!insertColumns(editor,Number(kind.slice(-1))))toast('列の外にある本文ブロックで選んでください');return}
   if (kind === 'image') { imagePosition=editor.state.selection.from;imageMenu();return }
   if (kind === 'text') editor.chain().focus().clearNodes().setParagraph().run()
@@ -347,7 +350,6 @@ function linkMenu() {
   menu.append(button('適用', 'リンクを適用', apply), button('リンクを解除', 'リンクを解除', () => { input.value = ''; apply() })); input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }; place(menu, rect.left, rect.bottom + 8); input.focus(); input.select()
 }
 
-const colors=[['既定色',null],['グレー','#787774'],['茶色','#9f6b53'],['オレンジ','#d9730d'],['黄色','#b58b00'],['緑','#0f7b6c'],['青','#0b6e99'],['紫','#7952dc'],['ピンク','#ad1a72'],['赤','#d44c47']]
 function textColorMenu(){
  const {from,to}=editor.state.selection,rect=$('bubble').getBoundingClientRect()
  renderMenu(colors.map(([label,color])=>({label,symbol:'font',color,run:()=>{closeMenu();const chain=editor.chain().focus().setTextSelection({from,to});(color?chain.setMark('textColor',{color}):chain.unsetMark('textColor')).run()}})),'文字色',rect.left,rect.bottom+6,{compact:true})
@@ -374,9 +376,10 @@ function updateOverlays() {
 }
 
 function hoveredBlock(target) {
-  let dom = target.closest('.toc-block,.code-block,.image-block,.tableWrapper,[data-type=details],summary,p,h1,h2,h3,h4,h5,h6,li,blockquote,hr,pre')
+  let dom = target.closest('.note-callout,.note-bookmark,.note-equation,.note-breadcrumb,.note-attachment,.note-pdf,.toc-block,.code-block,.image-block,.tableWrapper,[data-type=details],summary,p,h1,h2,h3,h4,h5,h6,li,blockquote,hr,pre')
   if (!dom || !editor.view.dom.contains(dom) || dom.classList.contains('page-title')) return null
-  if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
+  if(dom.closest('.note-callout')&&dom.matches('p,.note-callout'))dom=dom.closest('.note-callout')
+  else if (dom.closest('.toc-block')) dom=dom.closest('.toc-block')
   else if (dom.closest('.tableWrapper')) dom = dom.closest('.tableWrapper')
   else if (dom.closest('.code-block')) dom = dom.closest('.code-block')
   else if (dom.tagName === 'SUMMARY') dom = dom.closest('[data-type=details]')
@@ -625,7 +628,7 @@ function createEditor(content) {
     element: $('editor'), content,
     extensions: [TableOfContents,TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3, 4, 5, 6] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
-      TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Details.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), DetailsSummary, DetailsContent, NoteImage, NoteCode],
+      TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Details.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), ...blockExtensions, DetailsContent, NoteImage, NoteCode],
     editorProps: {
       handleDOMEvents:{copy:(view,event)=>copyEvent(view,event),cut:(view,event)=>copyEvent(view,event,true)},
       attributes: { 'aria-label': 'ページの本文', spellcheck: 'false' },

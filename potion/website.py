@@ -45,3 +45,38 @@ def fetch_document(url):
             return b''.join(chunks),'website.html' if 'html' in kind else 'website.txt'
         finally:connection.close()
     raise ValueError('移動が多すぎるため取得を中止しました。')
+
+def bookmark(url):
+    """指定されたページの見出しだけを取得。画像・スクリプトは読み込まない。"""
+    from html.parser import HTMLParser
+
+    class Metadata(HTMLParser):
+        in_title = False
+        title = ''
+        description = ''
+        og = ''
+
+        def handle_starttag(self, tag, attrs):
+            if tag == 'title':
+                self.in_title = True
+            if tag == 'meta':
+                fields = dict(attrs)
+                key = fields.get('property') or fields.get('name')
+                value = fields.get('content') or ''
+                if key == 'og:title':
+                    self.og = value
+                if key in ('og:description', 'description'):
+                    self.description = value
+
+        def handle_endtag(self, tag):
+            if tag == 'title':
+                self.in_title = False
+
+        def handle_data(self, data):
+            if self.in_title:
+                self.title += data[:300]
+
+    raw, _ = fetch_document(url)
+    parser = Metadata()
+    parser.feed(raw.decode('utf-8', 'replace'))
+    return {'title': (parser.og or parser.title).strip()[:300], 'description': parser.description.strip()[:800]}

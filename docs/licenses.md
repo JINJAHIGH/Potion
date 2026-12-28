@@ -2,6 +2,11 @@
 
 Potionのソースと自作アイコンはリポジトリのMIT Licenseで提供する。
 
+## 数式・PDFの同梱資材
+
+- KaTeX 0.19.4（MIT）のMathML出力を使います。通知は licenses/KaTeX.txt に同梱しています。
+- Mozilla PDF.js 6.5.438（Apache-2.0）の本体とワーカーをローカルで実行します。通知は licenses/PDFjs.txt と各配布ファイルの先頭にあります。
+
 ## 再利用した実装
 
 VBA2SRC（Copyright 2026 JINJAHIGH、MIT）の `549b63b9601cdf154666e7ac03c939147daa0a24` にあった `note_editor/src/`、ビルドスクリプトとパッケージ固定、および `vba2src_app/note_web.py` のMarkdown書出し関数を基にしている。元のMIT通知は `LICENSE` に維持する。Qtブリッジ、旧保存形式、SQL設定、版管理規則は持ち込んでいない。

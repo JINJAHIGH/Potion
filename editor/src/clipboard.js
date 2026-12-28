@@ -6,6 +6,12 @@ function html(node){
  if(node.type==='tableOfContents')return node._toc||'<ul></ul>'
  if(node.type==='heading')return `<h${a.level||1} id="${node._anchor||''}">${body}</h${a.level||1}>`
  if(node.type==='text'){let value=escape(node.text);for(const mark of node.marks||[]){const tag={bold:'strong',italic:'em',underline:'u',strike:'del',code:'code'}[mark.type];if(tag)value=`<${tag}>${value}</${tag}>`;else if(mark.type==='link'&&/^(https?:|mailto:)/i.test(mark.attrs?.href||''))value=`<a href="${escape(mark.attrs.href)}">${value}</a>`}return value}
+ if(node.type==='callout')return '<aside>'+escape(a.icon)+' '+body+'</aside>'
+ if(node.type==='equation')return '<div>$$'+escape(a.formula)+'$$</div>'
+ if(node.type==='bookmark')return '<a href="'+escape(a.url)+'">'+escape(a.title||a.url)+'</a>'
+ if(node.type==='attachment'||node.type==='pdf')return '<span>'+escape(a.filename)+'</span>'
+ if(node.type==='breadcrumb')return '<nav>'+escape(document.getElementById('crumb')?.textContent)+'</nav>'
+ if(node.type==='detailsSummary'&&a.level)return '<summary><strong>'+body+'</strong></summary>'
  if(node.type==='image')return a.reference?`<img src="${escape(a.reference)}" alt="${escape(a.alt)}" width="${Number(a.width)||600}" style="display:block;margin-left:${a.align==='left'?'0':'auto'};margin-right:${a.align==='right'?'0':'auto'}">`:`<span>[画像: ${escape(a.alt||'画像')}]</span>`
  if(node.type==='hardBreak')return '<br>'
  if(node.type==='horizontalRule')return '<hr>'
@@ -24,7 +30,7 @@ function markdown(node){
  if(node.type==='heading')return `<a id="${node._anchor||''}"></a>\n\n`+'#'.repeat(a.level||1)+' '+inline()
  if(node.type==='text'){let value=escape(node.text).replace(/([\\`*_\[\]~])/g,'\\$1');for(const mark of node.marks||[]){const wrap={bold:'**',italic:'*',strike:'~~'}[mark.type];if(wrap)value=wrap+value+wrap;else if(mark.type==='underline')value='<u>'+value+'</u>';else if(mark.type==='code'){const fence='`'.repeat(1+Math.max(0,...(node.text.match(/`+/g)||[]).map(s=>s.length)));value=fence+' '+node.text+' '+fence}else if(mark.type==='link')value='['+value+']('+String(mark.attrs.href).replace(/[()\s]/g,encodeURIComponent)+')'}return value}
  if(node.type==='image')return a.reference?html(node):'[画像: '+escape(a.alt||'画像')+']'
- if(['columns','table','details'].includes(node.type))return html(node)
+ if(['columns','table','details','bookmark','attachment','pdf','equation','callout','breadcrumb'].includes(node.type))return html(node)
  if(node.type==='pageTitle'||node.type==='heading')return '#'.repeat(node.type==='pageTitle'?1:a.level||1)+' '+inline()
  if(node.type==='paragraph'||node.type==='detailsSummary')return inline()
  if(node.type==='hardBreak')return String.fromCharCode(32,32,10)

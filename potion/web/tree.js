@@ -110,5 +110,15 @@ export function createTree({api,pages,current,title,openPage,publishPage,protect
   })
   function path(id){const result=[];let node=state.nodes.find(n=>n.id===id);while(node?.parent){node=state.nodes.find(n=>n.id===node.parent);if(node)result.unshift(node.name)}return result}
   function descendants(id){const result=[id];for(let i=0;i<result.length;i++)result.push(...children(result[i]).map(n=>n.id));return result}
-  return {refresh,render,path,descendants,rootFolder(){parent=null;return folder()},get busy(){return pending.length>0},settled:()=>tail.catch(()=>{}),hide:ids=>{for(const id of ids)removed.add(id);render()},show:ids=>{for(const id of ids)removed.delete(id);render()},pageParent:id=>state.nodes.find(n=>n.id===id)?.parent??null,get parent(){return parent},move,async place(id,target=parent){await refresh();if(target)await move(id,target,children(target).filter(item=>item.id!==id).length,false)}}
+  function reveal(id,index){
+    const ancestors=[]
+    let node=state.nodes.find(n=>n.id===id)
+    while(node?.parent){node=state.nodes.find(n=>n.id===node.parent);if(node)ancestors.unshift(node)}
+    if(!ancestors[index])return
+    for(const item of ancestors.slice(0,index+1))collapsed.delete(item.id)
+    parent=ancestors[index].id;savePreferences({collapsedFolders:[...collapsed]});render()
+    const row=[...nav.querySelectorAll('.folder-row')].find(b=>b.dataset.id===parent)
+    row?.focus();row?.scrollIntoView({block:'nearest'})
+  }
+  return {refresh,render,path,reveal,descendants,rootFolder(){parent=null;return folder()},get busy(){return pending.length>0},settled:()=>tail.catch(()=>{}),hide:ids=>{for(const id of ids)removed.add(id);render()},show:ids=>{for(const id of ids)removed.delete(id);render()},pageParent:id=>state.nodes.find(n=>n.id===id)?.parent??null,get parent(){return parent},move,async place(id,target=parent){await refresh();if(target)await move(id,target,children(target).filter(item=>item.id!==id).length,false)}}
 }

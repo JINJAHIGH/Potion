@@ -14,6 +14,13 @@ def render_html(node, assets, outline=None):
     kind, attrs = node['type'], node.get('attrs', {})
     children = node.get('content', [])
     body = ''.join(render_html(child, assets, outline) for child in children)
+    if kind == 'detailsSummary' and attrs.get('level'):
+        level = attrs['level']
+        anchor = outline.get(id(node), ('', None))[0]
+        return f'<summary><h{level} style="display:inline" id="{anchor}">{body}</h{level}></summary>'
+    if kind in {'callout', 'equation', 'bookmark', 'breadcrumb', 'attachment', 'pdf'}:
+        from .blocks import block_html
+        return block_html(kind, attrs, body)
     if kind == 'tableOfContents': return toc_html(outline)
     if kind == 'heading':
         anchor = outline.get(id(node), ('', None))[0]

@@ -1,3 +1,4 @@
+import {toneNames} from './blocks.js'
 import {icon} from './icons.js'
 import {v17 as closeHistory,v16 as TextSelection} from './vendor.js'
 
@@ -5,11 +6,12 @@ const types=[
   ['text','テキスト','font'],['h1','見出し1','heading'],['h2','見出し2','heading'],['h3','見出し3','heading'],
   ['quote','引用','quote'],['code','コード','code'],['bullet','箇条書きリスト','list'],
   ['number','番号付きリスト','ordered'],['task','ToDoリスト','checklist'],['toggle','トグルリスト','right'],
+  ['callout','コールアウト','bulb'],...[1,2,3].map(n=>['toggle'+n,'トグル見出し'+n,'right']),
 ]
 const listTypes={bullet:'bulletList',number:'orderedList',task:'taskList'}
-const names={paragraph:'text',blockquote:'quote',codeBlock:'code',details:'toggle',
+const names={callout:'callout',paragraph:'text',blockquote:'quote',codeBlock:'code',details:'toggle',
   bulletList:'bullet',orderedList:'number',taskList:'task'}
-const titles={image:'画像',table:'テーブル',tableOfContents:'目次',horizontalRule:'区切り線',rawBlock:'原文'}
+const titles={breadcrumb:'パンくずリスト',bookmark:'Webブックマーク',equation:'数式ブロック',attachment:'ファイル添付',pdf:'PDF埋め込み',image:'画像',table:'テーブル',tableOfContents:'目次',horizontalRule:'区切り線',rawBlock:'原文'}
 const paragraph=content=>({type:'paragraph',content})
 const listItem=node=>['listItem','taskItem'].includes(node.type.name)
 const backgrounds=['#efefee','#f5e6db','#fae4cc','#fff2a8','#dbeddb','#d3e5ff','#e8deee','#f5e0e9','#ffe2dd']
@@ -49,12 +51,12 @@ function asBlock(state,block){
 }
 function canConvert(node){
   const type=node.type.name
-  return type==='blockquote'?['paragraph','heading'].includes(node.firstChild.type.name):
+  return ['blockquote','callout'].includes(type)?['paragraph','heading'].includes(node.firstChild.type.name):
     listItem(node)||['paragraph','heading','codeBlock','details'].includes(type)
 }
 function convertedNodes(schema,node,kind){
   const type=node.type.name
-  let [first,...rest]=listItem(node)||type==='blockquote'||type==='details'?node.toJSON().content:[node.toJSON()]
+  let [first,...rest]=listItem(node)||type==='callout'||type==='blockquote'||type==='details'?node.toJSON().content:[node.toJSON()]
   if(type==='details'){
     rest=rest[0]?.content||[]
     if(rest.length===1&&rest[0].type==='paragraph'&&!rest[0].content)rest=[]
@@ -64,14 +66,14 @@ function convertedNodes(schema,node,kind){
     ...(i?[{type:'hardBreak'}]:[]),...(text?[{type:'text',text}]:[])])
   let result=[paragraph(inline),...rest]
   if(kind.startsWith('h'))result[0]={type:'heading',attrs:{level:Number(kind[1])},content:inline}
-  if(kind==='quote')result=[{type:'blockquote',content:result}]
+  if(kind==='quote'||kind==='callout')result=[{type:kind==='quote'?'blockquote':'callout',content:result}]
   if(kind==='code'){
     const text=inline.map(n=>n.type==='hardBreak'?'\n':n.text).join('')
     result[0]={type:'codeBlock',attrs:{language:'text'},content:text?[{type:'text',text}]:[]}
   }
   if(listTypes[kind])result=[{type:listTypes[kind],content:[{type:kind==='task'?'taskItem':'listItem',content:result}]}]
-  if(kind==='toggle')result=[{type:'details',attrs:{open:true},content:[
-    {type:'detailsSummary',content:inline},{type:'detailsContent',content:rest.length?rest:[paragraph([])]}]}]
+  if(kind.startsWith('toggle'))result=[{type:'details',attrs:{open:true},content:[
+    {type:'detailsSummary',attrs:{level:Number(kind.slice(6))||null},content:inline},{type:'detailsContent',content:rest.length?rest:[paragraph([])]}]}]
   return result.map(value=>schema.nodeFromJSON(value))
 }
 // 異なる種類が混じっても、連続する項目は一つのリストにまとめる。
@@ -86,7 +88,7 @@ function convertSelection(schema,rows,kind){
     if(!canConvert(node)){flush();blocks.push(node);continue}
     if(list){
       items.push(original?.type===list?node:convertedNodes(schema,node,kind)[0].firstChild)
-    }else if(!original&&(node.type.name==='heading'?'h'+node.attrs.level:names[node.type.name])===kind){
+    }else if(!original&&(node.type.name==='details'&&node.firstChild.attrs.level?'toggle'+node.firstChild.attrs.level:node.type.name==='heading'?'h'+node.attrs.level:names[node.type.name])===kind){
       blocks.push(node)
     }else blocks.push(...convertedNodes(schema,node,kind))
   }
@@ -109,7 +111,7 @@ function colorBlock(state,{node,pos},mark,color){
 
 function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
   const {node,pos}=block, name=node.type.name, $pos=editor.state.doc.resolve(pos)
-  const current=name==='heading'?'h'+node.attrs.level:names[listItem(node)?$pos.parent.type.name:name]
+  const current=name==='details'&&node.firstChild.attrs.level?'toggle'+node.firstChild.attrs.level:name==='heading'?'h'+node.attrs.level:names[listItem(node)?$pos.parent.type.name:name]
   const title=batch?batch.count+'ブロックを選択中':types.find(([id])=>id===current)?.[1]||titles[name]||'ブロック'
   const pinned=name==='tableOfContents'
   function apply(make){
@@ -136,7 +138,7 @@ function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
     // 同じリスト内の一部を同じ形式にし直しても、前後の番号を分断しない。
     const sameList=batch?.rows[0].list&&batch.rows.every(row=>row.list===batch.rows[0].list)
     const active=batch?(sameList?names[batch.rows[0].list.type.name]:null):current
-    const choices=types.map(([kind,label,symbol],i)=>({label,symbol,group:i<6?'基本ブロック':'リスト形式',
+    const choices=types.map(([kind,label,symbol],i)=>({label,symbol,group:i<6?'基本ブロック':i<10?'リスト形式':'強調と見出し',
       checked:kind===active,run:()=>{
         if(kind===active)return close()
         if(batch)return runBatch(()=>batch.replace(convertSelection(editor.schema,batch.rows,kind)))
@@ -145,11 +147,13 @@ function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
     const description=batch&&eligible<batch.count?eligible+'件を変換し、ほかはそのまま残します':''
     actions.push({label:'ブロックタイプの変換',symbol:'layout',choices,description})
   }
-  if(batch||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
+  if(batch||name==='callout'||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
     const choices=['textColor','highlight'].flatMap((mark,i)=>colors.map(([label,hex],index)=>{
       const color=i?backgrounds[index-1]:hex
       return {label:i?(index?label+'の背景':'背景なし'):label,symbol:'font',color,background:i,
-        group:i?'背景色':'文字色',run:()=>batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))}
+        group:i?'背景色':'文字色',
+        checked:!batch&&name==='callout'&&node.attrs[i?'tone':'ink']===toneNames[index],
+        run:()=>!batch&&name==='callout'?apply(state=>state.tr.setNodeMarkup(pos,undefined,{...node.attrs,tone:'default',ink:'default',[i?'tone':'ink']:toneNames[index]})):batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))}
     }))
     actions.push({label:'カラー',symbol:'highlight',choices})
   }

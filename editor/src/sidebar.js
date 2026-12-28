@@ -181,6 +181,7 @@ export function initSidebar(preferences, save) {
   setWidth(width||236)
   render()
   return {
+    show(){change(true)},
     closeDrawer(){if(drawer)change(false)},
     apply(value){pinned=value.sidebarPinned;preview=false;setWidth(value.sidebarWidth||236);render()}
   }

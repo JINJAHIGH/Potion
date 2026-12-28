@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
         name = "index.html" if self.path == "/" or self.path.startswith("/?") else self.path.removeprefix("/")
         # 静的資材だけの明示的な許可リスト。文書ディレクトリは配信しない。
         if name not in {
-            "index.html", "app.js", "editor.js", "editor.css", "vendor.js", "mermaid.js",
+            "index.html", "app.js", "editor.js", "editor.css", "blocks.js", "blocks.css", "katex.js", "pdf.js", "pdf.worker.js", "vendor.js", "mermaid.js",
             "diagram-editor.js", "diagram-window.js", "diagram-window.css", "diagram-selection.css",
             "diagram-catalog.js", "diagram-data.js", "diagram-data.css", "diagram-fields.js",
             "diagram-export.js", "diagrams.js", "tab-windows.js", "tab-strip.js", "window-bar.js",
@@ -456,7 +456,12 @@ class Handler(BaseHTTPRequestHandler):
             if 'document' in body:
                 validate_page(body['document'], body['assets'])
                 return store.export_payload(body, body['format'], choose=True)
-            return store.export(body["id"],body.get('format','markdown'),choose=True)
+            payload = store.read(body['id'])
+            return store.export_payload({**payload, 'folders': body.get('folders', [])},
+                                        body.get('format', 'markdown'), choose=True)
+        if self.path == "/api/bookmark":
+            from .website import bookmark
+            return bookmark(body.get('url'))
         if self.path == "/api/image":
             data, size = image_info(body["uri"])
             return {"key": "potion-asset:" + fingerprint(data), "uri": body["uri"], "width": size[0]}

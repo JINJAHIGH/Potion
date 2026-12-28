@@ -1,0 +1,82 @@
+.tiptap .note-callout{position:relative;display:flex;align-items:flex-start;gap:12px;margin:8px 0;padding:13px 16px;border-radius:7px;background:color-mix(in srgb,var(--tone,#909090) 12%,var(--bg))}
+.note-callout[data-tone=blue]{--tone:#2099de}
+.note-callout[data-tone=green]{--tone:#419562}
+.note-callout[data-tone=yellow]{--tone:#f4b000}
+.note-callout[data-tone=red]{--tone:#e1524b}
+.note-callout[data-tone=purple]{--tone:#9062cd}
+.callout-body{flex:1;min-width:0}
+.callout-emoji{font-size:21px;padding:0 2px;line-height:32px}
+.callout-tone{position:absolute;top:4px;right:6px;opacity:0;font-size:12px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:3px}
+.note-callout:is(:hover,:focus-within) .callout-tone{opacity:1}
+.tiptap summary[data-level]{font-weight:650;line-height:1.3}
+.tiptap summary[data-level="1"]{font-size:30px}
+.tiptap summary[data-level="2"]{font-size:24px}
+.tiptap summary[data-level="3"]{font-size:20px}
+.tiptap [data-type=details]:has(summary[data-level]){margin-top:18px}
+.tiptap [data-type=details]:has(summary[data-level])>button{height:37px}
+.tiptap [data-type=details]:has(summary[data-level="1"])>button{height:45px}
+.tiptap .note-breadcrumb{display:flex;align-items:center;flex-wrap:wrap;color:var(--muted);gap:6px;font-size:14px;margin:8px 0}
+.note-breadcrumb button{padding:3px 5px;color:var(--fg)}
+.path-separator{opacity:.55}
+.block-dialog{width:min(450px,92vw);border:1px solid var(--line);border-radius:12px;color:var(--fg);background:var(--panel);padding:22px;box-shadow:var(--shadow)}
+.block-dialog::backdrop{background:#1113}
+.block-form,.block-form label{display:grid;gap:12px;min-width:0}
+.block-form label{gap:5px;font-size:13px;color:var(--muted)}
+.block-form :is(input,textarea){font:inherit;font-size:14px;line-height:1.5;color:var(--fg);background:var(--bg);border-radius:6px;border:1px solid var(--line);padding:8px 10px;width:100%;min-width:0}
+.block-form textarea{resize:vertical;min-height:76px;font:14px/1.5 Consolas,monospace}
+.block-form textarea:focus-visible{outline:2px solid var(--blue)}
+.block-form .fetch-title{font-size:13px;justify-self:start;color:var(--blue)}
+.block-feedback{font-size:13px;overflow-wrap:anywhere}
+.block-buttons,.pdf-tools{display:flex;align-items:center;gap:8px;justify-content:flex-end;font-size:14px}
+.block-buttons button{padding:7px 14px}
+.block-buttons .primary{color:white;background:#256aba}
+.math-preview,.formula{display:block;text-align:center;overflow:auto;padding:16px;font-size:1.24em;width:100%}
+.math-preview{background:var(--hover);border-radius:6px;min-height:60px}
+.block-row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;border-radius:6px}
+.note-bookmark .block-row,.note-pdf .block-row{border:1px solid var(--line)}
+.block-row>svg,.note-card-label svg,.block-action svg{height:15px;width:15px;flex:none}
+.block-row>svg{margin:0 6px;color:var(--muted)}
+.tiptap .bookmark-link{display:block;text-decoration:none;flex:1;min-width:0;padding:6px}
+.note-card-label{display:grid;flex:1;min-width:0;gap:4px;font-size:14px}
+.note-card-label strong{font-weight:550}
+.note-card-label small,.block-caption,.note-card-label span{font-size:13px;color:var(--muted)}
+.note-card-label small,.note-card-label strong,.note-card-label span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note-card-label small svg{height:12px;margin-right:6px;vertical-align:-1px}
+.block-caption{padding:4px 10px}
+.block-action{display:grid;place-items:center;width:30px;height:30px;color:var(--muted)}
+.pdf-tools{justify-content:center;padding:4px;font-size:13px;font-variant-numeric:tabular-nums}
+.pdf-viewport{max-height:60vh;overflow:auto;border-radius:5px;background:var(--code)}
+.pdf-viewport canvas{display:block;margin:auto}
+@media(hover:hover) and (pointer:fine){
+  .block-row:hover{background:var(--hover)}
+  .block-action:hover{color:var(--fg)}
+}
+@keyframes potion-block-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){
+  body:not(.no-motion) :is(.block-dialog[open],.pdf-viewport canvas,[data-type=details].is-open [data-type=detailsContent]:not([hidden])){animation:potion-block-in 160ms cubic-bezier(.23,1,.32,1)}
+  body:not(.no-motion) :is(.block-row,.callout-tone,.block-action,.callout-emoji,.formula,.note-breadcrumb button){transition:opacity 160ms,background-color 160ms,transform 160ms cubic-bezier(.23,1,.32,1)}
+  body:not(.no-motion) :is(.block-action,.callout-emoji,.note-breadcrumb button):active{transform:scale(.97)}
+}
+.note-callout[data-tone=default]{background:transparent;border:1px solid var(--line)}
+.note-callout[data-tone=brown]{--tone:#9f6b53}
+.note-callout[data-tone=orange]{--tone:#d9730d}
+.note-callout[data-tone=pink]{--tone:#ad1a72}
+.tiptap[contenteditable=false] .callout-tone{display:none}
+.callout-style strong{font-size:13px;font-weight:550}
+.tone-row{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;margin:8px 0 20px}
+.tone-row button{padding:0;aspect-ratio:1;color:var(--chip,var(--fg));background:var(--bg);border:1px solid var(--line);font-weight:600}
+.tone-row button:empty{background:color-mix(in srgb,var(--chip,transparent) 22%,var(--bg))}
+.tone-row button:empty:first-child{background:linear-gradient(135deg,transparent 47%,#d44c47 49% 51%,transparent 53%)}
+.tone-row button[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:1px}
+.tone-row button:hover{border-color:var(--fg)}
+@media(max-width:440px){.tone-row{grid-template-columns:repeat(5,1fr)}}
+@media(prefers-reduced-motion:no-preference){body:not(.no-motion) #shared-menu:not([hidden]){animation:potion-block-in 160ms cubic-bezier(.23,1,.32,1)}}
+.tiptap .note-callout[data-tone=default]{background:transparent}
+.callout-emoji img{display:block;width:24px;height:24px;object-fit:contain}
+.callout-emoji.removed{position:absolute;opacity:0;right:40px;top:4px}
+.note-callout:is(:hover,:focus-within) .callout-emoji.removed{opacity:1}
+.callout-style .custom-icon{display:grid;gap:6px;font-size:13px;margin:12px 0}
+.tiptap .bookmark-link:has(img){display:flex;align-items:center;gap:10px}
+.tiptap .bookmark-cover{width:26%;height:80px;object-fit:contain;border-radius:4px}
+.block-form .remove-cover{display:flex;align-items:center}
+.block-form .remove-cover input{width:auto}

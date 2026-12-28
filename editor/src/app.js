@@ -253,7 +253,14 @@ function renderRecent(){
     list.append(button)
   }
 }
-Note.folderPath=()=>tabs.get(current)?.shared?[tabs.get(current).shared.name]:tree?.path(current)||[]
+Note.revealFolder=index=>{
+  sidebar.show()
+  const state=tabs.get(current)?.shared
+  if(state)return shared.pathFor(state,index)
+  if(preferences.pagesCollapsed)byId('pages-label').click()
+  tree?.reveal(current,index)
+}
+Note.folderPath=()=>tabs.get(current)?.shared?(shared?.pathFor(tabs.get(current).shared)||[tabs.get(current).shared.name]):tree?.path(current)||[]
 Note.blockTargets=()=>Note.temporaryPage()?[]:pages.filter(page=>{
   const tab=tabs.get(page.id)
   return page.id!==current&&!page.invalid&&!page.protected&&!tab?.protected&&!tab?.external&&
@@ -583,6 +590,7 @@ addEventListener('potion-change',()=>{
   if(pinned)pinned.title=pinned.querySelector('span').textContent=titleFor(current)
 })
 document.addEventListener('compositionend',()=>{const tab=tabs.get(current);if(tab)autosave.schedule(tab)})
+Note.bookmark=url=>api('bookmark',{url})
 Note.importImage=async uri=>{importBusy++;try{return await api('image',{uri})}finally{importBusy--}}
 Note.referenceImage=async()=>{importBusy++;try{return await api('image-reference')}finally{importBusy--}}
 Note.getRecentEmoji=()=>preferences.recentEmoji
@@ -598,8 +606,9 @@ async function exportPage(format='markdown') {
     window.print();return
   }
   // 書き出す操作で外部文書を上書きしない。
+  const folders=Note.folderPath()
   if(!tab.external)await autosave.flush(tab)
-  const result=await api('export',tab.external||tab.shared?{format,...Note.snapshotFor(id)}:{id,format})
+  const result=await api('export',tab.external||tab.shared?{format,...Note.snapshotFor(id),folders}:{id,format,folders})
   if(result.cancelled)return;showExport(result)
   if(['file','folder'].includes(preferences.openExport))await api('open-export',{exportId:result.exportId,target:preferences.openExport})
 }

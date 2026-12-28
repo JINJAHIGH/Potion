@@ -2,13 +2,13 @@ import {v0 as Node,Plugin} from './vendor.js'
 
 export function outline(editor){
   const result=[]
-  editor.state.doc.descendants((node,pos)=>{if(node.type.name==='heading')result.push({pos,level:node.attrs.level,text:node.textContent||'無題の見出し',id:`potion-heading-${result.length+1}`})})
+  editor.state.doc.descendants((node,pos)=>{if(node.type.name==='heading'||(node.type.name==='detailsSummary'&&node.attrs.level))result.push({pos,level:node.attrs.level,text:node.textContent||'無題の見出し',id:`potion-heading-${result.length+1}`})})
   return result
 }
 let highlight
 function jump(editor,item){
   const heading=editor.view.nodeDOM(item.pos)
-  if(!heading?.matches('h1,h2,h3,h4,h5,h6'))return
+  if(!heading?.matches('h1,h2,h3,h4,h5,h6,summary[data-level]'))return
   for(let parent=heading.parentElement;parent;parent=parent.parentElement){
     if(parent.matches('[data-type=details]:not(.is-open)'))parent.querySelector(':scope > button')?.click()
   }

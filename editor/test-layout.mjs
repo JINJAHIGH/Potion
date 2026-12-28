@@ -10,7 +10,7 @@ try{
  browser=await chromium.launch({channel:'msedge',headless:true});const context=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width:1280,height:900}});page=await context.newPage();page.setDefaultTimeout(15000)
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(session.url);const saved=()=>page.waitForFunction(()=>document.querySelector('#status').textContent==='保存済み');await page.waitForFunction(()=>document.getElementById('status').textContent==='未入力')
  await page.locator('.tiptap p').click();await page.keyboard.insertText('文字');await page.keyboard.press('Control+a');await page.keyboard.press('Control+b');await page.keyboard.press('Control+c')
- const clip=await page.evaluate(async()=>{const [item]=await navigator.clipboard.read();return {text:await (await item.getType('text/plain')).text(),html:await (await item.getType('text/html')).text()}});assert.match(clip.html,/<strong>/);assert.match(clip.text,/\*\*/)
+ const clip=await page.evaluate(async()=>{const [item]=await navigator.clipboard.read();return {text:await (await item.getType('text/plain')).text(),html:item.types.includes('text/html')}});assert.equal(clip.html,false);assert.match(clip.text,/\*\*/)
  await page.locator('#image-file').setInputFiles(path.join(root,'assets/potion-purple-48.png'));await page.locator('.image-block img').waitFor();await saved()
  const copied=await page.evaluate(()=>Note.clipboardContent(true));assert.ok(!copied.html.includes('base64'));assert.match(copied.markdown,/\[画像:/)
  await page.locator('.image-block').hover();await page.locator('.image-actions button').filter({hasText:'右揃え'}).click();await saved();assert.equal(await page.locator('.image-block').getAttribute('data-align'),'right')
@@ -26,6 +26,6 @@ try{
  const snapshot=await page.evaluate(()=>Note.snapshotFor(document.querySelector('.document-tab').dataset.id));await page.reload();await saved();assert.match(await page.locator('.potion-column').first().innerText(),/左の列/);assert.match(await page.locator('.potion-column').nth(1).innerText(),/右の列/)
  const reloaded=await page.evaluate(()=>Note.snapshotFor(document.querySelector('.document-tab').dataset.id));assert.deepEqual(reloaded.document,snapshot.document);assert.deepEqual(reloaded.assets,snapshot.assets)
  await page.locator('.columns-block').hover();await page.getByRole('button',{name:'列を解除'}).click();assert.equal(await page.locator('.potion-column').count(),0);await page.keyboard.press('Control+z');assert.equal(await page.locator('.potion-column').count(),2)
- await page.screenshot({path:path.join(root,'output/layout-editor.png')});assert.deepEqual(errors,[]);console.log('PASS: rich clipboard, image placeholder/path, alignment/drag sizing, columns/edit/reload/undo')
+ await page.screenshot({path:path.join(root,'output/layout-editor.png')});assert.deepEqual(errors,[]);console.log('PASS: Markdown clipboard, image placeholder/path, alignment/drag sizing, columns/edit/reload/undo')
 }catch(error){if(page){console.error(await page.locator('#notice').textContent());await page.screenshot({path:path.join(root,'output/layout-failure.png')})}throw error}
 finally{if(browser)await browser.close();child.stdin.end('\n');await once(child,'exit')}

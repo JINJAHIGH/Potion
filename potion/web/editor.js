@@ -1,3 +1,4 @@
+import {showPageMenu} from './page-menu.js'
 import {Toggle,colors,blockExtensions,choices,insertBlock,refreshPaths} from './blocks.js'
 import {blockSelection} from './block-selection.js'
 import {setPageTitle} from './window-bar.js'
@@ -7,7 +8,7 @@ import {editDiagram} from './diagram-editor.js'
 import {TableOfContents,refreshOutline,outline,jump} from './toc.js'
 import {fonts} from './settings.js'
 import {Mark,markdownSyntax} from './vendor.js'
-import {clipboardContent,copyContent,copyEvent} from './clipboard.js'
+import {clipboardContent,copyContent,copyEvent,pasteText} from './clipboard.js'
 import {Column,Columns,insertColumns} from './columns.js'
 import {icon as faIcon} from './icons.js'
 import {v1 as MarkdownIt} from './vendor.js'
@@ -289,7 +290,7 @@ const blockChoices = [
 ]
 
 const blocks=blockSelection({getEditor:()=>editor,getAssets:()=>assets,closeMenu,notify:toast,showHandle})
-let blockPanel
+let blockPanel,menuScroll
 function closeMenu() {
   blockPanel?.cleanup();blockPanel=null
   $('menu').hidden = true; menuMode = ''; menuItems = []; slashRange = null
@@ -357,6 +358,18 @@ function textColorMenu(){
 function format(kind) { if(kind==='color'){textColorMenu();return}if(kind==='highlight'){editor.chain().focus().toggleMark('highlight').run();return} if (kind === 'link') { linkMenu(); return } if (kind === 'type') { const rect = $('bubble').getBoundingClientRect(); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.bottom + 6, true); return } const commands = { bold: 'toggleBold', italic: 'toggleItalic', underline: 'toggleUnderline', strike: 'toggleStrike', code: 'toggleCode' }; editor.chain().focus()[commands[kind]]().run() }
 document.querySelectorAll('[data-format]').forEach(item => { item.onmousedown = e => e.preventDefault(); item.onclick = () => format(item.dataset.format) })
 
+function selectionKind(selection){
+  const pos=selection.$from
+  for(let d=pos.depth;d>0;d--){
+    const node=pos.node(d),name=node.type.name
+    if(name==='heading')return '見出し'+node.attrs.level
+    if(name==='detailsSummary')return node.attrs.level?'トグル見出し'+node.attrs.level:'トグルリスト'
+    const label={orderedList:'番号付きリスト',bulletList:'箇条書きリスト',taskList:'ToDoリスト',
+      callout:'コールアウト',blockquote:'引用',table:'テーブル'}[name]
+    if(label)return label
+  }
+  return 'テキスト'
+}
 function updateOverlays() {
   if (!editor || loading) return
   const { selection } = editor.state
@@ -365,7 +378,10 @@ function updateOverlays() {
   if (menuMode === 'context'||blockPanel||blocks.active()) return
   if (!selection.empty && !(selection instanceof NodeSelection) && !editor.isActive('codeBlock') && !editor.isActive('rawBlock') && selection.$from.parent.type.name !== 'pageTitle' && !editor.view.composing) {
     const a = editor.view.coordsAtPos(selection.from), b = editor.view.coordsAtPos(selection.to)
-    place(bubble, b.right + 14, b.bottom + 8)
+    const type=bubble.querySelector('[data-format=type]'),label=selectionKind(selection)
+    type.replaceChildren(document.createTextNode(label),faIcon('down'))
+    type.setAttribute('aria-label','ブロックの種類　'+label)
+    place(bubble, Math.min(a.left,b.left), a.top>110?a.top:b.bottom+8, a.top>110)
     document.querySelectorAll('[data-format]').forEach(item => item.setAttribute('aria-pressed', String(editor.isActive(item.dataset.format))))
   }
   if (editor.isActive('table') && menuMode === '') {
@@ -420,7 +436,8 @@ function blockMenu(point,extra=[]) {
   $('bubble').hidden=true;$('table-tools').hidden=true;$('handles').hidden=true
   const batch=blocks.group(block.pos)
   if(!batch)blocks.reset()
-  blockPanel=openBlockMenu(editor,block,{point,batch,menu:$('menu'),colors,extra,close:closeMenu,
+  menuScroll=$('scroll').scrollTop
+  blockPanel=openBlockMenu(editor,block,{point,batch,copyOne:blocks.copyOne,menu:$('menu'),colors,extra,close:closeMenu,
     notify:toast,add:()=>$('add-block').click()})
 }
 $('drag-block').onclick=()=>blockMenu()
@@ -508,54 +525,11 @@ function imageMenu(){
 }
 $('image-file').onchange = event => { importFiles([...event.target.files], imagePosition ?? editor.state.selection.from); event.target.value = ''; imagePosition = null }
 
-function pageMenu(section='page') {
-  closeMenu(); menuMode='page';const r=$('page-menu').getBoundingClientRect(),attrs=editor.state.doc.attrs
-  const run=action=>()=>{closeMenu();sendAction(action)}
-  const back={symbol:'back',label:'戻る',run:()=>pageMenu()}
-  let items,title='ページ'
-  if(section==='appearance'){
-    title='外観とレイアウト';items=[back,{symbol:'layout',label:'左右の余白を縮小',shortcut:attrs.wide?'オン':'オフ',run:()=>{setDocAttr('wide',!attrs.wide);pageMenu(section)}},{symbol:'font',label:'文字を小さく',shortcut:attrs.small?'オン':'オフ',run:()=>{setDocAttr('small',!attrs.small);pageMenu(section)}}]
-  }else if(section==='export'){
-    title='書き出す';items=[back,...[['markdown','Markdown'],['html','HTML'],['text','テキストファイル'],['pdf','PDF']].map(([format,label])=>({symbol:'file',label,run:run({type:section,format})}))]
-  }else items=[
-    {symbol:'copy',label:'ページのコンテンツをコピー',run:run('copy')},
-    {symbol:'copy',label:Note.sharedPage?.()?'個人ページにコピー':'複製',run:run('duplicate')},
-    {symbol:'layout',label:'外観とレイアウト',shortcut:'›',run:()=>pageMenu('appearance')},
-    {symbol:'import',label:'開く',shortcut:'Ctrl+O',run:run('open')},
-    {symbol:'export',label:'書き出す',shortcut:'›',run:()=>pageMenu('export')},
-    {symbol:'file',label:'パスワード保護',run:run('password')},
-    {symbol:'file',label:'印刷',run:run('print')},
-    {symbol:'save',label:'保存',shortcut:'Ctrl+S',run:run('save')},
-    {symbol:'redo',label:'保存してPotionを再起動',run:run('restart')},
-    {symbol:'exit',label:'保存してPotionを終了',run:run('exit')},
-    {symbol:'exit',label:'強制実行…',run:run('force')},
-  ]
-  if(section==='page'){
-    if(Note.temporaryPage?.()){
-      title='一時ページ · 閉じると破棄'
-      items=items.filter(item=>!['複製','パスワード保護','保存','書き出す'].includes(item.label))
-      for(const item of items)item.label=item.label.replace('保存してPotionを','Potionを')
-    }else if(Note.externalFile?.()||Note.sharedPage?.())items=items.filter(item=>item.label!=='パスワード保護')
-    else {
-      items.splice(2,0,{id:'shared-publish',symbol:'link',label:'共有ページにコピー',run:run('publish')})
-      if(Note.canSaveTemplate?.())items.splice(3,0,{id:'template-save',symbol:'layout',label:'テンプレートとして保存',run:run('template-save')})
-    }
-    if(!editor.isEditable)items=items.filter(item=>!['外観とレイアウト','保存'].includes(item.label))
-  }
-  renderMenu(items,title,r.right-290,r.bottom+6,{compact:true})
-  items.forEach((item,i)=>{if(item.id)$('menu').querySelectorAll('.menu-item')[i].id=item.id})
-  if(section==='appearance'){
-    const options=el('div','font-options')
-    for(const [id,label] of [['sans','標準'],['serif','明朝'],['mono','等幅']]){
-      const item=button('',label,()=>{setDocAttr('font',id);pageMenu(section)})
-      item.style.fontFamily=id==='sans'?'var(--text-font)':fonts[id]
-      item.append(el('span','','Ag'),el('small','',label))
-      item.setAttribute('aria-pressed',String(attrs.font===id));options.append(item)
-    }
-    $('menu').prepend(options)
-  }
-  if(section==='page'){const info=window.Note.pageMetadata?.()||{},footer=el('div','page-metadata');footer.textContent=info.updatedAt?'最終更新 · '+(info.updatedBy||'この端末')+'\n'+new Date(info.updatedAt).toLocaleString():'更新情報は次の保存時に記録されます';$('menu').append(footer)}
-  place($('menu'),r.right-290,r.bottom+6)
+function pageMenu(){
+  closeMenu()
+  menuMode='page'
+  $('bubble').hidden=true
+  blockPanel=showPageMenu($('menu'),editor,closeMenu,sendAction,setDocAttr)
 }
 $('page-menu').onclick = () => pageMenu(); $('open').onclick = () => sendAction('open'); $('save').onclick = () => sendAction('save')
 function iconMenu() { closeMenu();showEmojiPicker($('emoji').hidden?$('add-icon'):$('emoji'),window.Note.getRecentEmoji?.()||[],icon=>{setDocAttr('icon',icon);if(icon)window.Note.rememberEmoji?.(icon)}) }
@@ -563,12 +537,12 @@ $('add-icon').onclick = iconMenu; $('emoji').onclick = iconMenu
 for (const [label, command] of [['行＋', 'addRowAfter'], ['列＋', 'addColumnAfter'], ['行−', 'deleteRow'], ['列−', 'deleteColumn'], ['見出し', 'toggleHeaderRow'], ['表を削除', 'deleteTable']]) { const item = button(label, label, () => editor.chain().focus()[command]().run()); item.onmousedown = e => e.preventDefault(); $('table-tools').append(item) }
 $('end-space').onclick = () => { if (editor.state.doc.lastChild.type.name !== 'paragraph') editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph' }); editor.commands.focus('end') }
 let pointer=null
-$('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if (menuMode === 'slash'||blockPanel) closeMenu(); updateOverlays();requestAnimationFrame(()=>{if(pointer){const target=document.elementFromPoint(pointer.x,pointer.y);if(target&&!target.closest('.popover'))showHandle(target,pointer.x,pointer.y)}}) })
+$('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if(menuMode==='slash'||menuMode==='block'&&menuScroll!==$('scroll').scrollTop)closeMenu(); updateOverlays();requestAnimationFrame(()=>{if(pointer){const target=document.elementFromPoint(pointer.x,pointer.y);if(target&&!target.closest('.popover'))showHandle(target,pointer.x,pointer.y)}}) })
 document.addEventListener('mousemove', event => { pointer={x:event.clientX,y:event.clientY};if (event.buttons === 0 && event.target instanceof Element && !event.target.closest('.popover')) showHandle(event.target, event.clientX, event.clientY) })
 document.addEventListener('mouseleave', () => { if (!dragBlock && !menuMode) $('handles').hidden = true })
 
 function contextMenu(event) {
-  if(event.target.closest('.block-panel input'))return
+  if(event.target.closest('.block-panel input,.page-panel input'))return
   event.preventDefault()
   if(event.target.closest('.block-panel'))return
   if(event.target.closest('#drag-block')){blockMenu();return}
@@ -593,13 +567,13 @@ function contextMenu(event) {
       let text
       if(action==='paste') text=await navigator.clipboard.readText()
       else if(input)await navigator.clipboard.writeText(selected)
-      else await copyContent(editor)
+      else await copyContent(editor,'markdown',false,assets)
       if(session!==generation || editor.state.doc!==documentBefore || (input && input.value.slice(start,end)!==selected)) return
       if(action==='cut' || action==='paste') {
         restore()
         if(input){input.setRangeText(action==='cut'?'':text,start,end,'end');input.dispatchEvent(new Event('input',{bubbles:true}))}
         else if(action==='cut') editor.commands.deleteSelection()
-        else if(text) editor.commands.insertContent({type:'text',text})
+        else if(text) pasteText(editor,text,assets)
       }
     } catch { toast(action==='paste'?'貼り付けは Ctrl+V を使ってください':'コピー・切り取りは Ctrl+C / Ctrl+X を使ってください') }
   }
@@ -653,9 +627,15 @@ function createEditor(content) {
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
       TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Toggle.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), ...blockExtensions, DetailsContent, NoteImage, NoteCode],
     editorProps: {
-      handleDOMEvents:{copy:(view,event)=>copyEvent(view,event),cut:(view,event)=>copyEvent(view,event,true)},
+      handleDOMEvents:{copy:(view,event)=>copyEvent(view,event,false,assets),cut:(view,event)=>copyEvent(view,event,true,assets)},
       attributes: { 'aria-label': 'ページの本文', spellcheck: 'false' },
-      handlePaste(view, event) { const files = [...(event.clipboardData?.files || [])]; if (files.length) { importFiles(files); return true } if (event.clipboardData?.types.includes('text/html')) { editor.commands.insertContent({type:'text', text:event.clipboardData.getData('text/plain') || ' '}); toast('貼り付けた内容はテキストとして取り込みました'); return true } return false },
+      handlePaste(view,event) {
+        const data=event.clipboardData
+        if(!data)return false
+        const files=[...data.files]
+        if(files.length){importFiles(files);return true}
+        return pasteText(editor,data.getData('text/plain'),assets,data)||data.types.includes('text/html')
+      },
       handleClick(view, pos, event) {
         const link=event.target.closest('a')
         if(!link||!(event.ctrlKey||event.metaKey))return false
@@ -720,7 +700,7 @@ window.Note = {
     $('scroll').scrollTop=scroll
   },
   refreshOutline:()=>{updateStatus()},
-  copy:(format='markdown',whole=false)=>copyContent(editor,format,whole),
+  copy:(format='markdown',whole=false)=>copyContent(editor,format,whole,assets),
   clipboardContent:whole=>clipboardContent(editor,whole),
   openTab(id, payload) {
     if(activeTab===id) return

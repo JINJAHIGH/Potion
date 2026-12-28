@@ -109,7 +109,7 @@ function colorBlock(state,{node,pos},mark,color){
   return tr
 }
 
-function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
+function actionsFor(editor,block,{colors,close,extra,add,valid,batch,copyOne}){
   const {node,pos}=block, name=node.type.name, $pos=editor.state.doc.resolve(pos)
   const current=name==='details'&&node.firstChild.attrs.level?'toggle'+node.firstChild.attrs.level:name==='heading'?'h'+node.attrs.level:names[listItem(node)?$pos.parent.type.name:name]
   const title=batch?batch.count+'ブロックを選択中':types.find(([id])=>id===current)?.[1]||titles[name]||'ブロック'
@@ -163,6 +163,8 @@ function actionsFor(editor,block,{colors,close,extra,add,valid,batch}){
       {label:'切り取り',symbol:'cut',shortcut:'Ctrl+X',run:()=>runBatch(()=>batch.copy(true))})
     if(batch.canPaste)actions.push({label:'コピーしたブロックを下に貼り付け',symbol:'paste',run:()=>runBatch(batch.paste)})
   }
+  if(!batch&&!pinned)actions.push({label:extra.some(item=>item.label==='コピー')?'ブロックをコピー':'コピー',symbol:'copy',divider:true,
+    run:()=>runBatch(()=>copyOne(asBlock(editor.state,block)))})
   if(!pinned){
     actions.push({label:'複製',symbol:'copy',shortcut:'Ctrl+D',divider:true,
       run:()=>batch?runBatch(()=>batch.change('duplicate')):apply(state=>state.tr.insert(pos+node.nodeSize,node))})
@@ -212,14 +214,14 @@ function place(panel,x,y){
   panel.style.left=Math.max(8,Math.min(x,innerWidth-panel.offsetWidth-8))+'px'
   panel.style.top=Math.max(8,Math.min(y,innerHeight-panel.offsetHeight-8))+'px'
 }
-export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[],point,batch}){
+export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[],point,batch,copyOne}){
   const before=editor.state.doc
   const valid=()=>{
     if(editor===window.noteEditor&&editor.isEditable&&editor.state.doc===before&&!editor.view.composing)return true
     close();notify('本文が変わりました。対象のブロックを選び直してください。')
     return false
   }
-  const {title,actions}=actionsFor(editor,block,{colors,close,extra,add,valid,batch})
+  const {title,actions}=actionsFor(editor,block,{colors,close,extra,add,valid,batch,copyOne})
   const target=block.dom.getBoundingClientRect()
   const highlight=element('div','block-target')
   const bounds=document.getElementById('scroll').getBoundingClientRect()
@@ -232,7 +234,7 @@ export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[
   menu.classList.add('block-panel')
   menu.setAttribute('role','menu');menu.setAttribute('aria-label','ブロックの操作')
   menu.replaceChildren()
-  let owner,timer,focusPanel=menu
+  let owner,ownerScroll,timer,focusPanel=menu
   function leave(){
     clearTimeout(timer)
     owner?.setAttribute('aria-expanded','false');owner=null
@@ -249,7 +251,7 @@ export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[
     clearTimeout(timer)
     if(row!==owner){
       leave()
-      owner=row;owner.setAttribute('aria-expanded','true')
+      ownerScroll=menu.scrollTop;owner=row;owner.setAttribute('aria-expanded','true')
       sub.setAttribute('role','menu');sub.setAttribute('aria-label',action.label)
       const options=typeof action.choices==='function'?action.choices():action.choices
       render(sub,options,action.search,action.label)
@@ -372,7 +374,8 @@ export function openBlockMenu(editor,block,{menu,close,notify,add,colors,extra=[
       mark(row);row.scrollIntoView({block:'nearest'})
     }
   }
-  const onScroll=()=>{if(owner)leave()}
+  // 開く前のフォーカス移動で予約されたスクロール通知は無視する。
+  const onScroll=()=>{if(owner&&menu.scrollTop!==ownerScroll)leave()}
   menu.addEventListener('scroll',onScroll)
   const cleanup=()=>{
     menu.removeEventListener('scroll',onScroll)

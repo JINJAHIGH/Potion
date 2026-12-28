@@ -30,7 +30,7 @@ export function setupFormatTooltips(){
   const hide=()=>{clearTimeout(timer);tooltip.hidden=true;for(const b of document.querySelectorAll('#bubble button'))b.removeAttribute('aria-describedby')}
   for(const button of document.querySelectorAll('#bubble button')){
     const [name,label]=labels[button.dataset.format];iconButton(button,name,label);button.removeAttribute('title')
-    const show=()=>{hide();timer=setTimeout(()=>{if(!button.isConnected||document.getElementById('bubble').hidden)return;const r=button.getBoundingClientRect();tooltip.textContent=label;tooltip.style.left=Math.max(8,Math.min(innerWidth-160,r.left))+'px';tooltip.style.top=(r.bottom+8)+'px';tooltip.hidden=false;button.setAttribute('aria-describedby',tooltip.id)},1000)}
+    const show=()=>{hide();timer=setTimeout(()=>{if(!button.isConnected||document.getElementById('bubble').hidden)return;const r=button.getBoundingClientRect();tooltip.textContent=label;tooltip.style.left=Math.max(8,Math.min(innerWidth-160,r.left))+'px';tooltip.style.top=(r.top>48?r.top-40:r.bottom+8)+'px';tooltip.hidden=false;button.setAttribute('aria-describedby',tooltip.id)},1000)}
     button.addEventListener('mouseenter',show);button.addEventListener('focus',show);button.addEventListener('mouseleave',hide);button.addEventListener('blur',hide);button.addEventListener('click',hide)
   }
   document.addEventListener('pointerdown',hide);document.getElementById('scroll').addEventListener('scroll',hide)

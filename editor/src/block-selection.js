@@ -1,5 +1,5 @@
 import {v17 as closeHistory,v16 as TextSelection} from './vendor.js'
-import {clipboardBlocks} from './clipboard.js'
+import {clipboardBlocks,copyType,plainPaste} from './clipboard.js'
 
 const isList=node=>['bulletList','orderedList','taskList'].includes(node.type.name)
 
@@ -333,8 +333,8 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
   }
 
   // 外部へ渡すのはMarkdownとHTMLだけ。元の構造と画像はこのウィンドウ内で照合する。
-  function pack(){
-    const blocks=blocksOf(picked()).map(node=>node.toJSON())
+  function pack(nodes=blocksOf(picked())){
+    const blocks=nodes.map(node=>node.toJSON())
     const {markdown,html}=clipboardBlocks(blocks)
     const id='potion-blocks-'+crypto.randomUUID(),media={}
     const collect=node=>{
@@ -344,9 +344,9 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     blocks.forEach(collect)
     return {id,blocks,media,markdown,html:'<div id="'+id+'">'+html+'</div>'}
   }
-  async function copy(cut=false){
-    if(!active())return
-    const snapshot=selected,value=pack()
+  async function copy(cut=false,nodes){
+    if(!nodes&&!active())return
+    const snapshot=selected,value=pack(nodes)
     try{
       await navigator.clipboard.write([new ClipboardItem({
         'text/plain':new Blob([value.markdown],{type:'text/plain'}),
@@ -383,14 +383,14 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
       event.preventDefault();event.stopPropagation()
       const value=pack()
       event.clipboardData.setData('text/plain',value.markdown)
-      event.clipboardData.setData('text/html',value.html)
+      event.clipboardData.setData(copyType,value.id)
       clipboard=value
       if(name==='cut')change('delete')
     },true)
   }
   document.addEventListener('paste',event=>{
-    if(!clipboard||!event.clipboardData||!inEditor(event))return
-    if(!event.clipboardData.getData('text/html').includes(clipboard.id))return
+    if(plainPaste()||!clipboard||!event.clipboardData||!inEditor(event))return
+    if(event.clipboardData.getData(copyType)!==clipboard.id&&!event.clipboardData.getData('text/html').includes(clipboard.id))return
     event.preventDefault();event.stopPropagation()
     paste(clipboard)
   },true)
@@ -411,5 +411,5 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     if(action)change(action)
     return true
   }
-  return {active,group,reset,key,move,contains,selecting:()=>!!drag?.started}
+  return {active,group,reset,key,move,contains,copyOne:node=>copy(false,[node]),selecting:()=>!!drag?.started}
 }

@@ -98,6 +98,42 @@ class Shared:
         self.bookmarks.remember(value.value)
         return value.result({})
 
+    def _rename_page(self, folder, body, index, index_lock):
+        key = body['id']
+        node = index.node(key, 'page')
+        index.require_editor(key)
+        title = name(body['name'])
+        path = _page_path(folder, key)
+        # 編集開始と同じ順序で排他を取得し、画面で確認した版のタイトルだけを替える。
+        with SharedLock(_lock_path(folder, key), self.login) as lock:
+            previous, page = _read_page(path)
+            if body.get('revision') != node['revision'] or fingerprint(previous) != node['revision']:
+                raise ConflictError('共有ページが変わりました。一覧を更新してから変更してください。')
+            if node['name'] == title:
+                return
+            original = page['document']
+            heading = {**original['content'][0], 'content': [{'type': 'text', 'text': title}]}
+            document = {**original, 'content': [heading, *original['content'][1:]]}
+            validate(document, page['assets'])
+            raw, _ = _encode(document, page['assets'], page.get('metadata', {}), self.login)
+            History(folder, key).backup(previous, page)
+            node.update(revision=fingerprint(raw), **_summary(document))
+            index_lock.verify()
+            lock.verify()
+            if read_file(index.path) != index.raw or read_file(path) != previous:
+                raise ConflictError('名前の変更中に共有ページが更新されました。')
+            atomic_write(path, raw)
+            try:
+                index.commit(index_lock)
+            except Exception:
+                # 応答だけが失われた場合は確定済みの内容を巻き戻さない。
+                index_lock.verify()
+                lock.verify()
+                if read_file(index.path) == index.raw and read_file(path) == raw:
+                    atomic_write(path, previous)
+                raise
+        self.seen.mark(folder.name, key, node['revision'])
+
     def _change(self, folder, body):
         action = body['action']
         parent = body.get('parent')
@@ -109,7 +145,9 @@ class Shared:
 
         def authorized_index():
             value = Index(folder, self.login)
-            if action in ('folder', 'create-page'):
+            if action == 'rename' and value.node(body['id'])['kind'] == 'page':
+                value.require_editor(body['id'])
+            elif action in ('folder', 'create-page'):
                 if parent is not None:
                     value.node(parent, 'folder')
                 value.require_editor(parent)
@@ -128,12 +166,17 @@ class Shared:
                 if body['role'] not in ('viewer', 'remove'):
                     raise SharedError('既定のアクセス権が正しくありません。')
                 index.value['defaultRole'] = body['role']
+            elif action == 'rename' and index.node(body['id'])['kind'] == 'page':
+                self._rename_page(folder, body, index, lock)
+                return index.result(self.seen.read(folder.name), body['id'])
             elif action in ('rename', 'move', 'reorder'):
                 target = body['id']
                 branch = index.organize(body)
                 require_idle([_lock_path(folder, item['id']) for item in branch if item['kind'] == 'page'])
             elif action == 'delete':
                 # 編集開始と同じ一覧ロックの内側で、配下の編集有無をまとめて確認する。
+                if 'structure' in body and body['structure'] != index.structure():
+                    raise ConflictError('一覧が変わりました。削除する項目を確認し直してください。')
                 branch = index.delete(body['id'], body.get('revision'))
                 require_idle([_lock_path(folder, node['id']) for node in branch if node['kind'] == 'page'])
             elif action == 'restore-trash':

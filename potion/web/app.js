@@ -405,6 +405,20 @@ async function readPage(id,automatic=false){
 function openShared(workspace,id,name){
   return navigate(()=>openPage(sharedKey(workspace,id),false,false,null,{workspace,id,name,editing:false}))
 }
+async function reloadRenamed(workspace,id){
+  const tab=tabs.get(sharedKey(workspace,id))
+  if(!tab||tab.loading||tab.shared.editing||tab.shared.busy)return
+  const revision=tab.revision
+  try{
+    const page=await api('shared',{action:'read',workspace,id})
+    if(tabs.get(tab.id)!==tab||tab.shared.editing||tab.shared.busy||tab.revision!==revision)return
+    if(current===tab.id)Note.reloadTab(tab.id,page,false)
+    else Note.reloadBackground(tab.id,page)
+    setSharedInfo(tab,page)
+    sharedSaved(tab,page.document)
+    updateState(tab)
+  }catch{notice('名前を変更しました。開いている共有ページは「最新版を表示」で更新してください。')}
+}
 function closeRemoved(workspace,pageIds){
   for(const pageId of pageIds){
     const tab=tabs.get(sharedKey(workspace,pageId))
@@ -1109,7 +1123,7 @@ async function start(){
   applySettings(preferences)
   tree=createTree({api,pages:()=>pages,current:()=>current,title:titleFor,openPage:id=>requestOpen(id),publishPage,protection:(id,action)=>navigate(()=>pageProtection(id,action)),createPage:parent=>navigate(()=>newPage(parent)),deletePage:node=>navigate(()=>deletePage(node)),preferences,savePreferences:queuePreferences,report})
   shared=initShared({api,notice,current:()=>current,open:openShared,folder:()=>tree.rootFolder(),newPage:()=>navigate(newPage),temporary:()=>navigate(newTemporaryPage),changed:()=>actions?.render(),
-    preferences,savePreferences:queuePreferences,removed:closeRemoved,link:code=>copyCode('potion://open/'+code)})
+    preferences,savePreferences:queuePreferences,removed:closeRemoved,renamed:reloadRenamed,link:code=>copyCode('potion://open/'+code)})
   actions=pageActions({api,preferences,savePreferences:queuePreferences,shared,active:()=>tabs.get(current),
     open:requestOpen,openShared,publish:publishPage,flush:tab=>autosave.flush(tab),report:error=>notice(error.message),
     personal:id=>{

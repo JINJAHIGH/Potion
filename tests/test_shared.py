@@ -49,6 +49,36 @@ class SharedTests(unittest.TestCase):
     def save(self, revision, value, user=None):
         return self.run_action('save', user, id=self.key, revision=revision, document=value, assets={})
 
+    def test_rename_shared_title(self):
+        node = self.page['nodes'][0]
+        args = dict(id=self.key, name='新版', revision=node['revision'])
+        with self.assertRaises(SharedError):
+            self.run_action('rename', self.other, **args)
+        self.grant()
+        before = self.path.read_bytes()
+        self.run_action('edit', id=self.key)
+        with self.assertRaises(SharedError):
+            self.run_action('rename', self.other, **args)
+        self.run_action('release', id=self.key)
+        with patch('potion.shared.Index.commit', side_effect=OSError()):
+            with self.assertRaises(SharedError):
+                self.run_action('rename', **args)
+        self.assertEqual(self.path.read_bytes(), before)
+        tree = self.run_action('rename', self.other, **args)
+        self.assertEqual(tree['nodes'][0]['code'], node['code'])
+        self.assertEqual(tree['nodes'][0]['name'], '新版')
+        page = self.run_action('read', id=self.key)
+        self.assertEqual(page['document'], document('新版'))
+        self.assertEqual(page['revision'], tree['nodes'][0]['revision'])
+        with self.assertRaises(ConflictError):
+            self.run_action('rename', **args)
+        self.assertEqual(self.run_action('version', id=self.key, version=node['revision'])['document'], document('設計書'))
+        with self.assertRaises(SharedError):
+            self.run_action('delete', self.other, id=self.key)
+        self.run_action('folder', name='新規')
+        with self.assertRaises(ConflictError):
+            self.run_action('delete', id=self.key, structure=self.page['structure'])
+
     def test_organize_folders(self):
         first = self.run_action('folder', name='元')
         key = first['target']

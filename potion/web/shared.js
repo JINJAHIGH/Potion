@@ -70,7 +70,7 @@ export async function copyCode(code,label=code.startsWith('potion://')?'起動�
   }
 }
 
-export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed,newPage,temporary,changed}){
+export function initShared({api,notice,open,folder,current,link,preferences,savePreferences,removed,renamed,newPage,temporary,changed}){
   const label=byId('shared-label'),nav=byId('shared-pages')
   const report=error=>notice(error.message),menu=actionMenu(report)
   const workspaces=new Map(),expanded=new Set(),loading=new Map()
@@ -231,14 +231,25 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     const path=item=>ancestors(tree,item.parent,lookup).map(entry=>entry.name).concat(item.name).join(' / ')
     const branch=new Set([node.id])
     for(const item of tree.nodes)if(branch.has(item.parent))branch.add(item.id)
-    if(tree.role==='owner'){
-      if(node.kind==='folder')items.push(['rename','edit','名前を変更',()=>{
-        const dialog=formDialog('フォルダ名を変更',path(node),'変更')
-        const input=dialog.field('name','フォルダ名')
+    const page=node.kind==='page'
+    if(tree.role==='owner'||page&&canWrite(node)){
+      items.push(['rename','edit','名前を変更',()=>{
+        const label=page?'ページ名':'フォルダ名'
+        const dialog=formDialog(label+'を変更',path(node),'変更')
+        const input=dialog.field('name',label)
         input.value=node.name;input.maxLength=120
-        dialog.show(()=>update('rename',{...args,name:input.value.trim()}))
+        dialog.show(async()=>{
+          const name=input.value.trim()
+          if(!name||name.length>120)throw Error('名前は1～120文字で入力してください。')
+          if(name===node.name)return
+          await update('rename',{...args,name,revision:node.revision})
+          if(page)await renamed(tree.id,node.id)
+        })
         input.select()
       }])
+    }
+    if(tree.role==='owner'){
+      items.push(['delete','trash','削除（ゴミ箱へ移動）',()=>trashPage(tree,node,update)],['divider'])
       const destinations=tree.nodes.filter(n=>n.kind==='folder'&&!branch.has(n.id)&&n.id!==node.parent).map(n=>[n.id,path(n)])
       if(node.parent)destinations.unshift(['root',tree.name+'（直下）'])
       if(destinations.length)items.push(['move','folder','別の階層へ移動',()=>{
@@ -263,11 +274,11 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
   }
   function nodeMenu(trigger,tree,node){
     const group=!node||node.kind==='folder',items=[]
+    if(node)organize(items,tree,node)
     if(group&&canWrite(node||tree)){
       items.push(['create-page','file','新しい共有ページ',()=>create('create-page',tree,node)],
         ['folder','folder','新しいフォルダ',()=>create('folder',tree,node)])
     }
-    if(node)organize(items,tree,node)
     const code=node?.code||tree.code
     items.push(['copy','copy','共有コードをコピー',()=>copyCode(code)],
       ['link','link','起動リンクをコピー',()=>link(code)])
@@ -280,7 +291,6 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       )
     }
     items.push(['refresh','redo','一覧を更新',()=>refresh(tree.id)])
-    if(node&&tree.role==='owner')items.push(['delete','trash','ゴミ箱へ移動',()=>trashPage(tree,node,update)])
     menu(trigger,items)
   }
 

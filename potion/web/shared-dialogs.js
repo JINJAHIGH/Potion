@@ -78,7 +78,7 @@ export function trashPage(tree,node,update){
   const suffix=node.kind==='folder'?'と配下のページ、フォルダをまとめて':'を'
   const dialog=formDialog('ゴミ箱へ移動','「'+node.name+'」'+suffix+'共有一覧から外します。ワークスペースのゴミ箱から復元できます。','ゴミ箱へ移動')
   dialog.submit.className='shared-danger'
-  dialog.show(()=>update('delete',{workspace:tree.id,id:node.id,revision:node.revision}))
+  dialog.show(()=>update('delete',{workspace:tree.id,id:node.id,revision:node.revision,structure:tree.structure}))
 }
 
 export function restoreTrash(tree,update){

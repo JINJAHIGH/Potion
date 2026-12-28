@@ -678,6 +678,17 @@ window.Note = {
       }
     }
   },
+  reloadBackground(id,page){
+    const tab=tabEditors.get(id)
+    if(!tab||id===activeTab||tab.editor.isEditable)throw Error('共有ページを再読み込みしてください。')
+    const state=tab.editor.state,doc=state.schema.nodeFromJSON(page.document)
+    doc.check()
+    const next=state.constructor.create({doc,plugins:state.plugins})
+    tab.editor.view.updateState(next)
+    tab.assets=page.assets
+    tab.savedJSON=JSON.stringify(doc.toJSON())
+    tab.revision=0
+  },
   reloadTab(id,payload,editable){
     if(id!==activeTab)throw Error('表示中のページを確認してください。')
     const scroll=$('scroll').scrollTop

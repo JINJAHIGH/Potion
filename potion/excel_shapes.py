@@ -143,11 +143,13 @@ def connector(draw, points, line, stroke, weight):
             draw.polygon([*wings, end], fill=stroke)
 
 
-def render(group, children, picture, colors, cells):
+def render(group, children, picture, colors, cells, grid, fills):
     """シート座標で1つの連結図を描く。セルを最背面に置き、図形の重なり順を保つ。"""
     x0, y0, x1, y1 = bounds(group)
     scale = min(1.5, 2400*EMU/max(x1-x0, y1-y0, 1))
     unit = scale/EMU
+    sheet_x, sheet_y = x0, y0
+    translucent = set()
     layers = []
     pixels = 0
 
@@ -250,6 +252,8 @@ def render(group, children, picture, colors, cells):
             layer = layer.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         if rotation:
             layer = layer.rotate(rotation, expand=True, resample=Image.Resampling.BICUBIC)
+        if not node.tag.endswith('}pic') and solid and 0 < solid[3] < 255:
+            translucent.add(len(layers))
         layers.append((layer, round(cx-layer.width/2), round(cy-layer.height/2)))
 
     def cell_color(value, fallback):
@@ -287,6 +291,26 @@ def render(group, children, picture, colors, cells):
     x0 -= padding
     x1 += padding
     canvas = Image.new('RGBA', (x1-x0, y1-y0))
+    # 半透明の図形だけ、背後の写真・図形・シート色を含む表示色で固定する。
+    # 写真の透明部分と図形の外側にはシートの背景を描かない。
+    if translucent:
+        mask = Image.new('L', canvas.size)
+        for index in translucent:
+            layer, x, y = layers[index]
+            alpha = layer.getchannel('A').point(lambda a: 255 if a else 0)
+            mask.paste(alpha, (x-x0, y-y0), alpha)
+        background = Image.new('RGB', canvas.size, 'white')
+        draw = ImageDraw.Draw(background)
+        for (r, c), value in (fills or {}).items():
+            left = round((grid.x(c-1)-sheet_x)*unit)-x0
+            top = round((grid.y(r-1)-sheet_y)*unit)-y0
+            if left >= canvas.width or top >= canvas.height:
+                continue
+            right = round((grid.x(c)-sheet_x)*unit)-x0
+            bottom = round((grid.y(r)-sheet_y)*unit)-y0
+            if right > max(0, left) and bottom > max(0, top):
+                draw.rectangle((left, top, right-1, bottom-1), fill=cell_color(value, 'white'))
+        canvas.paste(background, (0, 0), mask)
     for layer,x,y in layers:
         if layer is None:
             connector(ImageDraw.Draw(canvas), [(a-x0,b-y0) for a,b in x], y[2], y[0], y[1])

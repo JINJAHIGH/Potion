@@ -49,7 +49,7 @@ def style_color(value):
     return None
 
 
-def read_rows(ws, sheet, hidden, hidden_cols, links):
+def read_rows(ws, sheet, hidden, hidden_cols, links, fills):
     merged = {m.get('ref').split(':')[0] for m in sheet.findall('{*}mergeCells/{*}mergeCell')}
     # 値が未保存の式は、式や外部ファイル名を展開せずに欠落がわかるようにする。
     missing = {c.get('r') for c in sheet.iterfind('{*}sheetData/{*}row/{*}c')
@@ -59,6 +59,12 @@ def read_rows(ws, sheet, hidden, hidden_cols, links):
     for row in ws.iter_rows():
         cells = []
         for cell in row:
+            if (fills is not None and getattr(cell, 'has_style', False)
+                    and cell.row not in hidden and cell.column not in hidden_cols
+                    and cell.fill.patternType == 'solid'):
+                bg = style_color(cell.fill.fgColor)
+                if bg and bg not in ('lt1', '#FFFFFF'):
+                    fills[cell.row, cell.column] = bg
             if cell.value is None and (not missing or getattr(cell, 'coordinate', None) not in missing):
                 continue
             if cell.row in hidden or cell.column in hidden_cols:
@@ -140,8 +146,9 @@ def workbook_markdown(data, name, assets, widths, selected=None, preview=False):
                 path = paths[ws.title]
                 sheet = xml(archive, path)
                 hidden = hidden_cells(sheet)
-                rows = read_rows(ws, sheet, *hidden, links.sheet_links(archive, path, sheet, index))
-                drawings = read_drawings(archive, path, assets, sheet, widths, hidden, rows)
+                fills = {} if sheet.find('{*}drawing') is not None else None
+                rows = read_rows(ws, sheet, *hidden, links.sheet_links(archive, path, sheet, index), fills)
+                drawings = read_drawings(archive, path, assets, sheet, widths, hidden, rows, fills)
                 if rows or drawings:
                     text = render_sheet(ws.title, rows, drawings, first=not parts,
                                         book_name=name if len(sheets) > 1 else None,

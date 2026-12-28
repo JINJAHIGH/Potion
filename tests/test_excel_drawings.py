@@ -33,7 +33,7 @@ def picture(ref='png', crop=''):
             f'<a:srcRect {crop}/></x:blipFill></x:pic>')
 
 
-def load(anchors, assets, rows=None):
+def load(anchors, assets, rows=None, fills=None):
     stream = io.BytesIO()
     with ZipFile(stream, 'w') as archive:
         archive.writestr(SHEET, f'<worksheet xmlns:r="{OFFICE}"><drawing r:id="diagram"/></worksheet>')
@@ -57,7 +57,7 @@ def load(anchors, assets, rows=None):
         archive.writestr('xl/unused.png', image_bytes())
         archive.writestr('xl/media/vector.svg', '<svg/>')
     with ZipFile(stream) as archive:
-        return read_drawings(archive, SHEET, assets, rows=rows)
+        return read_drawings(archive, SHEET, assets, rows=rows, fills=fills)
 
 
 class ExcelDrawingTests(unittest.TestCase):
@@ -119,6 +119,16 @@ class ExcelDrawingTests(unittest.TestCase):
         result = load(anchor(0, 0, shape) + anchor(1, 1, nested), assets)
         self.assertEqual([(d.texts, len(d.images)) for d in result], [([], 1), ([], 1)])
         self.assertEqual(len(assets), 2)
+        data, _ = image_info(assets[result[0].images[0]])
+        with Image.open(io.BytesIO(data)) as image:
+            self.assertEqual(image.getpixel((20, 15)), (255, 127, 127, 255))
+            self.assertEqual(image.getpixel((0, 0))[3], 0)
+        colored = {}
+        single = load(anchor(0, 0, shape), colored, fills={(1, 1): '#00FF00'})
+        data, _ = image_info(colored[single[0].images[0]])
+        with Image.open(io.BytesIO(data)) as image:
+            self.assertEqual(image.getpixel((20, 15)), (128, 127, 0, 255))
+            self.assertEqual(image.getpixel((140, 15)), (255, 127, 127, 255))
         data, _ = image_info(assets[result[1].images[0]])
         with Image.open(io.BytesIO(data)) as image:
             self.assertEqual(image.getpixel((20, 15)), (128, 0, 127, 255))

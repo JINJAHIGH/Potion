@@ -132,7 +132,7 @@ def _store(data, uri, width, assets, widths, limit=600):
     return key
 
 
-def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=None, rows=None) -> list[Drawing]:
+def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=None, rows=None, fills=None) -> list[Drawing]:
     """セルと同じ1始まりの位置にし、同じ画像の実体はブック内で共有する。"""
     if sheet is None:
         sheet = xml(archive, sheet_path)
@@ -182,7 +182,7 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
         if len(group) == 1 and not cells and (not dimensions(shape) or shape.tag.endswith('}pic')):
             fallback.extend(_flatten(shape))
         else:
-            result = render(group, _shapes, photo, colors, cells)
+            result = render(group, _shapes, photo, colors, cells, grid, fills)
             if result:
                 data, width = result
                 uri = _uri(data, 'png')

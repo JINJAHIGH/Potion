@@ -126,14 +126,13 @@ class ReleaseTests(unittest.TestCase):
     def test_launcher_is_portable_and_has_no_policy_override(self):
         text=launcher_text()
         self.assertIn('%~dp0Potion.exe',text)
-        self.assertNotIn('ExecutionPolicy',text)
-        self.assertNotIn('VBA2SRC_READY_EVENT',text)
-        self.assertNotIn('DrawString("VBA2SRC',text)
-        self.assertIn('DrawString("Potion',text)
-        self.assertIn('[PotionLauncher]::Launch(',text)
-        self.assertIn('POTION_READY_EVENT',text)
-        self.assertNotIn('NotifyIcon',text)
-        self.assertIn(',$true)',launcher_text(preview=True))
+        self.assertEqual(text.splitlines()[-1], 'start "" "%~dp0Potion.exe"')
+        self.assertNotIn('powershell',text.lower())
+        self.assertNotIn('PotionLauncher',text)
+        self.assertEqual(launcher_text(r'\\\\server\\共有 ! & 100%\\Potion.exe').splitlines()[-1],
+                         r'start "" "\\\\server\\共有 ! & 100%%\\Potion.exe"')
+        with self.assertRaises(ValueError):
+            launcher_text('bad" & exit')
         native = Path(__file__).resolve().parents[1] / 'potion/native'
         self.assertNotIn('Intro', (native / 'PotionShell.cs').read_text(encoding='utf-8-sig'))
         self.assertNotIn('POTION_ANIMATION', (native / 'shell.ps1').read_text(encoding='utf-8-sig'))

@@ -59,6 +59,6 @@ MarkItDownの推移依存もrequirements.txtへ固定し、通知は `licenses/p
 
 ### 0.1.16: 起動演出とMermaid
 
-起動演出はVBA2SRCのMIT実装を再利用し、アイコンと表示名をPotionへ変更しました。水中描画の元実装はOpenAI Codex (rust-v0.179.0) / Apache-2.0です。著作権・上流NOTICE・ライセンス全文を `licenses/animation-NOTICE.txt` に保持し、ランチャーと同じフォルダの `Potion_START.NOTICE.txt` にも収録します。参照元のリポジトリは変更していません。
+旧ランチャーの起動演出はVBA2SRCのMIT実装を再利用し、アイコンと表示名をPotionへ変更しました。水中描画の元実装はOpenAI Codex (rust-v0.179.0) / Apache-2.0です。著作権・上流NOTICE・ライセンス全文を `licenses/animation-NOTICE.txt` に保持しています。現行のランチャーには描画処理がありません。参照元のリポジトリは変更していません。
 
 Mermaid 13.0.0はMIT。依存を含むバンドルは `editor/vendor/mermaid.js` としてローカル同梱し、通知を `potion/web/THIRD_PARTY_LICENSES.txt` に収録しています。Font Awesome Freeのcubes / eye / highlighterアイコンを使用します。各依存の版はeditor/package-lock.jsonに固定しています。

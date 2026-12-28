@@ -1,7 +1,6 @@
 """固定名のランチャーと版ごとのEXEを配置する。社内のパスは既定値に持たない。"""
 
 import argparse
-import base64
 import os
 import re
 import subprocess
@@ -12,28 +11,15 @@ from . import __version__
 from .config import load_config
 from .filesystem import inspect_path, ensure_directories
 
-LAUNCHER_SOURCE = Path(__file__).parent.parent / 'scripts' / 'PotionLauncher.cs'
 LAUNCHER = 'Potion_START.cmd'
-NOTICE = 'Potion_START.NOTICE.txt'
 
 
-def launcher_text(target=None, preview=False):
-    source = LAUNCHER_SOURCE.read_text(encoding='utf-8-sig')
-    png = base64.b64encode((Path(__file__).parent / 'web/potion.png').read_bytes()).decode('ascii')
-    # CMD自身を読む方式はVBA2SRCと同じ。パスはコマンドに埋め込まず環境変数で渡す。
+def launcher_text(target=None):
     value = str(target).replace('%', '%%') if target else '%~dp0Potion.exe'
     if any(ord(c) < 32 or c == '"' for c in value):
         raise ValueError('ランチャーの実行先が不正です。')
-    return ('@echo off\nsetlocal DisableDelayedExpansion\nchcp 65001 >nul\n'
-            f'rem Potion launcher {__version__}\nset "POTION_LAUNCHER=%~f0"\nset "POTION_TARGET={value}"\n'
-            '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -STA -Command '
-            '"try { $s=[IO.File]::ReadAllText($env:POTION_LAUNCHER,[Text.Encoding]::UTF8); '
-            "& ([scriptblock]::Create(($s -split '(?m)^# POTION-SCRIPT\\r?$',2)[1])) } catch { "
-            "Write-Host 'Potion launcher failed. Check the distribution folder and PowerShell policy.'; exit 1 }\"\n"
-            'if errorlevel 1 pause\nexit /b %errorlevel%\n# POTION-SCRIPT\n'
-            "$ErrorActionPreference='Stop'\nAdd-Type -AssemblyName System.Windows.Forms,System.Drawing\n"
-            "Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Core -TypeDefinition @'\n" + source + "\n'@\n"
-            f"[PotionLauncher]::Launch($env:POTION_TARGET,[Convert]::FromBase64String('{png}'),${str(preview).lower()})\n").replace('\n','\r\n')
+    return ('@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\n'
+            f'start "" "{value}"\r\n')
 
 
 def atomic_write(path, data):
@@ -52,7 +38,6 @@ def atomic_write(path, data):
 
 
 def write_launcher(folder, target=None):
-    atomic_write(folder / NOTICE, (Path(__file__).parent.parent / 'licenses/animation-NOTICE.txt').read_bytes())
     atomic_write(folder / LAUNCHER, launcher_text(target).encode('utf-8'))
 
 
@@ -115,17 +100,12 @@ foreach($path in [IO.Directory]::EnumerateFiles($env:POTION_RELEASE,'Potion_v*.e
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['check', 'launcher', 'publish', 'preview'])
+    parser.add_argument('action', choices=['check', 'launcher', 'publish'])
     parser.add_argument('path', nargs='?', type=Path)
     args = parser.parse_args()
     if args.action == 'check': check_release(load_config())
     elif args.action == 'publish': print(publish(args.path, load_config()))
     elif args.action == 'launcher': write_launcher(args.path.parent)
-    else:
-        folder = Path(__file__).absolute().parents[1] / 'build'
-        ensure_directories([folder])
-        (folder / 'Potion_PREVIEW.cmd').write_text(launcher_text(preview=True), encoding='utf-8', newline='')
-        print(folder / 'Potion_PREVIEW.cmd')
 
 
 if __name__ == '__main__':

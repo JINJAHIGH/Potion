@@ -18,7 +18,7 @@ from .window_host import open_host
 from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
 from .config import load_runtime_config, user_root
-from .desktop import Desktop, notify_ready, show_event, signal_event
+from .desktop import Desktop, show_event, signal_event
 from .release import latest_version
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS
 
@@ -183,11 +183,9 @@ def main():
         if config['ログ先フォルダ']:
             log_root = Path(config['ログ先フォルダ'])
         if not args.file and signal_event(show_event(root)):
-            notify_ready()
             return 0
         requests = FileRequests(root)
         if args.file and requests.forward(args.file):
-            notify_ready()
             return 0
         try:
             handler = setup_log(log_root)
@@ -201,7 +199,6 @@ def main():
         except ValueError:
             # 複数ファイルを同時に開き、直前の起動が保管庫を確保した場合。
             if args.file and requests.forward(args.file):
-                notify_ready()
                 return 0
             raise
         requests.start()
@@ -283,7 +280,6 @@ def main():
             if server.life.clients and not connected:
                 connected = True
                 log.info("editor connected")
-                notify_ready()
             if host:
                 state = host.poll()
                 if state == "failed":

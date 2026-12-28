@@ -1,6 +1,6 @@
 import {icon,iconButton} from './icons.js'
 
-const HOVER_DELAY=300, FOLD_DELAY=1000
+const HOVER_DELAY=100, FOLD_DELAY=1000
 // ツリーは表示中の項目だけを平らに並べる。開閉時だけ子の範囲をまとめて高さを変える。
 export function foldBranch(nav,id,opening,render){
   if(document.body.classList.contains('no-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches){

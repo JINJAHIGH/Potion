@@ -4,7 +4,6 @@ import ctypes
 import hashlib
 import os
 import queue
-import re
 import subprocess
 import threading
 from ctypes import wintypes
@@ -32,12 +31,6 @@ def signal_event(name):
 def show_event(root):
     key = hashlib.sha256(str(root.absolute()).casefold().encode("utf-8")).hexdigest()[:32]
     return "Local\\Potion-Show-" + key
-
-
-def notify_ready():
-    name = os.environ.pop("POTION_READY_EVENT", "")
-    if re.fullmatch(r"Local\\Potion-Ready-[0-9a-f]{32}", name):
-        signal_event(name)
 
 
 class Desktop:

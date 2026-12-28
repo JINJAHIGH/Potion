@@ -93,7 +93,7 @@ def main():
             atomic_write(dist / name, (ROOT / source).read_bytes())
     archive = dist / f'Potion-{__version__}.zip'
     with zipfile.ZipFile(archive, 'w' if args.stage_only else 'x', compression=zipfile.ZIP_DEFLATED) as zip:
-        for name in ['Potion.exe','Potion_START.cmd','Potion_START.NOTICE.txt','build-verification.json',*documents]:
+        for name in ['Potion.exe','Potion_START.cmd','build-verification.json',*documents]:
             if inspect_path(dist / name)['file']: zip.write(dist / name, name)
         for info in list_files(ROOT / 'licenses', '*'):
             zip.write(ROOT / 'licenses' / info['name'], 'licenses/' + info['name'])

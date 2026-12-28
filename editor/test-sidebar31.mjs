@@ -54,13 +54,13 @@ export async function checkSidebar(page) {
 
   // 短い通過で開かない。横切った後の再進入では最初から計り直す。
   await enter()
-  await page.waitForTimeout(140)
+  await page.waitForTimeout(30)
   await away()
   await page.waitForTimeout(350)
   assert.deepEqual(await state(),closed)
   await enter()
-  await page.waitForTimeout(180)
-  assert.deepEqual(await state(),closed)
+  await page.waitForTimeout(170)
+  assert.ok((await state()).preview)
   await page.locator('#workspace.sidebar-preview').waitFor()
   await settled()
   const preview=await state()

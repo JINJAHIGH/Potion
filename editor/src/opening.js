@@ -105,7 +105,7 @@ export function prepareOpening(enabled){
   }
   if(!enabled||suppressed())stop()
   else{
-    layer.onpointerdown=stop
+    layer.onpointerdown=event=>event.preventDefault()
     window.addEventListener('keydown',stop,true)
     window.addEventListener('pagehide',stop)
   }

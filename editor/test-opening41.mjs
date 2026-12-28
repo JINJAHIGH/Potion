@@ -29,6 +29,8 @@ try{
       assert.equal(await layer.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),mode==='dark'?'rgb(0, 0, 0)':'rgb(255, 255, 255)')
       await page.waitForFunction(()=>document.querySelectorAll('.document-tab').length===2)
       assert.equal(await layer.count(),1)
+      await page.mouse.click(300,240)
+      assert.equal(await layer.count(),1)
       if(mode==='dark')await page.keyboard.press('Escape')
       else{
         await page.setViewportSize({width:980,height:720})

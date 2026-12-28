@@ -17,7 +17,7 @@ try{
         if(document.querySelector('#opening.playing'))window.began??=performance.now()
         if(window.began&&!document.querySelector('#opening')){
           window.elapsed=performance.now()-window.began
-          observer.disconnect()
+          window.began=undefined
         }
       })
       observer.observe(document,{childList:true,subtree:true})
@@ -40,11 +40,11 @@ try{
           const target=document.querySelector('.brand img').getBoundingClientRect()
           return Math.abs(canvas.left+canvas.width/2-target.left-target.width/2)<20&&
             Math.abs(canvas.top+canvas.height*278/400-target.top-target.height/2)<20
-        },null,{timeout:4200})
+        },null,{timeout:6500})
       }
-      await layer.waitFor({state:'detached',timeout:4200})
+      await layer.waitFor({state:'detached',timeout:6500})
       const duration=await page.evaluate(()=>window.elapsed)
-      if(mode==='light')assert.ok(duration>=2900&&duration<4000)
+      if(mode==='light')assert.ok(duration>=4900&&duration<5600)
       else assert.ok(duration<2500)
       console.log(mode,Math.round(duration),'ms')
       if(mode==='light'){
@@ -82,7 +82,12 @@ try{
         await page.waitForSelector('#opening.playing canvas',{timeout:5000})
         assert.deepEqual(await page.evaluate(()=>window.previewOrder.splice(0)),['closed','opening'])
         if(attempt)await page.keyboard.press('Escape')
-        await layer.waitFor({state:'detached',timeout:4200})
+        await layer.waitFor({state:'detached',timeout:6500})
+        if(!attempt){
+          const elapsed=await page.evaluate(()=>window.elapsed)
+          assert.ok(elapsed>=4900&&elapsed<5600)
+          console.log('preview',mode,Math.round(elapsed),'ms')
+        }
         assert.equal(await active.getAttribute('id'),selected)
         assert.equal(await page.locator('.document-tab').count(),2)
       }

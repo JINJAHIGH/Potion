@@ -10,6 +10,7 @@ const paper=new Path2D('M-15 -25H6L21 -10V19Q21 25 15 25H-15Q-21 25 -21 19V-19Q-
 const fold=new Path2D('M6 -25V-15Q6 -10 11 -10H21Z')
 const drop=new Path2D('M0 -18C-3 -10 -12 -3 -12 4A12 12 0 0 0 12 4C12 -3 3 -10 0 -18Z')
 const shine=new Path2D('M-6 2q-2 4 2 7')
+export const openingSeconds=5
 const interval=195
 const phase=(t,start,duration)=>Math.max(0,Math.min(1,(t-start)/duration))
 const smooth=p=>p*p*(3-2*p)
@@ -94,7 +95,7 @@ export function prepareOpening(enabled){
   const manual=layer.classList.contains('manual')
   const suppressed=()=>!manual&&(reduced.matches||document.body.classList.contains('no-motion'))
   let frame,started
-  const timeout=setTimeout(stop,6000)
+  let timeout=setTimeout(stop,6000)
   function stop(){
     clearTimeout(timeout)
     cancelAnimationFrame(frame)
@@ -119,11 +120,15 @@ export function prepareOpening(enabled){
     ctx.imageSmoothingEnabled=false
     ctx.translate(240,278)
     layer.append(canvas)
+    clearTimeout(timeout)
+    timeout=setTimeout(stop,openingSeconds*1000+1000)
     layer.classList.add('playing')
     function draw(now){
       started??=now
-      const t=now-started
-      if(t>=3000||suppressed())return stop()
+      const progress=(now-started)/(openingSeconds*1000)
+      if(progress>=1||suppressed())return stop()
+      // 各場面の配分を保ち、元の3秒の時間軸に換算する。
+      const t=progress*3000
       ctx.clearRect(-240,-278,480,400)
       bottle(ctx,img,t)
       files.forEach((file,i)=>ingredient(ctx,file,t,i))

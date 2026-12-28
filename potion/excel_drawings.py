@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 
 from PIL import Image
 
-from .excel_shapes import dimensions, grid_size, palette, render
+from .excel_layout import Grid, components, dimensions, nearby_cells
+from .excel_shapes import palette, render
 from .excel_xml import relationships, xml
 from .storage import MAX_IMAGE, fingerprint, image_info
 
@@ -117,7 +118,7 @@ def _picture_data(archive, path, crop):
     return data, uri, width
 
 
-def _store(data, uri, width, assets, widths):
+def _store(data, uri, width, assets, widths, limit=600):
     key = 'potion-asset:' + fingerprint(data)
     if key not in assets:
         if len(assets) >= 100:
@@ -127,11 +128,11 @@ def _store(data, uri, width, assets, widths):
             raise ValueError('Excelの画像は合計12MB以下にしてください。')
         assets[key] = uri
     if widths is not None:
-        widths[key] = min(600, max(48, width))
+        widths[key] = min(limit, max(48, width))
     return key
 
 
-def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=None) -> list[Drawing]:
+def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=None, rows=None) -> list[Drawing]:
     """セルと同じ1始まりの位置にし、同じ画像の実体はブック内で共有する。"""
     if sheet is None:
         sheet = xml(archive, sheet_path)
@@ -158,7 +159,8 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
             with Image.open(io.BytesIO(info[0])) as image:
                 return image.convert('RGBA')
 
-    extent = grid_size(sheet)
+    grid = Grid(sheet)
+    items = []
     drawings = []
     for anchor in xml(archive, path):
         if anchor.tag.rsplit('}', 1)[-1] not in {'oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor'}:
@@ -167,21 +169,30 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
         col = int(anchor.findtext('{*}from/{*}col', '0')) + 1
         if hidden and (row in hidden[0] or col in hidden[1]):
             continue
+        items.extend(grid.place(anchor, shape, row, col) for shape in _shapes(anchor))
+
+    groups = components(items)
+    labels = nearby_cells(groups, rows if rows is not None else [], grid)
+    included = set()
+    for group, cells in zip(groups, labels):
+        row, col = min((item.row, item.col) for item in group)
         drawing = Drawing(row, col)
+        shape = group[0].node
         fallback = []
-        for shape in _shapes(anchor):
-            if shape.tag.endswith('}pic') or not dimensions(shape):
-                fallback.extend(_flatten(shape))
-                continue
-            bounds = extent(anchor, dimensions(shape)[0])
-            result = render(shape, _shapes, photo, colors, bounds)
+        if len(group) == 1 and not cells and (not dimensions(shape) or shape.tag.endswith('}pic')):
+            fallback.extend(_flatten(shape))
+        else:
+            result = render(group, _shapes, photo, colors, cells)
             if result:
                 data, width = result
                 uri = _uri(data, 'png')
                 image_info(uri)
-                drawing.images.append(_store(data, uri, width, assets, widths))
-            elif shape.tag.endswith('}grpSp'):
-                fallback.extend(_flatten(shape))
+                limit = 2400 if len(group) > 1 or cells else 600
+                drawing.images.append(_store(data, uri, width, assets, widths, limit))
+                included.update(c.row for c, _ in cells)
+            else:
+                for item in group:
+                    fallback.extend(_flatten(item.node))
         for shape in fallback:
             body = shape.find('{*}txBody')
             if body is not None and (text := _text(body)):
@@ -201,4 +212,6 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
                     drawing.images.append(key)
         if drawing.texts or drawing.images:
             drawings.append(drawing)
+    if rows and included:
+        rows[:] = [row for row in rows if row[0].row not in included]
     return sorted(drawings, key=lambda item: (item.row, item.col))

@@ -17,6 +17,7 @@ class Cell:
     shaded: bool
     mono: bool
     link: str | None
+    style: tuple = ()
 
 
 BULLET = re.compile(r'^(?:[・●◉◎▪▫▶►■□◆◇♦★☆]|[○〇◯+*-](?=\s|$)|[├└│｜┗┣┃─]+)\s*')

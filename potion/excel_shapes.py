@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-EMU = 9525
+from .excel_layout import ARROWS, EMU, bounds, dimensions, route, transform
 COLORS = dict(dk1='000000', lt1='FFFFFF', dk2='44546A', lt2='E7E6E6',
               accent1='4472C4', accent2='ED7D31', accent3='A5A5A5',
               accent4='FFC000', accent5='5B9BD5', accent6='70AD47')
@@ -26,6 +26,8 @@ def palette(theme):
 
 def color(node, colors, default=None):
     if node is None:
+        return default
+    if node.get('idx') == '0' and node.tag.endswith(('}fillRef', '}lnRef')):
         return default
     if node.find('{*}noFill') is not None:
         return None
@@ -114,7 +116,20 @@ def label(draw, body, box, scale, colors, ink):
 def connector(draw, points, line, stroke, weight):
     if not stroke:
         return
-    draw.line(points, fill=stroke, width=weight, joint='curve')
+    dash = line.find('{*}prstDash') if line is not None else None
+    style = dash.get('val') if dash is not None else None
+    if style in ('dot', 'sysDot', 'dash', 'sysDash'):
+        step = weight*(4 if style in ('dot','dash') else 2)
+        length = step*(.25 if style == 'dot' else .65)
+        for (x,y),(u,v) in zip(points,points[1:]):
+            span = math.hypot(u-x,v-y)
+            if not span:
+                continue
+            for start in range(0, math.ceil(span), step):
+                draw.line([(x+(u-x)*t/span, y+(v-y)*t/span) for t in (start,min(span,start+length))],
+                          fill=stroke, width=weight)
+    else:
+        draw.line(points, fill=stroke, width=weight, joint='curve')
     for name, end, prev in [('headEnd', points[0], points[1]), ('tailEnd', points[-1], points[-2])]:
         tip = line.find('{*}'+name) if line is not None else None
         if tip is None or tip.get('type') == 'none':
@@ -128,65 +143,24 @@ def connector(draw, points, line, stroke, weight):
             draw.polygon([*wings, end], fill=stroke)
 
 
-def dimensions(shape):
-    transform = shape.find('*/{*}xfrm')
-    if transform is None or transform.find('{*}ext') is None:
-        return None
-    ext = transform.find('{*}ext')
-    return transform, int(ext.get('cx')), int(ext.get('cy'))
-
-
-def grid_size(sheet):
-    # 列幅は標準フォントの数字幅単位。日本語版Excelの標準書体を基準とする。
-    fmt = sheet.find('{*}sheetFormatPr')
-    defaults = fmt.attrib if fmt is not None else {}
-    heights = {int(row.get('r'))-1: float(row.get('ht')) for row in sheet.findall('{*}sheetData/{*}row')
-               if row.get('ht') and row.get('r')}
-    columns = [(int(c.get('min'))-1, int(c.get('max')), float(c.get('width')))
-               for c in sheet.findall('{*}cols/{*}col') if c.get('width')]
-
-    def extent(anchor, xf):
-        start, end = anchor.find('{*}from'), anchor.find('{*}to')
-        if start is None or end is None or anchor.get('editAs') in ('oneCell', 'absolute'):
-            return None
-        def offset(node, key):
-            return int(node.findtext('{*}'+key, '0'))
-        a, b = offset(start,'col'), offset(end,'col')
-        c, d = offset(start,'row'), offset(end,'row')
-        default = round(float(defaults.get('defaultColWidth', 8.43))*8)
-        width = (b-a)*default + sum(max(0,min(b,j)-max(a,i))*(round(w*8)-default) for i,j,w in columns)
-        normal = float(defaults.get('defaultRowHeight', 15))
-        height = (d-c)*normal + sum(v-normal for r,v in heights.items() if c <= r < d)
-        w = width*EMU + offset(end,'colOff')-offset(start,'colOff')
-        h = round(height*12700) + offset(end,'rowOff')-offset(start,'rowOff')
-        if int(xf.get('rot','0')) % 10800000 == 5400000:
-            w,h = h,w
-        return max(0,w),max(0,h)
-    return extent
-
-
-def render(shape, children, picture, colors, bounds=None):
-    """各レイヤーの中心と親の座標系を保ち、グループの外にはみ出す引出線も含める。"""
-    size = dimensions(shape)
-    if not size:
-        return None
-    _, w, h = size
-    if bounds:
-        w,h = bounds
-    scale = min(1.5, 1800*EMU/max(w, h, 1))
+def render(group, children, picture, colors, cells):
+    """シート座標で1つの連結図を描く。セルを最背面に置き、図形の重なり順を保つ。"""
+    x0, y0, x1, y1 = bounds(group)
+    scale = min(1.5, 2400*EMU/max(x1-x0, y1-y0, 1))
+    unit = scale/EMU
     layers = []
     pixels = 0
 
-    def visit(node, cx, cy, sx, sy, depth):
+    def visit(node, cx, cy, sx, sy, depth, outer=None):
         nonlocal pixels
         if depth > 20 or len(layers) >= 500:
             raise ValueError('Excelの図形グループが複雑すぎます。')
         size = dimensions(node)
-        if not size:
+        if not size and not outer:
             return
-        xf, ew, eh = size
-        if not depth:
-            ew, eh = w, h
+        xf, ew, eh = size or (node, 0, 0)
+        if outer:
+            ew, eh = outer
         width, height = round(ew*sx), round(eh*sy)
         if min(width, height) < 0 or max(width, height, abs(cx), abs(cy)) > 6000:
             raise ValueError('Excelの図形の表示範囲が大きすぎます。')
@@ -218,6 +192,11 @@ def render(shape, children, picture, colors, bounds=None):
         stroke = color(line, colors, color(node.find('{*}style/{*}lnRef'), colors,
                                             (0, 0, 0, 255) if line is not None else None))
         weight = max(1, min(64, round((int(line.get('w', 12700)) if line is not None else 12700)*scale/EMU)))
+        if node.tag.endswith('}cxnSp') or kind == 'line':
+            path = transform(node, cx, cy, width, height, route(node))
+            if stroke:
+                layers.append((None, path, (stroke, weight, line)))
+            return
         pad = weight*4
         left, top, right, bottom = pad, pad, width+pad, height+pad
         box = (left, top, right, bottom)
@@ -231,12 +210,6 @@ def render(shape, children, picture, colors, bounds=None):
             if photo is None or not width or not height:
                 return
             layer.alpha_composite(photo.resize((width,height), Image.Resampling.LANCZOS), (left,top))
-        elif node.tag.endswith('}cxnSp') or kind == 'line':
-            points = [(left, top), (right, bottom)]
-            if kind.startswith(('bent','curved')):
-                mid = left + width/2
-                points[1:1] = [(mid, top), (mid, bottom)]
-            connector(draw, points, line, stroke, weight)
         else:
             if kind == 'borderCallout1':
                 values = [int(g.get('fmla').split()[-1])/100000 for g in geom.findall('.//{*}gd')
@@ -244,17 +217,30 @@ def render(shape, children, picture, colors, bounds=None):
                 if len(values) >= 4 and stroke:
                     points = [(cx-width/2+width*x, cy-height/2+height*y)
                               for y,x in (values[:2], values[2:4])]
-                    layers.append((None, points, (stroke, weight)))
+                    layers.append((None, points, (stroke, weight, None)))
             options = dict(fill=solid, outline=stroke, width=weight)
             if kind == 'ellipse':
                 draw.ellipse(box, **options)
             elif kind == 'roundRect':
                 draw.rounded_rectangle(box, min(width,height)/6, **options)
-            elif kind == 'downArrow':
-                draw.polygon([(left+width*x, top+height*y) for x,y in
-                              [(.25,0),(.75,0),(.75,.55),(1,.55),(.5,1),(0,.55),(.25,.55)]], **options)
+            elif kind in ARROWS:
+                points = [(.25,0),(.75,0),(.75,.55),(1,.55),(.5,1),(0,.55),(.25,.55)]
+                if kind in ('upDownArrow','leftRightArrow'):
+                    points = [(.5,0),(1,.3),(.75,.3),(.75,.7),(1,.7),(.5,1),(0,.7),(.25,.7),(.25,.3),(0,.3)]
+                if kind in ('upArrow','leftArrow'):
+                    points = [(x,1-y) for x,y in points]
+                if kind in ('leftArrow','rightArrow','leftRightArrow'):
+                    points = [(y,x) for x,y in points]
+                draw.polygon([(left+width*x, top+height*y) for x,y in points], **options)
             elif solid or stroke:
-                draw.rectangle(box, **options)
+                dash = node.find('{*}spPr/{*}ln/{*}prstDash')
+                if stroke and dash is not None and dash.get('val') != 'solid':
+                    if solid:
+                        draw.rectangle(box, fill=solid)
+                    connector(draw, [(left,top),(right,top),(right,bottom),(left,bottom),(left,top)],
+                              line, stroke, weight)
+                else:
+                    draw.rectangle(box, **options)
             body = node.find('{*}txBody')
             if body is not None:
                 label(draw, body, box, scale, colors, color(node.find('{*}style/{*}fontRef'), colors, 'black'))
@@ -266,13 +252,35 @@ def render(shape, children, picture, colors, bounds=None):
             layer = layer.rotate(rotation, expand=True, resample=Image.Resampling.BICUBIC)
         layers.append((layer, round(cx-layer.width/2), round(cy-layer.height/2)))
 
-    visit(shape, 0, 0, scale/EMU, scale/EMU, 0)
+    def cell_color(value, fallback):
+        if value in colors:
+            return '#'+colors[value]
+        return value or fallback
+
+    for cell, (left, top, right, bottom) in cells:
+        fg, bg, align = cell.style or (None, None, None)
+        face = font(min(128, max(6,round(cell.size*scale*4/3))), cell.bold)
+        w, h = round((right-left)*unit), round((bottom-top)*unit)
+        width = max(w, math.ceil(face.getlength(cell.text))+6)
+        pixels += width*h
+        if w <= 0 or h <= 0 or max(width, h) > 8192 or pixels > 8000000:
+            raise ValueError('図のセル範囲が大きすぎます。')
+        layer = Image.new('RGBA', (width,h))
+        draw = ImageDraw.Draw(layer)
+        if cell.shaded:
+            draw.rectangle((0,0,w-1,h-1), fill=cell_color(bg, '#eeeeee'))
+        anchor, x = {'center': ('mm',w/2), 'right': ('rm',w-3)}.get(align, ('lm',3))
+        draw.text((x,h/2), cell.text, fill=cell_color(fg,'black'), font=face, anchor=anchor)
+        layers.append((layer, round((left-x0)*unit), round((top-y0)*unit)))
+    for item in group:
+        visit(item.node, (item.x-x0)*unit, (item.y-y0)*unit, unit, unit, 0, (item.w,item.h))
     if not layers:
         return None
     points = [p for layer,x,y in layers for p in (x if layer is None else [(x,y),(x+layer.width,y+layer.height)])]
-    x0, y0 = (math.floor(min(axis))-1 for axis in zip(*points))
-    x1, y1 = (math.ceil(max(axis))+1 for axis in zip(*points))
-    if (x1-x0)*(y1-y0) > 8000000:
+    margin = max([4]+[style[1]*4 for layer,_,style in layers if layer is None])
+    x0, y0 = (math.floor(min(axis))-margin for axis in zip(*points))
+    x1, y1 = (math.ceil(max(axis))+margin for axis in zip(*points))
+    if max(x1-x0, y1-y0) > 8192 or (x1-x0)*(y1-y0) > 8000000:
         raise ValueError('Excelの図形の表示範囲が大きすぎます。')
     # エディターの最小幅で縦の矢印が極端に拡大されないよう左右に余白を足す。
     padding = max(0, math.ceil((48*scale-(x1-x0))/2))
@@ -281,7 +289,7 @@ def render(shape, children, picture, colors, bounds=None):
     canvas = Image.new('RGBA', (x1-x0, y1-y0))
     for layer,x,y in layers:
         if layer is None:
-            ImageDraw.Draw(canvas).line([(a-x0,b-y0) for a,b in x], fill=y[0], width=y[1])
+            connector(ImageDraw.Draw(canvas), [(a-x0,b-y0) for a,b in x], y[2], y[0], y[1])
         else:
             canvas.alpha_composite(layer, (x-x0,y-y0))
     if not canvas.getbbox():

@@ -38,6 +38,17 @@ def hidden_cells(sheet):
     return hidden, hidden_cols
 
 
+def style_color(value):
+    if value is None:
+        return None
+    if value.type == 'rgb':
+        return '#' + value.rgb[-6:]
+    if value.type == 'theme' and 0 <= value.theme < 10:
+        return ('lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3',
+                'accent4', 'accent5', 'accent6')[value.theme]
+    return None
+
+
 def read_rows(ws, sheet, hidden, hidden_cols, links):
     merged = {m.get('ref').split(':')[0] for m in sheet.findall('{*}mergeCells/{*}mergeCell')}
     # 値が未保存の式は、式や外部ファイル名を展開せずに欠落がわかるようにする。
@@ -62,7 +73,8 @@ def read_rows(ws, sheet, hidden, hidden_cols, links):
             cells.append(Cell(cell.row, cell.column, text, cell.font.sz or 11, cell.font.bold,
                               cell.coordinate in merged, bool(cell.fill.patternType),
                               cell.font.name in ('Consolas', 'Courier New', 'ＭＳ ゴシック', 'MS Gothic'),
-                              url))
+                              url, (style_color(cell.font.color), style_color(cell.fill.fgColor),
+                                    cell.alignment.horizontal)))
         if cells:
             rows.append(cells)
     # 値のないセルでも、ハイパーリンク自体に表示文字列がある場合がある。
@@ -129,7 +141,7 @@ def workbook_markdown(data, name, assets, widths, selected=None, preview=False):
                 sheet = xml(archive, path)
                 hidden = hidden_cells(sheet)
                 rows = read_rows(ws, sheet, *hidden, links.sheet_links(archive, path, sheet, index))
-                drawings = read_drawings(archive, path, assets, sheet, widths, hidden)
+                drawings = read_drawings(archive, path, assets, sheet, widths, hidden, rows)
                 if rows or drawings:
                     text = render_sheet(ws.title, rows, drawings, first=not parts,
                                         book_name=name if len(sheets) > 1 else None,

@@ -8,6 +8,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from potion.excel_drawings import Drawing, read_drawings
+from potion.excel_markdown import Cell
 from potion.storage import fingerprint, image_info
 
 SHEET = 'xl/worksheets/sheet1.xml'
@@ -32,7 +33,7 @@ def picture(ref='png', crop=''):
             f'<a:srcRect {crop}/></x:blipFill></x:pic>')
 
 
-def load(anchors, assets):
+def load(anchors, assets, rows=None):
     stream = io.BytesIO()
     with ZipFile(stream, 'w') as archive:
         archive.writestr(SHEET, f'<worksheet xmlns:r="{OFFICE}"><drawing r:id="diagram"/></worksheet>')
@@ -56,10 +57,41 @@ def load(anchors, assets):
         archive.writestr('xl/unused.png', image_bytes())
         archive.writestr('xl/media/vector.svg', '<svg/>')
     with ZipFile(stream) as archive:
-        return read_drawings(archive, SHEET, assets)
+        return read_drawings(archive, SHEET, assets, rows=rows)
 
 
 class ExcelDrawingTests(unittest.TestCase):
+    def test_connector_collects_nearby_photo_and_isolated_caption(self):
+        box = ('<x:sp><x:spPr><a:xfrm><a:ext cx="600075" cy="190500"/></a:xfrm>'
+               '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></x:spPr></x:sp>')
+        line = ('<x:cxnSp><x:spPr><a:xfrm><a:ext cx="638175" cy="0"/></a:xfrm>'
+                '<a:ln><a:tailEnd type="triangle"/></a:ln></x:spPr></x:cxnSp>')
+        photo = '<x:ext cx="190500" cy="190500"/>' + picture()
+        anchors = (anchor(4, 0, box) + anchor(4, 1, line) + anchor(4, 2, box)
+                   + anchor(4, 3, photo, 'oneCellAnchor') + anchor(10, 3, photo, 'oneCellAnchor'))
+        rows = [[Cell(r, 1, 'label', 11, False, False, False, False, link)]
+                for r, link in [(1, None), (4, None), (6, 'https://example.invalid/')]]
+        assets = {}
+        drawings = load(anchors, assets, rows)
+        self.assertEqual([row[0].row for row in rows], [1, 6])
+        self.assertEqual(len(drawings), 2)
+        data, (w, h) = image_info(assets[drawings[0].images[0]])
+        with Image.open(io.BytesIO(data)) as img:
+            self.assertEqual(img.getpixel((0, 0))[3], 0)
+            self.assertEqual(img.getpixel((30, h-27)), (255, 0, 0, 255))
+            self.assertEqual(img.getpixel((w-30, h-27)), (0, 0, 255, 255))
+        self.assertEqual(image_info(assets[drawings[1].images[0]])[0], image_bytes())
+
+    def test_connection_ids_override_distance(self):
+        box = ('<x:sp><x:nvSpPr><x:cNvPr id="7"/></x:nvSpPr>'
+               '<x:spPr><a:xfrm><a:ext cx="190500" cy="190500"/></a:xfrm>'
+               '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></x:spPr></x:sp>')
+        line = ('<x:cxnSp><x:nvCxnSpPr><x:cNvCxnSpPr><a:stCxn id="7"/>'
+                '<a:endCxn id="8"/></x:cNvCxnSpPr></x:nvCxnSpPr><x:spPr>'
+                '<a:xfrm><a:ext cx="638175" cy="0"/></a:xfrm><a:ln/></x:spPr></x:cxnSp>')
+        anchors = anchor(0, 0, box) + anchor(0, 2, line) + anchor(0, 5, box.replace('7', '8', 1))
+        self.assertEqual(len(load(anchors, {})), 1)
+
     def test_grouped_shapes_keep_text_runs_newlines_and_position(self):
         assets = {}
         text = '''<x:sp><x:txBody>

@@ -101,7 +101,6 @@ class Shared:
     def _rename_page(self, folder, body, index, index_lock):
         key = body['id']
         node = index.node(key, 'page')
-        index.require_editor(key)
         title = name(body['name'])
         path = _page_path(folder, key)
         # 編集開始と同じ順序で排他を取得し、画面で確認した版のタイトルだけを替える。
@@ -143,30 +142,12 @@ class Shared:
             _check_images(document)
             raw, _ = _encode(document, assets, {}, self.login)
 
-        def authorized_index():
-            value = Index(folder, self.login)
-            if action == 'rename' and value.node(body['id'])['kind'] == 'page':
-                value.require_editor(body['id'])
-            elif action in ('folder', 'create-page'):
-                if parent is not None:
-                    value.node(parent, 'folder')
-                value.require_editor(parent)
-            else:
-                value.require_owner()
-            return value
-
-        # 閲覧者はロックファイルへの書込みも行わない。排他取得後にも再確認する。
-        authorized_index()
         with SharedLock(_lock_path(folder, 'index'), self.login, index=True) as lock:
-            index = authorized_index()
+            index = Index(folder, self.login)
             target = None
-            if action == 'member':
-                index.set_member(body['login'], body['role'], body.get('id'))
-            elif action == 'access':
-                if body['role'] not in ('viewer', 'remove'):
-                    raise SharedError('既定のアクセス権が正しくありません。')
-                index.value['defaultRole'] = body['role']
-            elif action == 'rename' and index.node(body['id'])['kind'] == 'page':
+            if action in ('folder', 'create-page') and parent is not None:
+                index.node(parent, 'folder')
+            if action == 'rename' and index.node(body['id'])['kind'] == 'page':
                 self._rename_page(folder, body, index, lock)
                 return index.result(self.seen.read(folder.name), body['id'])
             elif action in ('rename', 'move', 'reorder'):
@@ -209,20 +190,18 @@ class Shared:
         sidecar = _lock_path(folder, key)
         lock = self.edits.get(session) if edit else None
         if edit:
-            index.require_editor(key)
             if lock:
                 lock.verify()
             else:
                 with SharedLock(_lock_path(folder, 'index'), self.login, index=True):
                     index = Index(folder, self.login)
                     index.node(key, 'page')
-                    index.require_editor(key)
                     lock = SharedLock(sidecar, self.login)
         try:
             # 先に排他を取得し、閲覧中に他の人が保存した内容も含めて読み直す。
             raw, page = _read_page(_page_path(folder, key))
             editor = self.login if edit else editor_name(sidecar)
-            result = {**page, 'id': key, 'revision': fingerprint(raw), 'role': index.roles[key],
+            result = {**page, 'id': key, 'revision': fingerprint(raw), 'role': index.role,
                       'code': 'POT-' + workspace + '-' + key, 'editor': editor}
             self.seen.mark(workspace, key, result['revision'])
             if edit:
@@ -239,7 +218,7 @@ class Shared:
         if body['action'] == 'history':
             return {'versions': [v for v in history.versions() if v['version'] != node['revision']]}
         raw = history.get(body['version'])
-        return {**_decode(raw), 'id': key, 'revision': fingerprint(raw), 'role': index.roles[key],
+        return {**_decode(raw), 'id': key, 'revision': fingerprint(raw), 'role': index.role,
                 'code': 'POT-' + folder.name + '-' + key, 'editor': None}
 
     def _save(self, session, body):
@@ -259,7 +238,6 @@ class Shared:
         _check_images(document)
         folder = self._folder(workspace)
         index = Index(folder, self.login)
-        index.require_editor(key)
         index.node(key, 'page')
         lock.verify()
         path = _page_path(folder, key)
@@ -274,10 +252,9 @@ class Shared:
             History(folder, key).backup(previous, page)
 
         revision = fingerprint(raw)
-        # 一覧の排他は準備が済んだ後の反映区間だけ。権限変更・削除との行き違いを防ぐ。
+        # 一覧の排他は準備が済んだ後の反映区間だけ。削除との行き違いを防ぐ。
         with SharedLock(_lock_path(folder, 'index'), self.login, index=True) as index_lock:
             index = Index(folder, self.login)
-            index.require_editor(key)
             node = index.node(key, 'page')
             if read_file(path) != previous:
                 raise ConflictError('保存中に共有ページが変更されました。上書きを中止しました。')
@@ -316,7 +293,7 @@ class Shared:
         workspace = identifier(body['workspace'])
         if action == 'tree':
             return Index(self._folder(workspace), self.login).result(self.seen.read(workspace))
-        if action in ('folder', 'member', 'create-page', 'access', 'delete', 'restore-trash', 'rename', 'move', 'reorder'):
+        if action in ('folder', 'create-page', 'delete', 'restore-trash', 'rename', 'move', 'reorder'):
             return self._change(self._folder(workspace), body)
         session = (client, workspace, identifier(body['id']))
         if action == 'read':

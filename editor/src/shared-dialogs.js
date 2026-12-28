@@ -1,5 +1,5 @@
 export const el=(tag,text='')=>{const node=document.createElement(tag);node.textContent=text;return node}
-export const roleLabels={owner:'管理者',editor:'編集者',viewer:'閲覧者',remove:'アクセス停止',inherit:'個別の設定を解除'}
+export const roleLabels={owner:'管理者',editor:'編集者'}
 
 export function formDialog(title,hint,submitLabel){
   const dialog=el('dialog'),form=el('form'),status=el('div'),footer=el('footer')
@@ -39,44 +39,9 @@ export function formDialog(title,hint,submitLabel){
   return {field,form,submit,status,show}
 }
 
-export function manageMembers(tree,node,update){
-  const hint=node?'個別の設定がない人は上位の権限を引き継ぎます。上位でアクセスを停止した場合は、そちらが優先されます。':
-    '個別に設定した人を表示しています。ほかの人には「参加範囲」の設定が適用されます。'
-  const dialog=formDialog(node?'アクセス権を変更':'メンバー管理', (node||tree).name+'　'+hint,'保存')
-  const list=el('div');list.className='shared-members'
-  const entries=(node||tree).members
-  if(entries.length)dialog.form.append(list)
-  const login=dialog.field('login','Windows ログインID')
-  login.maxLength=160
-  const roles=['viewer','editor','remove','inherit'].map(key=>[key,roleLabels[key]])
-  const role=dialog.field('role','権限',roles)
-  for(const member of entries){
-    const row=el(member.role==='owner'?'div':'button')
-    row.append(el('span',member.login),el('small',roleLabels[member.role]))
-    if(member.role!=='owner'){
-      row.type='button'
-      row.onclick=()=>{login.value=member.login;role.value=member.role;role.focus()}
-    }
-    list.append(row)
-  }
-  dialog.show(()=>{
-    if(!login.value.trim())throw Error('Windows ログインIDを入力してください。')
-    return update('member',{workspace:tree.id,id:node?.id,login:login.value.trim(),role:role.value})
-  })
-}
-
-export function manageAccess(tree,update){
-  const dialog=formDialog('参加範囲',tree.name+' に参加できる人を設定します。個別の権限と、NAS側のアクセス許可は変わりません。','保存')
-  const role=dialog.field('role','個別に登録していない人',[
-    ['viewer','共有コードで閲覧を許可する'],['remove','参加を許可しない']
-  ])
-  role.value=tree.defaultRole
-  dialog.show(()=>update('access',{workspace:tree.id,role:role.value}))
-}
-
 export function trashPage(tree,node,update){
   const suffix=node.kind==='folder'?'と配下のページ、フォルダをまとめて':'を'
-  const dialog=formDialog('ゴミ箱へ移動','「'+node.name+'」'+suffix+'共有一覧から外します。ワークスペースのゴミ箱から復元できます。','ゴミ箱へ移動')
+  const dialog=formDialog('ゴミ箱へ移動','「'+node.name+'」'+suffix+'共有一覧から外します。管理者がワークスペースのゴミ箱から復元できます。','ゴミ箱へ移動')
   dialog.submit.className='shared-danger'
   dialog.show(()=>update('delete',{workspace:tree.id,id:node.id,revision:node.revision,structure:tree.structure}))
 }

@@ -171,7 +171,7 @@ def _nodes(items, seen, *, deleted=False):
 
 def validate_index(value, workspace_id):
     fields = {'version', 'id', 'name', 'members', 'nodes', 'trash', 'defaultRole'}
-    _check(isinstance(value, dict) and set(value) == fields and value['defaultRole'] in ('viewer', 'remove'))
+    _check(isinstance(value, dict) and set(value) == fields and value['defaultRole'] in ('editor', 'viewer', 'remove'))
     _check(value['version'] == 1 and value['id'] == workspace_id)
     name(value['name'])
     _members(value['members'], workspace=True)
@@ -196,57 +196,30 @@ class Index:
         self.raw = None
         if create is not None:
             self.value = {'version': 1, 'id': folder.name, 'name': name(create), 'nodes': [],
-                          'defaultRole': 'viewer', 'trash': [], 'members': [{'login': login, 'role': 'owner'}]}
+                          'defaultRole': 'editor', 'trash': [], 'members': [{'login': login, 'role': 'owner'}]}
         else:
             self.raw = read_file(self.path)
             _check(len(self.raw) <= 4_000_000)
             self.value = json.loads(self.raw)
         validate_index(self.value, folder.name)
-        self.role = self._role(self.value, self.value['defaultRole'])
-        if self.role == 'remove':
-            raise SharedError('このワークスペースへのアクセス権がありません。')
+        # 旧版の個別設定はファイルに残すが、コードで参加する全員を編集者として扱う。
+        owner = next(m for m in self.value['members'] if m['role'] == 'owner')
+        self.role = 'owner' if owner['login'].casefold() == login.casefold() else 'editor'
         self.lookup = {item['id']: item for item in self.value['nodes']}
-        self.roles = {None: self.role}
-        for item in self.value['nodes']:
-            self.roles[item['id']] = self._role(item, self.roles[item['parent']])
-
-    def _role(self, item, inherited):
-        # 管理者は常に全体を管理できる。上位のアクセス禁止は子で解除しない。
-        if inherited in ('owner', 'remove') and item is not self.value:
-            return inherited
-        return next((m['role'] for m in item['members'] if m['login'].casefold() == self.login.casefold()),
-                    inherited)
 
     def require_owner(self):
         if self.role != 'owner':
             raise SharedError('この操作は管理者だけが行えます。')
 
-    def require_editor(self, key=None):
-        if self.roles.get(key) not in ('owner', 'editor'):
-            raise SharedError('閲覧専用です。管理者に編集権限をご確認ください。')
-
-    def set_member(self, login, role, key=None):
-        self.require_owner()
-        if role not in ('editor', 'viewer', 'remove', 'inherit'):
-            raise SharedError('アクセス権の指定が正しくありません。')
-        login = login_id(login)
-        if login.casefold() == self.login.casefold():
-            raise SharedError('管理者自身の権限は変更できません。')
-        members = (self.value if key is None else self.node(key))['members']
-        members[:] = [m for m in members if m['login'].casefold() != login.casefold()]
-        if role != 'inherit':
-            members.append({'login': login, 'role': role})
-
     def node(self, key, kind=None):
         item = self.lookup.get(identifier(key))
-        if not item or self.roles[key] == 'remove' or (kind and item['kind'] != kind):
+        if not item or (kind and item['kind'] != kind):
             raise SharedError('対象が存在しないか、アクセス権がありません。')
         return item
 
     def append(self, node):
         self.value['nodes'].append(node)
         self.lookup[node['id']] = node
-        self.roles[node['id']] = self._role(node, self.roles[node['parent']])
 
     def _restricted(self, parent):
         # 子を先に削除した後、親のアクセス権が変わってから親も削除された場合を含む。
@@ -271,7 +244,8 @@ class Index:
         return fingerprint(_encode([self.value['members'], self.value['defaultRole'], items]))
 
     def organize(self, body):
-        self.require_owner()
+        if body['action'] != 'rename':
+            self.require_owner()
         if body.get('structure') != self.structure():
             raise ConflictError('共有一覧が変わりました。一覧を更新してからもう一度お試しください。')
         action = body['action']
@@ -308,7 +282,6 @@ class Index:
         return []
 
     def delete(self, key, revision):
-        self.require_owner()
         root = self.node(key)
         if revision is not None and root.get('revision') != revision:
             raise ConflictError('このページは更新されました。一覧を読み直してから削除してください。')
@@ -363,17 +336,15 @@ class Index:
         owner = self.role == 'owner'
         nodes, trash = [], []
         for item in self.value['nodes']:
-            role = self.roles[item['id']]
-            if role != 'remove':
-                nodes.append({**item, 'code': code + '-' + item['id'], 'role': role,
-                              'members': item['members'] if owner else [],
-                              'unread': item['kind'] == 'page' and seen.get(item['id']) != item['revision']})
+            nodes.append({**item, 'code': code + '-' + item['id'], 'role': self.role,
+                          'members': [],
+                          'unread': item['kind'] == 'page' and seen.get(item['id']) != item['revision']})
         if owner:
             for entry in reversed(self.value['trash']):
                 root = entry['nodes'][0]
                 trash.append({'id': root['id'], 'kind': root['kind'], 'name': root['name'],
                               'deletedAt': entry['deletedAt']})
         return {'id': self.value['id'], 'name': self.value['name'], 'code': code, 'role': self.role,
-                'structure': self.structure() if owner else None,
-                'members': self.value['members'] if owner else [], 'target': target, 'nodes': nodes,
-                'defaultRole': self.value['defaultRole'], 'trash': trash}
+                'structure': self.structure(),
+                'members': [], 'target': target, 'nodes': nodes,
+                'defaultRole': 'editor', 'trash': trash}

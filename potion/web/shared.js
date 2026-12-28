@@ -1,6 +1,6 @@
 import {icon,iconButton} from './icons.js'
 import {foldBranch} from './sidebar.js'
-import {el,formDialog,roleLabels,manageMembers,manageAccess,trashPage,restoreTrash} from './shared-dialogs.js'
+import {el,formDialog,roleLabels,trashPage,restoreTrash} from './shared-dialogs.js'
 
 const byId=id=>document.getElementById(id)
 const canWrite=item=>['editor','owner'].includes(item.role)
@@ -139,9 +139,9 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
   function create(action,tree,parent=null){
     const join=action==='join',page=action==='create-page'
     const title={create:'ワークスペースを作成',join:'共有コードで参加',folder:'新しいフォルダ', 'create-page':'新しい共有ページ'}[action]
-    const hint=join?'同じ共有先を使うメンバーから受け取った共有コードまたは起動リンクを貼り付けてください。':
+    const hint=join?'同じ共有先を使うメンバーから受け取った共有コードまたは起動リンクを貼り付けてください。参加するとワークスペース全体を編集・削除できます。':
       tree?'作成先　'+tree.name+(parent?' / '+parent.name:''):
-      '共有先を使える人はコードで参加して閲覧できます。作成後は「参加範囲」で対象を限定できます。'
+      '共有コードで参加した全員が、ワークスペース内のページとフォルダを編集・削除できます。'
     const dialog=formDialog(title,hint,join?'参加':'作成')
     const input=dialog.field(join?'code':'name',join?'共有コード':page?'ページ名':tree?'フォルダ名':'ワークスペース名')
     input.maxLength=join?100:120
@@ -161,7 +161,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       if(copyLink)await link(result.nodes.find(node=>node.id===result.target).code)
     }
     if(!workspaces.size){
-      const dialog=formDialog('共有先を作成','個人ページを残し、新しいワークスペースにコピーします。同じ共有先の利用者はコードで参加して閲覧できます。','作成して共有')
+      const dialog=formDialog('共有先を作成','個人ページを残し、新しいワークスペースにコピーします。共有コードで参加した全員が編集・削除できます。','作成して共有')
       const input=dialog.field('name','ワークスペース名')
       input.maxLength=120
       dialog.show(async()=>{
@@ -232,7 +232,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     const branch=new Set([node.id])
     for(const item of tree.nodes)if(branch.has(item.parent))branch.add(item.id)
     const page=node.kind==='page'
-    if(tree.role==='owner'||page&&canWrite(node)){
+    if(canWrite(node)){
       items.push(['rename','edit','名前を変更',()=>{
         const label=page?'ページ名':'フォルダ名'
         const dialog=formDialog(label+'を変更',path(node),'変更')
@@ -247,13 +247,13 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
         })
         input.select()
       }])
+      items.push(['delete','trash','削除（ゴミ箱へ移動）',()=>trashPage(tree,node,update)],['divider'])
     }
     if(tree.role==='owner'){
-      items.push(['delete','trash','削除（ゴミ箱へ移動）',()=>trashPage(tree,node,update)],['divider'])
       const destinations=tree.nodes.filter(n=>n.kind==='folder'&&!branch.has(n.id)&&n.id!==node.parent).map(n=>[n.id,path(n)])
       if(node.parent)destinations.unshift(['root',tree.name+'（直下）'])
       if(destinations.length)items.push(['move','folder','別の階層へ移動',()=>{
-        const dialog=formDialog('移動先を選択',path(node)+' を移動します。移動先のアクセス権を引き継ぐため、配下のページを閲覧・編集できる人が変わる場合があります。','移動')
+        const dialog=formDialog('移動先を選択',path(node)+' を移動します。','移動')
         const select=dialog.field('parent','移動先',destinations)
         dialog.show(()=>update('move',{...args,parent:select.value==='root'?null:select.value}))
       }])
@@ -282,14 +282,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     const code=node?.code||tree.code
     items.push(['copy','copy','共有コードをコピー',()=>copyCode(code)],
       ['link','link','起動リンクをコピー',()=>link(code)])
-    if(tree.role==='owner'){
-      if(node)items.push(['permissions','person','アクセス権を変更',()=>manageMembers(tree,node,update)])
-      else items.push(
-        ['members','person','メンバー管理',()=>manageMembers(tree,null,update)],
-        ['access','layout','参加範囲',()=>manageAccess(tree,update)],
-        ['trash','trash','ゴミ箱',async()=>restoreTrash(await read(tree.id),update)]
-      )
-    }
+    if(!node&&tree.role==='owner')items.push(['trash','trash','ゴミ箱',async()=>restoreTrash(await read(tree.id),update)])
     items.push(['refresh','redo','一覧を更新',()=>refresh(tree.id)])
     menu(trigger,items)
   }
@@ -432,12 +425,6 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       ['link','link','共有リンクをコピー',()=>link(state.code)],
       ['copy','copy','共有コードをコピー',()=>copyCode(state.code)]
     ]
-    if(state.role==='owner')items.push(['permissions','person','アクセス権を変更',async()=>{
-      const tree=await read(state.workspace)
-      const page=tree.nodes.find(item=>item.id===state.id)
-      if(!page||tree.role!=='owner')throw Error('このページの権限を変更できません。')
-      manageMembers(tree,page,update)
-    }])
     menu(trigger,items)
   }
   // 参加先のうち、お気に入りに含まれるワークスペースの一覧だけを一度取得する。

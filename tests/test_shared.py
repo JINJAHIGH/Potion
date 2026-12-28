@@ -43,8 +43,13 @@ class SharedTests(unittest.TestCase):
     def run_action(self, action, user=None, **values):
         return (user or self.owner).dispatch({**self.address, 'action': action, **values})
 
-    def grant(self, role='editor'):
-        return self.run_action('member', login='b', role=role)
+    def legacy_role(self, role, key=None):
+        path = self.folder / 'workspace.json'
+        data = json.loads(path.read_bytes())
+        data['defaultRole'] = 'viewer'
+        item = data if not key else next(n for n in data['nodes'] if n['id'] == key)
+        item['members'].append({'login': 'B', 'role': role})
+        path.write_text(json.dumps(data), encoding='utf8')
 
     def save(self, revision, value, user=None):
         return self.run_action('save', user, id=self.key, revision=revision, document=value, assets={})
@@ -52,9 +57,6 @@ class SharedTests(unittest.TestCase):
     def test_rename_shared_title(self):
         node = self.page['nodes'][0]
         args = dict(id=self.key, name='新版', revision=node['revision'])
-        with self.assertRaises(SharedError):
-            self.run_action('rename', self.other, **args)
-        self.grant()
         before = self.path.read_bytes()
         self.run_action('edit', id=self.key)
         with self.assertRaises(SharedError):
@@ -73,8 +75,6 @@ class SharedTests(unittest.TestCase):
         with self.assertRaises(ConflictError):
             self.run_action('rename', **args)
         self.assertEqual(self.run_action('version', id=self.key, version=node['revision'])['document'], document('設計書'))
-        with self.assertRaises(SharedError):
-            self.run_action('delete', self.other, id=self.key)
         self.run_action('folder', name='新規')
         with self.assertRaises(ConflictError):
             self.run_action('delete', id=self.key, structure=self.page['structure'])
@@ -83,9 +83,9 @@ class SharedTests(unittest.TestCase):
         first = self.run_action('folder', name='元')
         key = first['target']
         args = dict(id=key, structure=first['structure'])
-        with self.assertRaises(SharedError):
-            self.run_action('rename', self.other, **args, name='無断変更')
-        renamed = self.run_action('rename', **args, name='資料')
+        joined = self.run_action('join', self.other, code=first['code'])
+        self.assertEqual(joined['structure'], first['structure'])
+        renamed = self.run_action('rename', self.other, **args, name='資料')
         self.assertEqual(renamed['nodes'][-1]['name'], '資料')
         self.assertEqual(renamed['nodes'][-1]['code'], first['nodes'][-1]['code'])
         with self.assertRaises(ConflictError):
@@ -114,11 +114,11 @@ class SharedTests(unittest.TestCase):
             for item in (self.team, folder, page):
                 joined = self.run_action('join', self.other, code=item['code'].lower())
                 self.assertEqual(joined['target'], None if item is self.team else item['id'])
-                self.assertEqual(joined['role'], 'viewer')
+                self.assertEqual(joined['role'], 'editor')
                 self.assertEqual(joined['members'], [])
             listing = self.run_action('tree', self.other)['nodes']
             self.assertEqual([n['id'] for n in listing], [n['id'] for n in target['nodes']])
-            self.assertTrue(all(n['role'] == 'viewer' for n in listing))
+            self.assertTrue(all(n['role'] == 'editor' for n in listing))
         # 個人の参加先一覧は共有先の停止中にも利用できる。
         with patch('potion.shared.Index', side_effect=AssertionError('共有先を開きました')):
             listing = self.run_action('list', self.other)
@@ -126,26 +126,19 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(self.other.store.names(), [])
         self.assertIsNone(self.run_action('read', self.other, id=self.key)['editor'])
 
-    def test_viewer_cannot_write_or_grant_rights(self):
-        for action in ('member', 'create-page', 'folder', 'edit', 'save'):
-            with self.subTest(action=action), self.assertRaises(SharedError):
-                self.run_action(action, self.other, id=self.key, login='A', role='editor', name='変更')
-        self.grant()
+    def test_joined_editor_can_delete_page_but_not_reorder(self):
+        joined = self.run_action('join', self.other, code=self.team['code'])
+        args = dict(id=self.key, structure=joined['structure'])
+        self.run_action('folder', name='追加')
+        with self.assertRaises(ConflictError):
+            self.run_action('delete', self.other, **args)
+        args['structure'] = self.run_action('tree', self.other)['structure']
         with self.assertRaises(SharedError):
-            self.run_action('member', self.other, login='A', role='remove')
-        with self.assertRaises(SharedError):
-            self.run_action('member', login='a', role='viewer')
-        self.assertEqual(self.run_action('tree', self.other)['role'], 'editor')
-        self.grant('remove')
-        with self.assertRaises(SharedError):
-            self.run_action('join', self.other, code=self.team['code'])
-        with self.assertRaises(SharedError):
-            self.run_action('read', self.other, id=self.key)
-        self.grant('viewer')
-        self.assertEqual(self.run_action('read', self.other, id=self.key)['role'], 'viewer')
+            self.run_action('reorder', self.other, direction=1, **args)
+        self.run_action('delete', self.other, **args)
+        self.assertEqual(self.run_action('tree')['trash'][0]['id'], self.key)
 
     def test_independent_editors_and_exact_client_release(self):
-        self.grant()
         second = self.run_action('create-page', self.other)['target']
         first = self.run_action('edit', id=self.key)
         self.assertEqual(self.run_action('read', self.other, id=self.key)['editor'], 'A')
@@ -190,15 +183,9 @@ except SharedError:
         self.assertIsNone(self.run_action('read', id=self.key)['editor'])
         self.run_action('edit', id=self.key)
 
-    def test_revoked_editor_and_lost_lock_preserve_private_recovery(self):
-        self.grant()
+    def test_lost_lock_preserves_private_recovery(self):
         opened = self.run_action('edit', self.other, id=self.key)
         original = self.path.read_bytes()
-        self.grant('viewer')
-        with self.assertRaises(SharedError):
-            self.save(opened['revision'], document('権限変更'), self.other)
-        self.assertEqual(self.path.read_bytes(), original)
-        self.grant()
         # 通信断で旧ハンドルの排他が失われ、別の端末が取得済みの状況を模擬。
         next(iter(self.other.edits.values())).close()
         self.run_action('edit', id=self.key)
@@ -266,32 +253,17 @@ except SharedError:
         current_history = self.run_action('history', id=self.key)['versions']
         self.assertEqual(current_history[0]['version'], revision)
 
-    def test_permissions_inherit_and_filter_pages_history_and_direct_codes(self):
-        self.run_action('access', role='remove')
-        with self.assertRaises(SharedError):
-            self.run_action('join', self.other, code=self.team['code'])
-        self.grant('viewer')
-        parent = self.run_action('folder', name='限定')['target']
-        self.run_action('member', login='B', role='editor', id=parent)
-        branch = self.run_action('create-page', self.other, parent=parent)
-        child = branch['target']
-        code = branch['nodes'][-1]['code']
-        self.assertEqual(branch['nodes'][-1]['role'], 'editor')
-        with self.assertRaises(SharedError):
-            self.run_action('create-page', self.other)
-        self.run_action('member', login='B', role='viewer', id=child)
-        self.assertEqual(self.run_action('read', self.other, id=child)['role'], 'viewer')
-        with self.assertRaises(SharedError):
-            self.run_action('edit', self.other, id=child)
-        self.run_action('member', login='B', role='inherit', id=child)
-        self.assertEqual(self.run_action('read', self.other, id=child)['role'], 'editor')
-        self.run_action('member', login='B', role='editor', id=child)
-        self.run_action('member', login='B', role='remove', id=parent)
-        visible = self.run_action('tree', self.other)['nodes']
-        self.assertEqual([n['id'] for n in visible], [self.key])
-        for action in ('read', 'edit', 'join', 'history', 'version'):
-            with self.subTest(action=action), self.assertRaises(SharedError):
-                self.run_action(action, self.other, id=child, code=code, version='a' * 64)
+    def test_legacy_permissions_do_not_restrict_invitees(self):
+        self.legacy_role('viewer')
+        self.legacy_role('remove', self.key)
+        path = self.folder / 'workspace.json'
+        before = path.read_bytes()
+        joined = self.run_action('join', self.other, code=self.page['nodes'][0]['code'])
+        self.assertEqual(joined['nodes'][0]['role'], 'editor')
+        self.assertEqual(path.read_bytes(), before)
+        opened = self.run_action('edit', self.other, id=self.key)
+        self.save(opened['revision'], document('参加者による編集'), self.other)
+        self.assertEqual(self.run_action('read', id=self.key)['document'], document('参加者による編集'))
 
     def test_trash_restores_whole_branch_with_history_and_no_live_edits(self):
         parent = self.run_action('folder', name='営業')['target']
@@ -299,14 +271,12 @@ except SharedError:
         opened = self.run_action('edit', id=child)
         self.run_action('save', id=child, revision=opened['revision'], document=document('営業資料'), assets={})
         with self.assertRaises(SharedError):
-            self.run_action('delete', id=parent)
+            self.run_action('delete', self.other, id=parent)
         self.run_action('release', id=child)
         with self.assertRaises(ConflictError):
             self.run_action('delete', id=child, revision=opened['revision'])
-        self.grant()
-        with self.assertRaises(SharedError):
-            self.run_action('delete', self.other, id=child)
-        trashed = self.run_action('delete', id=parent)
+        self.run_action('delete', self.other, id=parent)
+        trashed = self.run_action('tree')
         self.assertEqual(trashed['trash'][0]['id'], parent)
         self.assertEqual(self.run_action('tree', self.other)['trash'], [])
         for action in ('read', 'edit', 'history'):
@@ -326,10 +296,10 @@ except SharedError:
                 parent = self.run_action('folder', name='資料')['target']
                 child = self.run_action('create-page', parent=parent)['target']
                 if restricted == 'before':
-                    self.run_action('member', login='B', role='remove', id=parent)
+                    self.legacy_role('remove', parent)
                 self.run_action('delete', id=child)
                 if restricted == 'after':
-                    self.run_action('member', login='B', role='remove', id=parent)
+                    self.legacy_role('remove', parent)
                 self.run_action('delete', id=parent)
                 if restricted:
                     with self.assertRaises(SharedError):
@@ -338,8 +308,7 @@ except SharedError:
                 result = self.run_action('restore-trash', id=child)
                 self.assertEqual(result['nodes'][-1]['parent'], parent if restricted else None)
                 if restricted:
-                    with self.assertRaises(SharedError):
-                        self.run_action('read', self.other, id=child)
+                    self.assertEqual(self.run_action('read', self.other, id=child)['role'], 'editor')
 
     def test_unknown_history_and_corrupt_backup_cannot_replace_page(self):
         original = self.run_action('edit', id=self.key)

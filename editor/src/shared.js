@@ -61,8 +61,7 @@ function actionMenu(report){
   }
 }
 
-export async function copyCode(code){
-  const label=code.startsWith('potion://')?'起動リンク':'共有コード'
+export async function copyCode(code,label=code.startsWith('potion://')?'起動リンク':'共有コード'){
   try{await navigator.clipboard.writeText(code);window.Note.error(label+'をコピーしました')}
   catch{
     const dialog=formDialog(label,'Ctrl+C でコピーしてください。')
@@ -116,7 +115,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     label.setAttribute('aria-expanded',String(show))
     if(!!preferences.sharedCollapsed===show)savePreferences({sharedCollapsed:!show})
   }
-  function reveal(tree){
+  function reveal(tree,openTarget=true){
     remember(tree)
     expanded.add(tree.id)
     showSection(true)
@@ -126,13 +125,13 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     }
     draw()
     nav.querySelector(`[data-id="${tree.target||tree.id}"]`)?.scrollIntoView({block:'nearest'})
-    if(target?.kind==='page')open(tree.id,target.id,tree.name)
+    if(openTarget&&target?.kind==='page')open(tree.id,target.id,tree.name)
   }
   async function update(action,values){
     busy++
     try{
       const result=await api('shared',{action,...values})
-      reveal(result)
+      reveal(result,!['rename','move','reorder'].includes(action))
       return result
     }
     finally{busy--}
@@ -207,12 +206,68 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     ['create','cubes','新しいワークスペース',()=>create('create')],
     ['join','link','共有コードで参加',()=>create('join')]
   ]
+  function ancestors(tree,parent,items=new Map(tree.nodes.map(item=>[item.id,item]))){
+    const path=[tree]
+    for(let item=items.get(parent);item;item=items.get(item.parent))path.splice(1,0,item)
+    return path
+  }
+  function pathFor(state,index){
+    const tree=workspaces.get(state.workspace)
+    if(!tree?.nodes)return [state.name]
+    const page=tree.nodes.find(n=>n.id===state.id)
+    const path=ancestors(tree,page?.parent)
+    if(path[index]){
+      showSection(true)
+      for(const item of path.slice(0,index+1))expanded.add(item.id)
+      draw()
+      const row=nav.querySelector('[data-id="'+path[index].id+'"] button')
+      row?.focus();row?.scrollIntoView({block:'nearest'})
+    }
+    return path.map(item=>item.name)
+  }
+  function organize(items,tree,node){
+    const args={workspace:tree.id,id:node.id,structure:tree.structure}
+    const lookup=new Map(tree.nodes.map(item=>[item.id,item]))
+    const path=item=>ancestors(tree,item.parent,lookup).map(entry=>entry.name).concat(item.name).join(' / ')
+    const branch=new Set([node.id])
+    for(const item of tree.nodes)if(branch.has(item.parent))branch.add(item.id)
+    if(tree.role==='owner'){
+      if(node.kind==='folder')items.push(['rename','edit','名前を変更',()=>{
+        const dialog=formDialog('フォルダ名を変更',path(node),'変更')
+        const input=dialog.field('name','フォルダ名')
+        input.value=node.name;input.maxLength=120
+        dialog.show(()=>update('rename',{...args,name:input.value.trim()}))
+        input.select()
+      }])
+      const destinations=tree.nodes.filter(n=>n.kind==='folder'&&!branch.has(n.id)&&n.id!==node.parent).map(n=>[n.id,path(n)])
+      if(node.parent)destinations.unshift(['root',tree.name+'（直下）'])
+      if(destinations.length)items.push(['move','folder','別の階層へ移動',()=>{
+        const dialog=formDialog('移動先を選択',path(node)+' を移動します。移動先のアクセス権を引き継ぐため、配下のページを閲覧・編集できる人が変わる場合があります。','移動')
+        const select=dialog.field('parent','移動先',destinations)
+        dialog.show(()=>update('move',{...args,parent:select.value==='root'?null:select.value}))
+      }])
+      const siblings=tree.nodes.filter(n=>n.parent===node.parent)
+      const index=siblings.indexOf(node)
+      if(index>0)items.push(['up','up','上へ移動',()=>update('reorder',{...args,direction:-1})])
+      if(index+1<siblings.length)items.push(['down','arrowDown','下へ移動',()=>update('reorder',{...args,direction:1})])
+    }
+    items.push(['path','copy','パスをコピー',()=>copyCode(path(node),'パス')])
+    if(node.kind==='folder'&&branch.size>1){
+      const folders=tree.nodes.filter(item=>branch.has(item.id)&&item.kind==='folder')
+      const close=folders.every(item=>expanded.has(item.id))
+      items.push(['branch',close?'right':'down',close?'配下をすべて折りたたむ':'配下をすべて展開',()=>{
+        for(const item of folders)close?expanded.delete(item.id):expanded.add(item.id)
+        draw()
+      }])
+    }
+  }
   function nodeMenu(trigger,tree,node){
     const group=!node||node.kind==='folder',items=[]
     if(group&&canWrite(node||tree)){
       items.push(['create-page','file','新しい共有ページ',()=>create('create-page',tree,node)],
         ['folder','folder','新しいフォルダ',()=>create('folder',tree,node)])
     }
+    if(node)organize(items,tree,node)
     const code=node?.code||tree.code
     items.push(['copy','copy','共有コードをコピー',()=>copyCode(code)],
       ['link','link','起動リンクをコピー',()=>link(code)])
@@ -330,6 +385,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       branch(null,1)
     }
     render()
+    window.Note.refreshOutline?.()
     changed?.()
     if(focus)nav.querySelector(`[data-id="${focus.dataset.id}"] button`)?.focus({preventScroll:true})
   }
@@ -422,5 +478,5 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     }
     return failed
   }
-  return {render,publish,saved,sharePage,loadFavorites,favorite,searchEntries,loadSearch,join:code=>update('join',{code}),get busy(){return busy>0}}
+  return {render,publish,pathFor,saved,sharePage,loadFavorites,favorite,searchEntries,loadSearch,join:code=>update('join',{code}),get busy(){return busy>0}}
 }

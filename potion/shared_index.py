@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from .filesystem import inspect_path, read_file
 from .shared_lock import SharedError
-from .storage import atomic_write, ConflictError
+from .storage import atomic_write, ConflictError, fingerprint
 
 
 def identifier(value):
@@ -264,6 +264,49 @@ class Index:
                 return True
         return False
 
+    def structure(self):
+        # ページの本文更新だけで整理操作を止めない。親・権限・順序の変更は再確認する。
+        items = [{k: v for k, v in node.items() if k not in ('revision', 'icon') and (k != 'name' or node['kind'] == 'folder')}
+                 for node in self.value['nodes']]
+        return fingerprint(_encode([self.value['members'], self.value['defaultRole'], items]))
+
+    def organize(self, body):
+        self.require_owner()
+        if body.get('structure') != self.structure():
+            raise ConflictError('共有一覧が変わりました。一覧を更新してからもう一度お試しください。')
+        action = body['action']
+        root = self.node(body['id'])
+        if action == 'rename':
+            self.node(root['id'], 'folder')['name'] = name(body['name'])
+            return []
+        nodes = self.value['nodes']
+        ids = {root['id']}
+        branch = []
+        for item in nodes:
+            if item is root or item['parent'] in ids:
+                ids.add(item['id'])
+                branch.append(item)
+        keep = [item for item in nodes if item['id'] not in ids]
+        if action == 'move':
+            parent = body['parent']
+            if parent is not None:
+                self.node(parent, 'folder')
+            if parent in ids or parent == root['parent']:
+                raise SharedError('現在の親や自分の配下には移動できません。')
+            root['parent'] = parent
+            self.value['nodes'] = keep + branch
+            return branch
+        siblings = [item for item in nodes if item['parent'] == root['parent']]
+        offset = body.get('direction')
+        if type(offset) is not int or offset not in (-1, 1):
+            raise SharedError('移動方向が不正です。')
+        index = siblings.index(root) + offset
+        if not 0 <= index < len(siblings):
+            raise SharedError('これ以上移動できません。')
+        at = keep.index(siblings[index]) + int(offset == 1)
+        self.value['nodes'] = keep[:at] + branch + keep[at:]
+        return []
+
     def delete(self, key, revision):
         self.require_owner()
         root = self.node(key)
@@ -331,5 +374,6 @@ class Index:
                 trash.append({'id': root['id'], 'kind': root['kind'], 'name': root['name'],
                               'deletedAt': entry['deletedAt']})
         return {'id': self.value['id'], 'name': self.value['name'], 'code': code, 'role': self.role,
+                'structure': self.structure() if owner else None,
                 'members': self.value['members'] if owner else [], 'target': target, 'nodes': nodes,
                 'defaultRole': self.value['defaultRole'], 'trash': trash}

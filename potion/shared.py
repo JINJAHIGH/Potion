@@ -128,6 +128,10 @@ class Shared:
                 if body['role'] not in ('viewer', 'remove'):
                     raise SharedError('既定のアクセス権が正しくありません。')
                 index.value['defaultRole'] = body['role']
+            elif action in ('rename', 'move', 'reorder'):
+                target = body['id']
+                branch = index.organize(body)
+                require_idle([_lock_path(folder, item['id']) for item in branch if item['kind'] == 'page'])
             elif action == 'delete':
                 # 編集開始と同じ一覧ロックの内側で、配下の編集有無をまとめて確認する。
                 branch = index.delete(body['id'], body.get('revision'))
@@ -269,7 +273,7 @@ class Shared:
         workspace = identifier(body['workspace'])
         if action == 'tree':
             return Index(self._folder(workspace), self.login).result(self.seen.read(workspace))
-        if action in ('folder', 'member', 'create-page', 'access', 'delete', 'restore-trash'):
+        if action in ('folder', 'member', 'create-page', 'access', 'delete', 'restore-trash', 'rename', 'move', 'reorder'):
             return self._change(self._folder(workspace), body)
         session = (client, workspace, identifier(body['id']))
         if action == 'read':

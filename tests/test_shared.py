@@ -49,6 +49,30 @@ class SharedTests(unittest.TestCase):
     def save(self, revision, value, user=None):
         return self.run_action('save', user, id=self.key, revision=revision, document=value, assets={})
 
+    def test_organize_folders(self):
+        first = self.run_action('folder', name='元')
+        key = first['target']
+        args = dict(id=key, structure=first['structure'])
+        with self.assertRaises(SharedError):
+            self.run_action('rename', self.other, **args, name='無断変更')
+        renamed = self.run_action('rename', **args, name='資料')
+        self.assertEqual(renamed['nodes'][-1]['name'], '資料')
+        self.assertEqual(renamed['nodes'][-1]['code'], first['nodes'][-1]['code'])
+        with self.assertRaises(ConflictError):
+            self.run_action('rename', **args, name='古い一覧')
+        top = self.run_action('reorder', id=key, direction=-1, structure=renamed['structure'])
+        self.assertEqual(top['nodes'][0]['id'], key)
+        nested = self.run_action('folder', parent=key, name='下位')
+        with self.assertRaises(SharedError):
+            self.run_action('move', id=key, parent=nested['target'], structure=nested['structure'])
+        moved = self.run_action('move', id=self.key, parent=key, structure=nested['structure'])
+        self.assertEqual(moved['nodes'][-1]['parent'], key)
+        self.run_action('edit', id=self.key)
+        other = self.run_action('folder', name='別の階層')
+        with self.assertRaises(SharedError):
+            self.run_action('move', id=key, parent=other['target'], structure=other['structure'])
+        self.assertEqual(self.run_action('tree')['structure'], other['structure'])
+
     def test_lightweight_list_and_read_only_join(self):
         parent = self.run_action('folder', name='仕様')
         target = self.run_action('create-page', parent=parent['target'], document=document('受入条件'))

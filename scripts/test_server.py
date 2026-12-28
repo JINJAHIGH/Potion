@@ -74,6 +74,9 @@ def run(folder):
     store = Store(folder)
     store.acquire()
     server = Server(store, local=folder)
+    if '--intro' in sys.argv:
+        tabs = [store.create()['id'] for _ in range(2)]
+        server.preferences.update({'tabs': tabs, 'activeTab': tabs[1]})
     if '--window' in sys.argv:
         from potion.app import find_edge
         from potion.window_bar import WindowBars
@@ -174,6 +177,10 @@ def run_shared(folder):
 with tempfile.TemporaryDirectory(prefix='potion-test-') as folder:
     if '--shared' in sys.argv:
         run_shared(folder)
+    elif '--intro' in sys.argv and '--simulate-nas' in sys.argv:
+        from unittest.mock import patch
+        with patch('potion.filesystem.is_shared', return_value=True):
+            run(folder)
     elif '--opening' in sys.argv:
         # 個人保管庫と、その隣の共有保管庫を同じ一時領域で破棄する。
         run(str(Path(folder) / 'user1'))

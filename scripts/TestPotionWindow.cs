@@ -36,7 +36,7 @@ internal static class TestPotionWindow
     static async Task Ready(PotionWindow window)
     {
         await Wait(window, @"window===top && location.hostname==='127.0.0.1' && window.chrome?.webview &&
-            window.noteEditor?.isEditable &&
+            !document.getElementById('opening') && window.noteEditor?.isEditable &&
             document.querySelector('#status')?.textContent.match(/^(未入力|保存済み)$/) &&
             document.querySelector('#tab-bar.integrated') && !document.querySelector('#window-controls').hidden");
     }

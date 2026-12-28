@@ -6,6 +6,7 @@ import {initPageSearch} from './page-search.js'
 import {showTemplates} from './templates.js'
 import {diagramPending,ownsDiagram,focusDiagram} from './diagram-window.js'
 import './editor.js'
+import {prepareOpening} from './opening.js'
 import {showSettings,applyAppearance} from './settings.js'
 import {Autosave,saveTransport} from './autosave.js'
 import {initSidebar} from './sidebar.js'
@@ -18,6 +19,7 @@ import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 const byId=id=>document.getElementById(id)
 const launchParams=new URLSearchParams(location.search),launch={id:launchParams.get('page'),source:launchParams.get('source'),nonce:launchParams.get('transfer')}
 const detachedWindow=!!launch.nonce
+const opening=prepareOpening(!detachedWindow&&!!location.hash)
 setupIcons();setupFormatTooltips()
 const token=location.hash.slice(1)||sessionStorage.getItem('potion-token')
 if(token) sessionStorage.setItem('potion-token',token)
@@ -1095,6 +1097,8 @@ async function start(){
   const incoming=launchParams.get('open')==='1'?api('external-open',{queued:true}).catch(error=>({error})):null
   const listing=api('list',{brief:true})
   try{preferences=await api('preferences')}catch(error){preferencesReady=false;settingsError=error}
+  applyAppearance(preferences)
+  opening.play()
   if(preferences.keepHistory!==false&&preferences.recentPages?.some(key=>key.startsWith('file:'))){
     try{
       const files=await api('external-recent')
@@ -1160,4 +1164,4 @@ async function start(){
   api('recoveries').then(renderRecoveries).catch(report)
 }
 initWindowBar(api,flushPreferences,report,closeCurrentTab)
-start().catch(error=>{byId('status').textContent='開けません';report(error)})
+start().catch(error=>{opening.stop();byId('status').textContent='開けません';report(error)})

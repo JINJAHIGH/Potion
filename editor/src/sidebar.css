@@ -63,3 +63,14 @@
   #workspace.sidebar-open #sidebar{animation:drawer-enter .4s cubic-bezier(.215,.61,.355,1)}
   @keyframes drawer-enter{from{transform:translateX(-100%)}to{transform:none}}
 }
+
+#opening{position:fixed;inset:0;z-index:10000;overflow:hidden;background:white;animation:opening-timeout 0s 7s forwards}
+@media(prefers-color-scheme:dark){#opening:empty{background:black}}
+.dark #opening{background:black}
+#opening.playing{background:transparent;animation:none}
+#opening.playing::before{content:"";position:absolute;inset:0;background:white;opacity:var(--cover,1)}
+.dark #opening.playing::before{background:black}
+#opening canvas{position:absolute;left:50%;top:50%;margin:-278px -240px;transform-origin:240px 278px;width:480px;height:400px;image-rendering:pixelated}
+#opening.playing ~ #workspace .brand img{visibility:hidden}
+@keyframes opening-timeout{to{visibility:hidden}}
+@media(prefers-reduced-motion:reduce){#opening{display:none}}

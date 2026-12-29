@@ -2,6 +2,10 @@
 
 Potionのソースと自作アイコンはリポジトリのMIT Licenseで提供する。
 
+## Excelの図形データ
+
+標準図形の数式と輪郭は、[Apache POI 5.5.1 の DrawingML 定義](https://raw.githubusercontent.com/apache/poi/REL_5_5_1/poi/src/main/resources/org/apache/poi/sl/draw/geom/presetShapeDefinitions.xml)から抽出し、描画に不要な要素を除いて `potion/excel_presets.json` に変換したものです。描画処理はPotionで実装しています。原本のXMLを指定して `python scripts/excel_presets.py build/presetShapeDefinitions.xml` で再生成できます。ツールが原本のSHA-256を照合します。Apache-2.0とECMA-376の記載、著作権通知は `licenses/Apache-POI-LICENSE.txt` と `licenses/Apache-POI-NOTICE.txt` に保管しています。
+
 ## 数式・PDFの同梱資材
 
 - KaTeX 0.19.4（MIT）のMathML出力を使います。通知は `licenses/KaTeX.txt` にあります。

@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 from potion.filesystem import inspect_paths
 
 REQUIRED = ('scripts/build_webview.py', 'scripts/PotionWindow.cs', 'scripts/PotionFrame.cs', 'scripts/PotionOpen.cs',
-            'assets/potion.ico', 'potion.py', 'potion/native/shell.ps1', 'potion/native/PotionShell.cs',
+            'potion/excel_presets.json', 'assets/potion.ico', 'potion.py', 'potion/native/shell.ps1', 'potion/native/PotionShell.cs',
             'editor/src/index.html', 'editor/vendor/vendor.js', 'editor/vendor/mermaid.js',
             'editor/vendor/katex.js', 'editor/vendor/pdf.js', 'editor/vendor/pdf.worker.js')
 

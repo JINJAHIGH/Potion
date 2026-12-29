@@ -57,6 +57,7 @@ class StagingTests(unittest.TestCase):
                 bundled = {arg for arg in command if arg.endswith(':window')}
                 self.assertEqual(bundled, {str(window.return_value/name) + ':window' for name in build.WINDOW_FILES})
                 self.assertIn('--onefile', command)
+                self.assertIn(str(root/'potion/excel_presets.json') + ':potion', command)
                 self.assertIn(str(root/'potion/web/*.js') + ':potion/web', command)
                 self.assertNotIn(str(root/'potion/web') + ':potion/web', command)
                 data = [command[i+1].rsplit(':', 1)[0] for i, arg in enumerate(command) if arg == '--add-data']

@@ -55,6 +55,7 @@ def main():
     # 画面・常駐処理の実行ファイルだけを選び、別途配布する文書や通知は取り込まない。
     for folder, patterns in (
         ('potion/web', ('*.js', '*.css', 'index.html', 'emoji-*.json', 'potion.png', 'favicon.ico')),
+        ('potion', ('excel_presets.json',)),
         ('potion/native', ('shell.ps1', 'PotionShell.cs')),
     ):
         for pattern in patterns:

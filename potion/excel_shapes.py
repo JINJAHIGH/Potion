@@ -1,13 +1,15 @@
 """DrawingMLの表示座標を親グループから変換し、重なり順にPNGへ合成する。"""
+import colorsys
 import io
 import math
 import os
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-from .excel_layout import ARROWS, EMU, bounds, dimensions, route, transform
+from .excel_geometry import outline
+from .excel_layout import EMU, bounds, dimensions, route
 COLORS = dict(dk1='000000', lt1='FFFFFF', dk2='44546A', lt2='E7E6E6',
               accent1='4472C4', accent2='ED7D31', accent3='A5A5A5',
               accent4='FFC000', accent5='5B9BD5', accent6='70AD47')
@@ -22,6 +24,14 @@ def palette(theme):
     for alias, key in [('bg1', 'lt1'), ('bg2', 'lt2'), ('tx1', 'dk1'), ('tx2', 'dk2')]:
         colors[alias] = colors[key]
     return colors
+
+
+def _shade(channel, factor, tint):
+    # DrawingML の shade / tint は線形RGB上で計算する。
+    v = channel/255
+    light = v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4
+    light = 1-(1-light)*factor if tint else light*factor
+    return 255*(12.92*light if light <= .0031308 else 1.055*light**(1/2.4)-.055)
 
 
 def color(node, colors, default=None):
@@ -46,10 +56,12 @@ def color(node, colors, default=None):
         for mod in c:
             v = int(mod.get('val', '0')) / 100000
             key = mod.tag.split('}')[-1]
-            if key in ('shade', 'lumMod'):
-                rgb = [i * v for i in rgb]
-            elif key == 'lumOff':
-                rgb = [i + 255 * v for i in rgb]
+            if key in ('lumMod', 'lumOff'):
+                h, l, s = colorsys.rgb_to_hls(*(i/255 for i in rgb))
+                l = l*v if key == 'lumMod' else l+v
+                rgb = [i*255 for i in colorsys.hls_to_rgb(h, max(0, min(1, l)), s)]
+            elif key in ('shade', 'tint'):
+                rgb = [_shade(i, max(0, min(1, v)), key == 'tint') for i in rgb]
             elif key == 'alpha':
                 alpha = 255 * v
         return tuple(max(0, min(255, round(i))) for i in [*rgb, alpha])
@@ -57,9 +69,11 @@ def color(node, colors, default=None):
 
 
 @lru_cache(maxsize=80)
-def font(size, bold):
+def font(size, bold, family=None):
     root = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
-    for face, index in [('BIZ-UDGothicB.ttc' if bold else 'BIZ-UDGothicR.ttc', 1),
+    preferred = [('meiryob.ttc' if bold else 'meiryo.ttc', 2 if family == 'Meiryo UI' else 0)] if family in (
+        'Meiryo UI', 'Meiryo', 'メイリオ') else []
+    for face, index in preferred + [('BIZ-UDGothicB.ttc' if bold else 'BIZ-UDGothicR.ttc', 1),
                         ('meiryob.ttc' if bold else 'meiryo.ttc', 0), ('msgothic.ttc', 0)]:
         try:
             return ImageFont.truetype(str(root / face), size, index=index)
@@ -91,16 +105,20 @@ def label(draw, body, box, scale, colors, ink):
                 style = p.find('{*}pPr/{*}defRPr')
             attrs = style.attrib if style is not None else {}
             size = min(300, max(5, round(int(attrs.get('sz', 1100))*scale/75)))
-            face = font(size, attrs.get('b') in ('1', 'true'))
+            typeface = style.find('{*}ea') if style is not None else None
+            if typeface is None and style is not None:
+                typeface = style.find('{*}latin')
+            family = typeface.get('typeface') if typeface is not None else None
+            face = font(size, attrs.get('b') in ('1', 'true'), family)
             fill = color(style, colors, ink)
             # 英数字を含む短いラベルはランごとに配置し、長い行だけ折り返す。
-            for part in (text,) if face.getlength(text) <= right-left else text:
+            for part in (text,) if face.getlength(text) <= (right-left)*1.06 else text:
                 length = face.getlength(part)
-                if runs and width+length > (right-left)*1.04:
+                if runs and width+length > (right-left)*1.06:
                     lines.append((runs, width, height, align))
                     runs, width, height = [], 0, 0
                 runs.append((part, face, fill, length))
-                height = max(height, size*1.18)
+                height = max(height, size*(1.55 if family == 'Meiryo UI' else 1.18))
                 width += length
         lines.append((runs, width, height, align))
     anchor = props.get('anchor', 't') if props is not None else 't'
@@ -143,17 +161,50 @@ def connector(draw, points, line, stroke, weight):
             draw.polygon([*wings, end], fill=stroke)
 
 
+def _paint(layer, paths, left, top, solid, stroke, weight, line):
+    # 小さい図形の曲線・細線は大きく描いてから縮小する。
+    scale = 3 if layer.width*layer.height <= 300000 else 1
+    size = layer.width*scale, layer.height*scale
+    target = Image.new('RGBA', size) if scale > 1 else layer
+    draw = ImageDraw.Draw(target)
+    strokes = []
+    for mode, border, parts in paths:
+        lines = [[(round((left+x)*scale), round((top+y)*scale)) for x, y in points]
+                 for points in parts if len(points) >= 2]
+        if solid and mode != 'none':
+            level = {'darkenLess': .8, 'darken': .6, 'lighten': .6, 'lightenLess': .8}.get(mode, 1)
+            base = 255 if mode.startswith('lighten') else 0
+            fill = tuple(round(base+(v-base)*level) for v in solid[:3]) + (solid[3],)
+            if len(lines) == 1:
+                draw.polygon(lines[0], fill=fill)
+            elif lines:
+                # ドーナツや枠は内周をくり抜き、背面の画像を残す。
+                mask = Image.new('L', size)
+                for points in lines:
+                    part = Image.new('L', size)
+                    ImageDraw.Draw(part).polygon(points, fill=255)
+                    mask = ImageChops.difference(mask, part)
+                target.paste(fill, (0, 0, *size), mask)
+        if stroke and border:
+            strokes.extend(lines)
+    # 雲形の連続した丸など、後から描く塗りで輪郭が消えないようにする。
+    for points in strokes:
+        connector(draw, points, line, stroke, weight*scale)
+    if scale > 1:
+        layer.paste(target.resize(layer.size, Image.Resampling.LANCZOS))
+
+
 def render(group, children, picture, colors, cells, grid, fills):
     """シート座標で1つの連結図を描く。セルを最背面に置き、図形の重なり順を保つ。"""
     x0, y0, x1, y1 = bounds(group)
     scale = min(1.5, 2400*EMU/max(x1-x0, y1-y0, 1))
     unit = scale/EMU
     sheet_x, sheet_y = x0, y0
-    translucent = set()
+    translucent = {}
     layers = []
     pixels = 0
 
-    def visit(node, cx, cy, sx, sy, depth, outer=None):
+    def visit(node, cx, cy, sx, sy, depth, outer=None, parent=(0, False, False)):
         nonlocal pixels
         if depth > 20 or len(layers) >= 500:
             raise ValueError('Excelの図形グループが複雑すぎます。')
@@ -166,8 +217,18 @@ def render(group, children, picture, colors, cells, grid, fills):
         width, height = round(ew*sx), round(eh*sy)
         if min(width, height) < 0 or max(width, height, abs(cx), abs(cy)) > 6000:
             raise ValueError('Excelの図形の表示範囲が大きすぎます。')
-        rotation = -int(xf.get('rot', '0'))/60000
-        flip_x, flip_y = (xf.get(k) in ('1', 'true') for k in ('flipH', 'flipV'))
+        angle, mirror_x, mirror_y = parent
+        local = int(xf.get('rot', '0'))/60000
+        rotation = angle + (-local if mirror_x != mirror_y else local)
+        flip_x = mirror_x ^ (xf.get('flipH') in ('1', 'true'))
+        flip_y = mirror_y ^ (xf.get('flipV') in ('1', 'true'))
+
+        def place(x, y):
+            a = math.radians(rotation)
+            x = -x if flip_x else x
+            y = -y if flip_y else y
+            return cx+x*math.cos(a)-y*math.sin(a), cy+x*math.sin(a)+y*math.cos(a)
+
         if node.tag.endswith('}grpSp'):
             off, ext = xf.find('{*}chOff'), xf.find('{*}chExt')
             if off is None or ext is None:
@@ -183,7 +244,7 @@ def render(group, children, picture, colors, cells, grid, fills):
                     continue
                 x = (int(pos.get('x'))+cw/2-int(off.get('x')))*dx-width/2
                 y = (int(pos.get('y'))+ch/2-int(off.get('y')))*dy-height/2
-                visit(child, cx+x, cy+y, dx, dy, depth+1)
+                visit(child, *place(x, y), dx, dy, depth+1, parent=(rotation, flip_x, flip_y))
             return
 
         geom = node.find('{*}spPr/{*}prstGeom')
@@ -195,66 +256,59 @@ def render(group, children, picture, colors, cells, grid, fills):
                                             (0, 0, 0, 255) if line is not None else None))
         weight = max(1, min(64, round((int(line.get('w', 12700)) if line is not None else 12700)*scale/EMU)))
         if node.tag.endswith('}cxnSp') or kind == 'line':
-            path = transform(node, cx, cy, width, height, route(node))
+            if kind.startswith('curvedConnector'):
+                _, curves = outline(kind, geom, width, height)
+                path = [place(x-width/2, y-height/2) for x, y in curves[0][2][0]]
+            else:
+                path = [place((x-.5)*width, (y-.5)*height) for x, y in route(node)]
             if stroke:
                 layers.append((None, path, (stroke, weight, line)))
             return
-        pad = weight*4
-        left, top, right, bottom = pad, pad, width+pad, height+pad
-        box = (left, top, right, bottom)
-        pixels += (width+2*pad)*(height+2*pad)
-        if pixels > 16000000 or (width+2*pad)*(height+2*pad) > 5000000:
+        is_photo = node.tag.endswith('}pic')
+        left = top = weight*4
+        if not is_photo:
+            text_box, paths = outline(kind, geom, width, height)
+            # 突き出す先端や引出線にも領域を確保。回転・反転の中心は元の矩形の中心。
+            for _, _, parts in paths:
+                for points in parts:
+                    for x, y in points:
+                        left = max(left, math.ceil(max(-x, x-width))+weight*2)
+                        top = max(top, math.ceil(max(-y, y-height))+weight*2)
+        area = (width+2*left)*(height+2*top)
+        pixels += area
+        if pixels > 16000000 or area > 5000000 or max(width+2*left, height+2*top) > 8192:
             raise ValueError('Excelの図形が大きすぎます。')
-        layer = Image.new('RGBA', (width+2*pad, height+2*pad))
-        draw = ImageDraw.Draw(layer)
-        if node.tag.endswith('}pic'):
+        layer = Image.new('RGBA', (width+2*left, height+2*top))
+        if is_photo:
             photo = picture(node)
             if photo is None or not width or not height:
                 return
             layer.alpha_composite(photo.resize((width,height), Image.Resampling.LANCZOS), (left,top))
         else:
-            if kind == 'borderCallout1':
-                values = [int(g.get('fmla').split()[-1])/100000 for g in geom.findall('.//{*}gd')
-                          if g.get('fmla','').startswith('val ')]
-                if len(values) >= 4 and stroke:
-                    points = [(cx-width/2+width*x, cy-height/2+height*y)
-                              for y,x in (values[:2], values[2:4])]
-                    layers.append((None, points, (stroke, weight, None)))
-            options = dict(fill=solid, outline=stroke, width=weight)
-            if kind == 'ellipse':
-                draw.ellipse(box, **options)
-            elif kind == 'roundRect':
-                draw.rounded_rectangle(box, min(width,height)/6, **options)
-            elif kind in ARROWS:
-                points = [(.25,0),(.75,0),(.75,.55),(1,.55),(.5,1),(0,.55),(.25,.55)]
-                if kind in ('upDownArrow','leftRightArrow'):
-                    points = [(.5,0),(1,.3),(.75,.3),(.75,.7),(1,.7),(.5,1),(0,.7),(.25,.7),(.25,.3),(0,.3)]
-                if kind in ('upArrow','leftArrow'):
-                    points = [(x,1-y) for x,y in points]
-                if kind in ('leftArrow','rightArrow','leftRightArrow'):
-                    points = [(y,x) for x,y in points]
-                draw.polygon([(left+width*x, top+height*y) for x,y in points], **options)
-            elif solid or stroke:
-                dash = node.find('{*}spPr/{*}ln/{*}prstDash')
-                if stroke and dash is not None and dash.get('val') != 'solid':
-                    if solid:
-                        draw.rectangle(box, fill=solid)
-                    connector(draw, [(left,top),(right,top),(right,bottom),(left,bottom),(left,top)],
-                              line, stroke, weight)
-                else:
-                    draw.rectangle(box, **options)
-            body = node.find('{*}txBody')
-            if body is not None:
-                label(draw, body, box, scale, colors, color(node.find('{*}style/{*}fontRef'), colors, 'black'))
+            _paint(layer, paths, left, top, solid, stroke, weight, line)
         if flip_x:
             layer = layer.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         if flip_y:
             layer = layer.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        if not is_photo and (body := node.find('{*}txBody')) is not None:
+            l, t, r, b = text_box
+            if flip_x:
+                l, r = width-r, width-l
+            if flip_y:
+                t, b = height-b, height-t
+            box = left+l, top+t, left+r, top+b
+            ink = color(node.find('{*}style/{*}fontRef'), colors, 'black')
+            label(ImageDraw.Draw(layer), body, box, scale, colors, ink)
         if rotation:
-            layer = layer.rotate(rotation, expand=True, resample=Image.Resampling.BICUBIC)
-        if not node.tag.endswith('}pic') and solid and 0 < solid[3] < 255:
-            translucent.add(len(layers))
-        layers.append((layer, round(cx-layer.width/2), round(cy-layer.height/2)))
+            layer = layer.rotate(-rotation, expand=True, resample=Image.Resampling.BICUBIC)
+        x, y = round(cx-layer.width/2), round(cy-layer.height/2)
+        if (left > weight*4 or top > weight*4 or kind == 'arc') and (area := layer.getbbox()):
+            # 非対称の吹き出しや円弧を回転するために確保した余白だけを除く。
+            x, y = x+area[0], y+area[1]
+            layer = layer.crop(area)
+        if not is_photo and solid and 0 < solid[3] < 255:
+            translucent[len(layers)] = solid[3]
+        layers.append((layer, x, y))
 
     def cell_color(value, fallback):
         if value in colors:
@@ -295,9 +349,9 @@ def render(group, children, picture, colors, cells, grid, fills):
     # 写真の透明部分と図形の外側にはシートの背景を描かない。
     if translucent:
         mask = Image.new('L', canvas.size)
-        for index in translucent:
+        for index, opacity in translucent.items():
             layer, x, y = layers[index]
-            alpha = layer.getchannel('A').point(lambda a: 255 if a else 0)
+            alpha = layer.getchannel('A').point(lambda a: 255 if a >= opacity/2 else 0)
             mask.paste(alpha, (x-x0, y-y0), alpha)
         background = Image.new('RGB', canvas.size, 'white')
         draw = ImageDraw.Draw(background)

@@ -5,6 +5,8 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from .excel_markdown import BULLET
+
 EMU = 9525
 
 
@@ -347,6 +349,9 @@ def nearby_cells(groups, rows, grid):
                 c.size > 13 or '\n' in c.text or (c.bold and not header) for c in row)):
             continue
         if not header and (before or after):
+            # 見出し・本文に続く箇条書きは、直下の画像に触れても編集できるようにする。
+            if before and BULLET.match(row[0].text.lstrip()):
+                continue
             other = rows[j-1 if before else j+1]
             if number.fullmatch(other[0].text) or len(other) > 2 or len(row) > 2 or abs(row[0].col-other[0].col)>1 or any(
                     abs(k-j)==2 and abs(rows[k][0].row-r)==2 for k in (j-2,j+2) if 0<=k<len(rows)):

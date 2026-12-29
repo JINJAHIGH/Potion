@@ -81,5 +81,5 @@ class Links:
                 return match[0]
             sheet, row = self.destinations[int(match[1])-1]
             n = bisect_right(self.headings, (sheet, row)) - 1
-            return '](#potion-heading-' + str(max(0, n)) + ')'
-        return re.sub(r'\]\(#potion-cell-([1-9]\d{0,6})\)', replace, text)
+            return match[0].replace('#potion-cell-'+match[1], '#potion-heading-'+str(max(0, n)))
+        return re.sub(r'(?:\]\(|href=")#potion-cell-([1-9]\d{0,6})[)"]', replace, text)

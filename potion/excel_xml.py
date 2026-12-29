@@ -1,4 +1,4 @@
-"""Excelのパッケージ内部だけでシートや図の参照を解決する。"""
+"""Officeのパッケージ内部だけでシートや図の参照を解決する。"""
 import posixpath
 from defusedxml.ElementTree import fromstring
 
@@ -8,6 +8,7 @@ def xml(archive, path):
 
 
 def relationships(archive, path):
+    root = path.split('/')[0] + '/'
     directory, name = posixpath.split(path)
     rels = posixpath.join(directory, '_rels', name + '.rels')
     if rels not in archive.NameToInfo:
@@ -19,7 +20,7 @@ def relationships(archive, path):
                 or ':' in target or '\\' in target or target.startswith('//')):
             continue
         target = posixpath.normpath(posixpath.join(directory, target)).removeprefix('/')
-        if target.startswith('xl/') and target in archive.NameToInfo:
+        if root in ('xl/', 'word/', 'ppt/') and target.startswith(root) and target in archive.NameToInfo:
             result[ref.get('Id')] = target
     return result
 

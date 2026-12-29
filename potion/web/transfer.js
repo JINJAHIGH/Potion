@@ -6,10 +6,16 @@ function modeFor(name) {
   return ({md:'markdown',markdown:'markdown',html:'html',htm:'html',txt:'text'})[extension]||'file'
 }
 
-export function filePayload(file) {
+export function filePayload(file,signal) {
   if(!file||file.size>maxBytes)throw Error('16MB以下のファイルを選んでください。')
   return new Promise((resolve,reject)=>{
     const reader=new FileReader()
+    if(signal){
+      const abort=()=>reader.abort()
+      signal.addEventListener('abort',abort,{once:true})
+      reader.onabort=()=>reject(signal.reason)
+      reader.onloadend=()=>signal.removeEventListener('abort',abort)
+    }
     reader.onload=()=>resolve({name:file.name,mode:modeFor(file.name),data:String(reader.result).split(',')[1]})
     reader.onerror=()=>reject(Error('ファイルを読み取れません。'))
     reader.readAsDataURL(file)
@@ -17,11 +23,13 @@ export function filePayload(file) {
 }
 
 export function chooseSheets(filename,names){
+  if(names.length===1)return Promise.resolve(names)
+  const unit=/\.pptx$/i.test(filename)?'スライド':/\.docx$/i.test(filename)?'ページ':'シート'
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')
     dialog.className='transfer-dialog excel-picker'
     dialog.setAttribute('aria-labelledby','sheet-heading')
-    dialog.innerHTML='<h2 id="sheet-heading">取り込むシートを選択</h2><p class="transfer-hint"></p>'+
+    dialog.innerHTML='<h2 id="sheet-heading">取り込む'+unit+'を選択</h2><p class="transfer-hint"></p>'+
       '<label class="sheet-all"><input type="checkbox">すべて選択<small aria-live="polite"></small></label>'+
       '<div class="sheet-list"></div><footer><button>キャンセル</button><button class="primary">取り込む</button></footer>'
     dialog.querySelector('p').textContent=filename
@@ -37,7 +45,7 @@ export function chooseSheets(filename,names){
     function update(){
       const n=selected().length
       all.checked=n===names.length;all.indeterminate=n>0&&!all.checked
-      dialog.querySelector('small').textContent=n+' / '+names.length+' 枚'
+      dialog.querySelector('small').textContent=n+' / '+names.length+(unit==='ページ'?' ページ':' 枚')
       accept.disabled=!n
     }
     all.onchange=()=>{for(const check of checks)check.checked=all.checked;update()}
@@ -69,7 +77,7 @@ export function showImport({convert,commit}) {
     status.textContent=''
     drop.hidden=mode==='website';url.hidden=open.hidden=!drop.hidden
     hint.textContent=drop.hidden?'公開URLの本文だけを取得し、新しいページで開きます。':
-      'Markdown・HTML・テキスト・Office・PDFなどを新しいページに読み込みます（16MBまで）。Excel（.xlsx）は見出し・本文・表を自動で分け、元ファイルは変更しません。'
+      'Markdown・HTML・テキスト・Office・PDFなどを新しいページに読み込みます（16MBまで）。Excelのシート、Wordの改ページ、PowerPointのスライドが複数あるときは、取り込む範囲を選べます。'
     for(const button of kinds.children)button.setAttribute('aria-selected',String(button.dataset.mode===mode))
     if(drop.hidden)url.focus()
   }
@@ -79,18 +87,18 @@ export function showImport({convert,commit}) {
     status.textContent='読み込み中…'
     try{
       const request=await payload
-      if(request.mode==='file'&&/\.xlsx?$/i.test(request.name)){
-        const result=await convert({...request,mode:'sheets'})
-        if(!dialog.open)return
+      const selectable=request.mode==='file'&&/\.(xlsx?|docx|pptx)$/i.test(request.name)
+      let result=await convert(selectable?{...request,mode:'choose'}:request)
+      if(!dialog.open)return
+      if(result.sheetNames){
         const sheets=await chooseSheets(request.name,result.sheetNames)
         if(!sheets){status.textContent='';return}
-        request.sheets=sheets
+        result=await convert({...request,sheets})
       }
-      const result=await convert(request)
       if(!dialog.open||!dialog.isConnected)return
       await commit(result)
       dialog.close()
-    }catch(error){status.textContent=error.message}
+    }catch(error){if(error.name==='AbortError')dialog.close();else status.textContent=error.message}
     finally{for(const button of [...kinds.children,drop,open])button.disabled=false}
   }
   for(const [value,label] of [['file','ファイル'],['website','ウェブサイト']]){
@@ -142,7 +150,7 @@ export function acceptFiles(open,report){
       try{
         const handle=await request.handle
         if(handle?.kind==='directory'||(!request.file&&!handle))throw Error('フォルダ内のファイルを選んでください。')
-        await open(handle?await handle.getFile():request.file,handle)
+        if(await open(handle?await handle.getFile():request.file,handle)===false)break
       }catch(error){errors.push(error.message)}
     }
     if(errors.length)report(Error(errors.join(' ')))

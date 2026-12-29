@@ -1,4 +1,5 @@
 """Excelを再計算せずに、表示セル・書式・挿入位置を読み取る。"""
+import colorsys
 import io
 import re
 from datetime import datetime, time
@@ -9,6 +10,8 @@ from openpyxl import load_workbook
 from .excel_drawings import read_drawings
 from .excel_links import Links
 from .excel_markdown import Cell, render_sheet
+from .excel_tables import merge_ranges
+from .excel_shapes import palette
 from .excel_xml import sheet_paths, xml
 
 
@@ -25,6 +28,12 @@ def display(value, fmt):
             return f'{value:.{decimals}%}'
         if isinstance(value, int) and re.fullmatch(r'0{2,32}', fmt):
             return str(value).zfill(len(fmt))
+        if isinstance(value, float):
+            # Excelの数値は有効数字15桁。保存済みの合計に残る浮動小数点誤差を表示しない。
+            if re.fullmatch(r'(?:#,##)?0(?:\.0{1,10})?', fmt):
+                places = len(fmt.partition('.')[2])
+                return format(value, (',' if ',' in fmt else '') + f'.{places}f')
+            return format(value, '.15g')
     return str(value).replace('\r\n', '\n').replace('\r', '\n').rstrip()
 
 
@@ -49,7 +58,31 @@ def style_color(value):
     return None
 
 
-def read_rows(ws, sheet, hidden, hidden_cols, links, fills):
+def _rgb(value, colors):
+    name = style_color(value)
+    if name is None:
+        return None
+    rgb = colors.get(name, name.lstrip('#'))
+    if not re.fullmatch('[0-9a-fA-F]{6}', rgb):
+        return None
+    if value.tint:
+        h, light, saturation = colorsys.rgb_to_hls(*(v/255 for v in bytes.fromhex(rgb)))
+        light += value.tint * ((1-light) if value.tint>0 else light)
+        rgb = bytes(round(v*255) for v in colorsys.hls_to_rgb(h, light, saturation)).hex()
+    return '#'+rgb
+
+
+def _format(cell, colors):
+    font = cell.font
+    background = _rgb(cell.fill.fgColor, colors) if cell.fill.patternType=='solid' else None
+    ink = _rgb(font.color, colors)
+    if not background and ink == '#000000':
+        ink = None
+    return dict(color=ink, backgroundColor=background, bold=font.bold, italic=font.italic,
+                underline=bool(font.underline), strike=font.strike, align=cell.alignment.horizontal)
+
+
+def read_rows(ws, sheet, hidden, hidden_cols, links, fills, colors):
     merged = {m.get('ref').split(':')[0] for m in sheet.findall('{*}mergeCells/{*}mergeCell')}
     # 値が未保存の式は、式や外部ファイル名を展開せずに欠落がわかるようにする。
     missing = {c.get('r') for c in sheet.iterfind('{*}sheetData/{*}row/{*}c')
@@ -80,7 +113,7 @@ def read_rows(ws, sheet, hidden, hidden_cols, links, fills):
                               cell.coordinate in merged, bool(cell.fill.patternType),
                               cell.font.name in ('Consolas', 'Courier New', 'ＭＳ ゴシック', 'MS Gothic'),
                               url, (style_color(cell.font.color), style_color(cell.fill.fgColor),
-                                    cell.alignment.horizontal)))
+                                    cell.alignment.horizontal), _format(cell, colors)))
         if cells:
             rows.append(cells)
     # 値のないセルでも、ハイパーリンク自体に表示文字列がある場合がある。
@@ -142,17 +175,19 @@ def workbook_markdown(data, name, assets, widths, selected=None, preview=False):
             parts, size = [], 0
             sheets = [ws for ws in book.worksheets if ws.title in names]
             links = Links(archive, sheets)
+            theme = 'xl/theme/theme1.xml'
+            colors = palette(xml(archive, theme) if theme in archive.NameToInfo else None)
             for index, ws in enumerate(sheets):
                 path = paths[ws.title]
                 sheet = xml(archive, path)
                 hidden = hidden_cells(sheet)
                 fills = {} if sheet.find('{*}drawing') is not None else None
-                rows = read_rows(ws, sheet, *hidden, links.sheet_links(archive, path, sheet, index), fills)
+                rows = read_rows(ws, sheet, *hidden, links.sheet_links(archive, path, sheet, index), fills, colors)
                 drawings = read_drawings(archive, path, assets, sheet, widths, hidden, rows, fills)
                 if rows or drawings:
                     text = render_sheet(ws.title, rows, drawings, first=not parts,
                                         book_name=name if len(sheets) > 1 else None,
-                                        headings=links.headings, sheet_index=index)
+                                        headings=links.headings, sheet_index=index, merges=merge_ranges(sheet))
                     size += len(text.encode())
                     if size > 1024 * 1024:
                         raise ValueError('変換後の本文は1MB以下にしてください。')

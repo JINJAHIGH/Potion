@@ -125,7 +125,7 @@ def _store(data, uri, width, assets, widths, limit=600):
             raise ValueError('画像は1ページ100枚以下にしてください。')
         total = sum(_image_size(uri) for uri in assets.values())
         if total + len(data) > MAX_IMAGES_SIZE:
-            raise ValueError('Excelの画像は合計12MB以下にしてください。')
+            raise ValueError('画像は合計12MB以下にしてください。')
         assets[key] = uri
     if widths is not None:
         widths[key] = min(limit, max(48, width))

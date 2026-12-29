@@ -82,6 +82,15 @@ class ExcelDrawingTests(unittest.TestCase):
             self.assertEqual(img.getpixel((w-30, h-27)), (0, 0, 255, 255))
         self.assertEqual(image_info(assets[drawings[1].images[0]])[0], image_bytes())
 
+    def test_list_below_heading_stays_editable_next_to_image(self):
+        rows = [[Cell(r, 1, text, 11, False, False, False, False, None)]
+                for r, text in [(3, '■ 受付'), (4, '・申請書を用意')]]
+        assets = {}
+        pictures = load(anchor(4, 1, '<x:ext cx="190500" cy="190500"/>' + picture(),
+                               'oneCellAnchor'), assets, rows)
+        self.assertEqual([row[0].row for row in rows], [3, 4])
+        self.assertEqual(image_info(assets[pictures[0].images[0]])[0], image_bytes())
+
     def test_connection_ids_override_distance(self):
         box = ('<x:sp><x:nvSpPr><x:cNvPr id="7"/></x:nvSpPr>'
                '<x:spPr><a:xfrm><a:ext cx="190500" cy="190500"/></a:xfrm>'

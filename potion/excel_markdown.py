@@ -3,7 +3,9 @@ import html
 import json
 import re
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from .excel_tables import merged_table
 
 
 @dataclass
@@ -18,6 +20,7 @@ class Cell:
     mono: bool
     link: str | None
     style: tuple = ()
+    formatting: dict = field(default_factory=dict)
 
 
 BULLET = re.compile(r'^(?:[・●◉◎▪▫▶►■□◆◇♦★☆]|[○〇◯+*-](?=\s|$)|[├└│｜┗┣┃─]+)\s*')
@@ -232,7 +235,33 @@ def diagram_table(header, pending, until):
     return '\n'.join(lines)
 
 
-def render_sheet(name, rows, drawings, first, book_name=None, headings=None, sheet_index=0):
+def parallel_diagrams(rows, i, pending):
+    # 「● 図の説明」が左右に並ぶ場合、それぞれを直下の図と同じ列の箇条書きに対応付ける。
+    header = rows[i]
+    if len(header)<4 or len(header)%2 or len(pending)<len(header)//2:
+        return None
+    cols = [marker.col for marker in header[::2]]
+    for marker, title, item in zip(header[::2], header[1::2], pending):
+        if (not BULLET.fullmatch(marker.text) or title.col!=marker.col+1
+                or not 0<item.row-marker.row<=4 or abs(item.col-marker.col)>1 or not item.images):
+            return None
+    groups = [[] for _ in cols]
+    end = i+1
+    while end<len(rows):
+        row = rows[end]
+        if row[0].col not in cols or row[0].row<=pending[len(cols)-1].row:
+            break
+        if not (BULLET.fullmatch(row[0].text) or len(row)==1 and SECTION.match(row[0].text)):
+            break
+        index = cols.index(row[0].col)
+        if index+1<len(cols) and row[-1].col>=cols[index+1]:
+            break
+        groups[index].append(row)
+        end += 1
+    return end, groups
+
+
+def render_sheet(name, rows, drawings, first, book_name=None, headings=None, sheet_index=0, merges=None):
     normal = Counter(c.size for row in rows for c in row if not c.bold).most_common(1)
     normal = normal[0][0] if normal else 11
     title, titled = name, False
@@ -253,9 +282,11 @@ def render_sheet(name, rows, drawings, first, book_name=None, headings=None, she
     pending = deque(drawings)
     diagram = 0
 
-    def draw(until):
+    def draw(until, count=None):
         nonlocal diagram
-        while pending and pending[0].row <= until:
+        while pending and pending[0].row <= until and count!=0:
+            if count is not None:
+                count -= 1
             item = pending.popleft()
             for key in item.images:
                 diagram += 1
@@ -277,6 +308,22 @@ def render_sheet(name, rows, drawings, first, book_name=None, headings=None, she
         if i and cell.row > rows[i-1][0].row + 1:
             previous = ''
         following = rows[i+1] if i+1 < len(rows) else None
+        if groups := parallel_diagrams(rows, i, pending):
+            end, captions = groups
+            for label, group in zip(row[1::2], captions):
+                parts.append('**'+linked(inline(label.text), label)+'**')
+                draw(pending[0].row, 1)
+                for line in group:
+                    kind, value = content(line)
+                    if kind=='list':
+                        if parts[-1].startswith('- '):
+                            parts[-1] += '\n- '+value
+                        else:
+                            parts.append('- '+value)
+                    else:
+                        parts.append(value)
+            i, previous = end, ''
+            continue
         if following and (items := parallel_items(row, following)):
             parts.append(items)
             i, previous = i+2, ''
@@ -286,6 +333,11 @@ def render_sheet(name, rows, drawings, first, book_name=None, headings=None, she
             lines = {r[0].row: r[0].text for r in rows[i:end]}
             parts.append(fenced('\n'.join(lines.get(n, '') for n in range(cell.row, max(lines)+1)), 'vb'))
             i, previous = end, ''
+            continue
+        if formatted := merged_table(rows, i, merges):
+            i, table_text = formatted
+            parts.append(table_text)
+            previous = ''
             continue
         end = table_end(rows, i)
         if end > i:

@@ -53,10 +53,17 @@ def convert_bytes(data,name,mode='file', *, extra=None, sheets=None):
         text = workbook_markdown(data, PurePosixPath(name).stem, extra.setdefault('assets', {}),
                                  extra.setdefault('excelWidths', {}), sheets, mode == 'sheets')
         return text, 'markdown'
+    if extension in {'.docx', '.pptx'}:
+        from .office import office_markdown
+        if not data.startswith(b'PK'):
+            raise ValueError('Officeのファイル形式を確認してください。')
+        text = office_markdown(data, PurePosixPath(name).name, extra if extra is not None else {},
+                               sheets, mode == 'sheets')
+        return text, 'markdown'
     # 自動判定、外部プラグイン、画像説明、音声、YouTube、クラウド変換器を登録しない。
     from markitdown import StreamInfo
-    from markitdown.converters import HtmlConverter,DocxConverter,PptxConverter,XlsConverter,PdfConverter,OutlookMsgConverter,EpubConverter,CsvConverter,IpynbConverter
-    converters={'.html':HtmlConverter,'.htm':HtmlConverter,'.docx':DocxConverter,'.pptx':PptxConverter,'.xls':XlsConverter,'.pdf':PdfConverter,'.msg':OutlookMsgConverter,'.epub':EpubConverter,'.csv':CsvConverter,'.ipynb':IpynbConverter}
+    from markitdown.converters import HtmlConverter,XlsConverter,PdfConverter,OutlookMsgConverter,EpubConverter,CsvConverter,IpynbConverter
+    converters={'.html':HtmlConverter,'.htm':HtmlConverter,'.xls':XlsConverter,'.pdf':PdfConverter,'.msg':OutlookMsgConverter,'.epub':EpubConverter,'.csv':CsvConverter,'.ipynb':IpynbConverter}
     if extension=='.zip':
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             parts=[]
@@ -90,8 +97,11 @@ def main():
         # サイト取得を終えた後は、そのHTML内の画像等も含めて通信を拒否する。
         sys.addaudithook(deny_network)
         extra={}
-        text,kind=convert_bytes(data,name,mode,extra=extra,sheets=request.get('sheets'))
-        if mode == 'sheets' and isinstance(text,list):
+        text,kind=convert_bytes(data,name,'sheets' if mode == 'choose' else mode,extra=extra,sheets=request.get('sheets'))
+        # 候補が1件だけなら選択画面もワーカーの再起動も不要。
+        if mode == 'choose' and isinstance(text, list) and len(text) == 1:
+            text,kind=convert_bytes(data,name,extra=extra,sheets=text)
+        if mode in ('choose', 'sheets') and isinstance(text,list):
             sys.stdout.buffer.write(json.dumps({'sheetNames':text}).encode())
             return 0
         if not text.strip() and mode not in {'text', 'markdown'}:raise ValueError('開ける本文が見つかりません。スキャン画像のOCRやログインが必要なサイトには対応していません。')

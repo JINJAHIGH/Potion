@@ -298,7 +298,9 @@ def render(group, children, picture, colors, cells, grid, fills):
                 t, b = height-b, height-t
             box = left+l, top+t, left+r, top+b
             ink = color(node.find('{*}style/{*}fontRef'), colors, 'black')
-            label(ImageDraw.Draw(layer), body, box, scale, colors, ink)
+            # 縮小されたグループではアイコンと同じ比率で文字と余白も縮める。
+            text_scale = min(scale, sx*EMU, sy*EMU) if depth else scale
+            label(ImageDraw.Draw(layer), body, box, text_scale, colors, ink)
         if rotation:
             layer = layer.rotate(-rotation, expand=True, resample=Image.Resampling.BICUBIC)
         x, y = round(cx-layer.width/2), round(cy-layer.height/2)

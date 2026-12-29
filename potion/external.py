@@ -188,9 +188,11 @@ class ExternalFiles:
             name, raw = path.name, read_original(path)
         if not name or len(raw) > MAX_IMPORT:
             raise ImportFailure('16MB以下のファイルを選んでください。')
-        excel = body.get('chooseSheets') and name.lower().endswith(('.xlsx', '.xls'))
-        if excel:
-            result = convert_request({'mode':'sheets', 'name':name, 'data':base64.b64encode(raw).decode()})
+        selectable = body.get('chooseSheets') and name.lower().endswith(('.xlsx', '.xls', '.docx', '.pptx'))
+        if selectable:
+            result = convert_request({'mode':'choose', 'name':name, 'data':base64.b64encode(raw).decode()})
+            if 'sheetNames' not in result:
+                result['converted'] = True
         else:
             result = self.convert(body, path, name, raw)
         result['filename'] = name
@@ -201,9 +203,9 @@ class ExternalFiles:
                 expired = next(iter(self.pending_recent))
                 self.pending_recent.pop(expired)
                 self.pending_excel.pop(expired, None)
-            if excel:
+            if selectable and 'sheetNames' in result:
                 if len(self.pending_excel) >= 4:
-                    raise ImportFailure('先にシートの選択を完了してください。')
+                    raise ImportFailure('先に取り込む範囲の選択を完了してください。')
                 self.pending_excel[ticket] = raw
             self.pending_recent[ticket] = (body['client'], path, name, body.get('previous'))
         result['ticket'] = ticket

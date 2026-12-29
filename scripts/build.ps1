@@ -47,7 +47,6 @@ try {
             工程を実行 '固定依存の導入' 4 $Python (@('-m','pip','--disable-pip-version-check','--no-input','install','--no-deps')+$導入対象)
         }
     }
-    if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 5 $Python @('-m','potion.release','check') }
     工程を実行 '固定依存の確認' 5 $Python $依存確認
     工程を実行 '依存関係の確認' 10 $Python @('-m','pip','check')
     工程を実行 '画面資材の作成' 15 $Python @('scripts/build_assets.py')
@@ -55,7 +54,7 @@ try {
     $packageArgs=@('scripts/build.py','--mode',$Mode)
     if($Clean){$packageArgs+='--clean'}
     if($StageOnly){$packageArgs+='--stage-only'}
-    $packageLabel=if($StageOnly){'検証用EXE・ランチャー作成'}else{'EXE・ランチャー作成'}
+    $packageLabel=if($StageOnly){'検証用EXE作成'}elseif($Mode -eq 'Release'){'版別EXEと配布ランチャーの配置'}else{'開発用EXE作成'}
     工程を実行 $packageLabel 60 $Python $packageArgs
     $resultPath=if($StageOnly){"build/package/Potion.exe（dist未更新）"}else{"dist/Potion.exe"}
     Write-BuildMessage '[■■■■■■■■■■■■■■■■■■■■] 100% 完了' Green

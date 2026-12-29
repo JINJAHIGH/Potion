@@ -5,24 +5,30 @@ import hashlib
 import os
 import queue
 import subprocess
+import sys
 import threading
 from ctypes import wintypes
 from pathlib import Path
 
 from . import __version__
+from .window_host import host_command
 
 
-def signal_event(name):
+def signal_event(name, *, wait_ms=None):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenEventW.restype = wintypes.HANDLE
     kernel.SetEvent.argtypes = [wintypes.HANDLE]
     kernel.SetEvent.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel.OpenEventW(2, False, name)
+    handle = kernel.OpenEventW(2 if wait_ms is None else 0x100000, False, name)
     if not handle:
         return False
     try:
+        if wait_ms is not None:
+            kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel.WaitForSingleObject.restype = wintypes.DWORD
+            return kernel.WaitForSingleObject(handle, wait_ms) == 0
         return bool(kernel.SetEvent(handle))
     finally:
         kernel.CloseHandle(handle)
@@ -36,12 +42,18 @@ def show_event(root):
 class Desktop:
     def __init__(self, root):
         self.events = queue.Queue()
-        executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        if getattr(sys, "frozen", False):
+            command, env = host_command(Path(sys._MEIPASS) / "window/PotionWindow.exe")
+        else:
+            executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            command = [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-File",
+                       str(Path(__file__).parent / "native/shell.ps1")]
+            env = None
         self.process = subprocess.Popen(
-            [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-File", str(Path(__file__).parent / "native/shell.ps1")],
+            command,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
-            env={**os.environ, "POTION_SHOW_EVENT": show_event(root), "POTION_VERSION": __version__})
+            env={**(env or os.environ), "POTION_SHOW_EVENT": show_event(root), "POTION_VERSION": __version__})
         def read():
             for line in self.process.stdout:
                 self.events.put(line.rstrip("\r\n"))
@@ -71,7 +83,10 @@ class Desktop:
 
     def close(self):
         self.send("stop")
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
         try:
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:

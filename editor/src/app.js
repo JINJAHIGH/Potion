@@ -19,7 +19,8 @@ import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 const byId=id=>document.getElementById(id)
 const launchParams=new URLSearchParams(location.search),launch={id:launchParams.get('page'),source:launchParams.get('source'),nonce:launchParams.get('transfer')}
 const detachedWindow=!!launch.nonce
-const opening=prepareOpening(!detachedWindow&&!!location.hash)
+const launching=launchParams.get('intro')==='1'
+const opening=prepareOpening(!launching&&!detachedWindow&&!!location.hash)
 setupIcons();setupFormatTooltips()
 const token=location.hash.slice(1)||sessionStorage.getItem('potion-token')
 if(token) sessionStorage.setItem('potion-token',token)
@@ -1211,6 +1212,7 @@ async function start(){
     if(!current)await newPage()
   });else await navigation
   rememberTabs();if(current)updateState(tabs.get(current))
+  if(launching&&nativeHost)nativeHost.postMessage('editor-ready')
   heartbeat()
   watchIncoming()
   if(settingsError)notice('画面設定は読み込めませんでした。元の設定ファイルは残しています。')
@@ -1233,4 +1235,8 @@ async function start(){
   api('recoveries').then(renderRecoveries).catch(report)
 }
 initWindowBar(api,flushPreferences,report,closeCurrentTab)
-start().catch(error=>{opening.stop();byId('status').textContent='開けません';report(error)})
+start().catch(error=>{
+  opening.stop()
+  if(launching&&nativeHost)nativeHost.postMessage('editor-ready')
+  byId('status').textContent='開けません';report(error)
+})

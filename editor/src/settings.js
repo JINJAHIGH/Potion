@@ -209,8 +209,8 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   const general=group(0,'起動とアップデート')
   field(general,'autoUpdate','undo','アップデートを自動確認する','設定済みのリリース先を定期的に確認します。')
   const startup=el('input');startup.type='checkbox';startup.disabled=true
-  startup.setAttribute('aria-label','PC 立ち上げ時に起動')
-  const signIn=row(general,'exit','PC 立ち上げ時に起動','このPCの起動設定のみ「保存」を押したときに変更します。',startup)
+  startup.setAttribute('aria-label','PC起動時にアプリを起動する')
+  const signIn=row(general,'exit','PC起動時にアプリを起動する','「保存」を押すとスタートアップの Potion.lnk を作成・削除します。',startup)
   api('settings',{action:'startup'}).then(({enabled})=>{
     if(typeof enabled!=='boolean')return
     startup.checked=initialStartup=enabled;startup.disabled=false

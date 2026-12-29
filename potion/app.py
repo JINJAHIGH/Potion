@@ -19,7 +19,7 @@ from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
 from .config import load_runtime_config, user_root
 from .desktop import Desktop, show_event, signal_event
-from .release import LAUNCHER, latest_version
+from .release import launcher_path, latest_version
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS
 
 
@@ -43,41 +43,44 @@ def find_edge():
     raise ValueError("Microsoft Edgeが見つかりません。管理担当者にEdgeの利用可否をご確認ください。")
 
 
-def launch_edge(edge, url):
+def launch_edge(edge, url, ready=None):
+    options = None
+    if ready and signal_event(ready):
+        # 代替起動のEdgeは外部ウィンドウなので、演出完了後に起動する。
+        signal_event(ready + "-Reveal", wait_ms=6000)
+        if str(ctypes.windll.user32.GetForegroundWindow()) != os.environ.get("POTION_SPLASH"):
+            options = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # SW_SHOWNOACTIVATE
     subprocess.Popen([edge, "--app=" + url, "--no-first-run", "--no-default-browser-check"],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     startupinfo=options, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if ready:
+        signal_event(ready + "-Shown")
 
 
 def restart_potion(args, distribution=''):
     # 起動時に指定されたファイルは再取込しない。保管庫と常駐設定は引き継ぐ。
     command = [sys.executable]
     env = os.environ.copy()
-    env.pop("POTION_READY_EVENT", None)
+    for name in ("POTION_READY_EVENT", "POTION_SPLASH", "POTION_LAUNCHER", "POTION_LOCAL"):
+        env.pop(name, None)
     if getattr(sys, "frozen", False):
         # 旧EXEの終了後も動作するよう、展開先を新しいプロセス専用にする。
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-        # 固定ランチャーは引数を渡さないため、隔離保管庫と診断用起動は直接開き直す。
+        # 試験用の保存先・診断オプションがあるときは通常の保管庫を開かない。
         if not args.data_dir and not args.no_tray:
-            folder = Path(distribution) if distribution else Path(sys.executable).parent
-            shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
-            # 空白、%、!、& を含む配布先も文字列連結せず、環境変数から一度だけ展開する。
-            try:
-                subprocess.run('cmd.exe /d /v:off /s /c ""%POTION_RESTART_LAUNCHER%""',
-                               executable=str(shell), creationflags=subprocess.CREATE_NO_WINDOW,
-                               env={**env, "POTION_RESTART_LAUNCHER": str(folder / LAUNCHER)},
-                               check=True, timeout=15)
-                return
-            except subprocess.TimeoutExpired as exc:
-                raise ValueError("ランチャーの起動を確認できません。配布先の接続を確認してください。") from exc
-            except (OSError, subprocess.CalledProcessError):
-                # EXE単体で持ち運んだ場合や配布先に接続できない場合も起動を維持する。
-                logging.getLogger("potion").warning("launcher unavailable; restarting current version")
+            command[0] = str(launcher_path(distribution))
     else:
         command.append(str(Path(__file__).resolve().parents[1] / "potion.py"))
     if args.data_dir:
         command.extend(["--data-dir", str(args.data_dir.absolute())])
     if args.no_tray:
         command.append("--no-tray")
+    if command[0] != sys.executable:
+        try:
+            subprocess.Popen(command, env=env)
+            return
+        except OSError:
+            logging.getLogger("potion").warning("launcher unavailable; restarting current version")
+            command[0] = sys.executable
     try:
         subprocess.Popen(command, env=env)
     except OSError as exc:
@@ -198,6 +201,8 @@ def main():
             root = Path(config['保存先フォルダ'])
         if config['ログ先フォルダ']:
             log_root = Path(config['ログ先フォルダ'])
+        elif os.environ.get('POTION_LAUNCHER'):
+            log_root = root / 'logs'
         if not args.file and signal_event(show_event(root)):
             return 0
         requests = FileRequests(root)
@@ -245,9 +250,13 @@ def main():
             updates_worker.start()
         url = server.origin + "/#" + server.token
         if config['通知領域に常駐'] and startup_preferences['closeToTray'] and not args.no_tray:
-            # 通知領域のPowerShellの準備中にも、WebView2の初期化を進める。
+            # 通知領域の準備中にもWebView2の初期化を進める。
             desktop = Desktop(root)
-        initial = server.origin + "/?open=1#" + server.token if args.file else url
+        ready = os.environ.get("POTION_READY_EVENT")
+        query = ["open=1"] if args.file else []
+        if ready:
+            query.append("intro=1")
+        initial = server.origin + "/?" + "&".join(query) + "#" + server.token if query else url
         try:
             host = open_host(initial, bool(args.data_dir))
         except OSError:
@@ -275,7 +284,7 @@ def main():
                 server.window_bars = WindowBars(edge)
             except (AttributeError, OSError):
                 log.info('using standard window controls')
-            launch_edge(edge, initial)
+            launch_edge(edge, initial, ready)
 
         def display(action):
             if host:
@@ -372,6 +381,9 @@ def main():
         log.error("startup or lifecycle error (%s)", type(exc).__name__)
         # 診断を表示している間も保存先を占有しない。
         cleanup()
+        if os.environ.get("POTION_READY_EVENT"):
+            signal_event(os.environ["POTION_READY_EVENT"])
+            signal_event(os.environ["POTION_READY_EVENT"] + "-Shown")
         message = str(exc) if isinstance(exc, ValueError) else "起動できません。保存先とEdgeの利用可否をご確認ください。"
         location = "\n\n診断ログ: " + str(log_root / "startup.log") if log.handlers else "\n\n診断ログは作成できませんでした。"
         ctypes.windll.user32.MessageBoxW(None, message + location, "Potion", 0x10)

@@ -4,22 +4,26 @@ import argparse
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from . import __version__
 from .config import load_config
 from .filesystem import inspect_path, ensure_directories
 
-LAUNCHER = 'Potion_START.cmd'
+LAUNCHER = 'Potion.exe'
+ROOT = Path(__file__).absolute().parents[1]
 
 
-def launcher_text(target=None):
-    value = str(target).replace('%', '%%') if target else '%~dp0Potion.exe'
-    if any(ord(c) < 32 or c == '"' for c in value):
-        raise ValueError('ランチャーの実行先が不正です。')
-    return ('@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\n'
-            f'start "" "{value}"\r\n')
+def launcher_path(distribution=None):
+    """通常起動と更新、スタートアップで同じ入口を使う。"""
+    launched = os.environ.get('POTION_LAUNCHER')
+    if launched and Path(launched).is_absolute() and Path(launched).name.lower() == LAUNCHER.lower():
+        return Path(launched)
+    if distribution is None:
+        distribution = load_config()['配布用フォルダ']
+    return Path(distribution) / LAUNCHER if distribution else Path(sys.executable)
 
 
 def atomic_write(path, data):
@@ -37,14 +41,29 @@ def atomic_write(path, data):
                 pass
 
 
-def write_launcher(folder, target=None):
-    atomic_write(folder / LAUNCHER, launcher_text(target).encode('utf-8'))
+def build_launcher(stage, release, config):
+    """版名を埋め込まず、次回以降も同じ配布用EXEを使えるようにする。"""
+    compiler = Path(os.environ['SystemRoot']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    settings = stage / 'paths.txt'
+    work = config.get('端末作業フォルダ') or config.get('保管庫フォルダ') or config.get('保存先フォルダ', '')
+    settings.write_text(f'{release}\n{work}\n', encoding='utf-8')
+    target = stage / LAUNCHER
+    subprocess.run([
+        str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
+        '/out:' + str(target), '/win32icon:' + str(ROOT / 'assets/potion.ico'),
+        '/resource:paths.txt,paths.txt', '/resource:' + str(ROOT / 'potion/web/potion.png') + ',potion.png',
+        '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
+        *(str(ROOT / 'scripts' / name) for name in ('PotionLauncher.cs', 'PotionFrame.cs', 'PotionIntro.cs')),
+    ], cwd=stage, check=True)
+    return target
 
 
 def release_paths(config):
     values = [config[key] for key in ('リリース先フォルダ', '配布用フォルダ')]
     if not all(values):
-        raise ValueError('リリース先フォルダと配布用フォルダを potion_config.local.py に指定してください。開発用ビルドは指定不要です。')
+        raise ValueError('リリース先フォルダと配布用フォルダを potion_config.py に指定してください。開発用ビルドは指定不要です。')
+    if Path(values[1]).resolve() in ((ROOT / 'dist').resolve(), (ROOT / 'build/package').resolve()):
+        raise ValueError('配布用フォルダには開発用EXEの出力先とは別の場所を指定してください。')
     return tuple(map(Path, values))
 
 
@@ -57,20 +76,45 @@ def check_release(config):
     return release, distribution, target
 
 
-def publish(executable, config):
-    release, distribution, target = check_release(config)
-    # 完全なEXEを書き終えてから版名を公開する。既存版の上書きはしない。
+def install_new(executable, target):
+    """同じフォルダに書き終えてから公開。Windowsのrenameは既存名を置換しない。"""
     temporary = None
     try:
-        with NamedTemporaryFile(dir=release, suffix='.tmp', delete=False) as file:
+        with NamedTemporaryFile(dir=target.parent, suffix='.tmp', delete=False) as file:
             temporary = Path(file.name)
             file.write(executable.read_bytes()); file.flush(); os.fsync(file.fileno())
         os.rename(temporary, target)
-        write_launcher(distribution, target)
     finally:
         if temporary:
-            try: temporary.unlink()
-            except FileNotFoundError: pass
+            temporary.unlink(missing_ok=True)
+
+
+def has_launcher(path):
+    info = inspect_path(path)
+    if info['exists'] and (not info['file'] or info['reparse']):
+        raise ValueError('配布先のPotion.exeが通常のファイルではありません。')
+    return info['exists']
+
+
+def publish(executable, config):
+    release, distribution, target = check_release(config)
+    launcher = distribution / LAUNCHER
+    if has_launcher(launcher):
+        install_new(executable, target)
+        return target
+    with TemporaryDirectory(dir=executable.parent) as folder:
+        compiled = build_launcher(Path(folder), release, config)
+        install_new(executable, target)
+        try:
+            install_new(compiled, launcher)
+        except FileExistsError:
+            # 並行ビルドが先に設置した場合も、既存のランチャーを保つ。
+            if not has_launcher(launcher):
+                target.unlink()
+                raise
+        except Exception:
+            target.unlink()
+            raise
     return target
 
 
@@ -92,7 +136,7 @@ foreach($path in [IO.Directory]::EnumerateFiles($env:POTION_RELEASE,'Potion_v*.e
     latest = tuple(map(int, current.split('.')))
     found = None
     for name in result.stdout.splitlines():
-        match = re.fullmatch(r'Potion_v(\d+\.\d+\.\d+)\.exe', name, re.I)
+        match = re.fullmatch(r'Potion_v([0-9]+\.[0-9]+\.[0-9]+)\.exe', name, re.I | re.ASCII)
         if match and tuple(map(int, match[1].split('.'))) > latest:
             found = match[1]; latest = tuple(map(int, found.split('.')))
     return found
@@ -100,12 +144,11 @@ foreach($path in [IO.Directory]::EnumerateFiles($env:POTION_RELEASE,'Potion_v*.e
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['check', 'launcher', 'publish'])
+    parser.add_argument('action', choices=['check', 'publish'])
     parser.add_argument('path', nargs='?', type=Path)
     args = parser.parse_args()
     if args.action == 'check': check_release(load_config())
     elif args.action == 'publish': print(publish(args.path, load_config()))
-    elif args.action == 'launcher': write_launcher(args.path.parent)
 
 
 if __name__ == '__main__':

@@ -223,7 +223,7 @@ public static class PotionShell
         using(var show = new EventWaitHandle(false, EventResetMode.AutoReset, eventName))
         {
             var commands = new ConcurrentQueue<string>();
-            tray.Icon=icon; tray.Text="Potion"; tray.ContextMenuStrip=menu; tray.Visible=true;
+            tray.Icon=icon; tray.Text="Potion.exe"; tray.ContextMenuStrip=menu; tray.Visible=true;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if(e.Button==MouseButtons.Left) reveal(); };
             tray.BalloonTipClicked += delegate { reveal(); };
             var reader = new Thread(delegate() { string line; try { while((line=Console.ReadLine())!=null) commands.Enqueue(line); } catch(IOException) { } commands.Enqueue("stop"); });

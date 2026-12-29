@@ -9,14 +9,22 @@ from .filesystem import inspect_path
 
 ROOT = Path(__file__).absolute().parents[1]
 DEFAULTS = {"保管庫フォルダ": "","保存先フォルダ": "", "共有保管庫フォルダ": "", "リリース先フォルダ": "", "配布用フォルダ": "",
-            "ログ先フォルダ": "", "更新者名": "", "通知領域に常駐": True, "更新確認間隔秒": 3600}
+            "ログ先フォルダ": "", "端末作業フォルダ": "", "更新者名": "", "通知領域に常駐": True, "更新確認間隔秒": 3600}
 
 
-def user_root():
+def default_root():
     value = os.environ.get('LOCALAPPDATA')
     if not value or not Path(value).is_absolute():
         raise ValueError('ユーザーのローカル保存領域を取得できません。LOCALAPPDATAを確認してください。')
     return Path(value) / 'Potion'
+
+
+def user_root():
+    # 端末の作業場所を変えても、未指定の保管庫は従来の場所を開く。
+    work = os.environ.get('POTION_LOCAL')
+    if work and os.environ.get('POTION_LAUNCHER') and getattr(sys, 'frozen', False) and Path(work).is_absolute():
+        return Path(work)
+    return default_root()
 
 
 def load_runtime_config():
@@ -26,7 +34,7 @@ def load_runtime_config():
     login = getpass.getuser()
     if not login or login in ('.', '..') or any(c in login for c in '<>:"/\\|?*') or login.endswith(('.', ' ')):
         raise ValueError('WindowsのログインIDを取得できません。')
-    values['保存先フォルダ'] = str((Path(vault) if vault else user_root() / '保管庫') / login)
+    values['保存先フォルダ'] = str((Path(vault) if vault else default_root() / '保管庫') / login)
     return values
 
 

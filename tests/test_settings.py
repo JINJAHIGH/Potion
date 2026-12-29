@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from potion.preferences import Preferences, validate, upgrade, SETTINGS
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from potion.startup import startup
 
 class SettingsTests(unittest.TestCase):
@@ -69,23 +69,28 @@ class SettingsTests(unittest.TestCase):
    validate({key:True})
    with self.assertRaises(ValueError):validate({key:1})
  def test_sign_in_is_explicit_and_respects_other_installations(self):
-  registry=MagicMock()
-  with patch.dict('sys.modules',winreg=registry),patch('sys.frozen',True,create=True):
-   registry.QueryValueEx.side_effect=FileNotFoundError()
-   self.assertEqual(startup(),{'enabled':False})
-   registry.SetValueEx.assert_not_called()
-   registry.DeleteValue.assert_not_called()
-   with self.assertRaises(ValueError):startup(1)
-   self.assertTrue(startup(True)['enabled'])
-   command=registry.SetValueEx.call_args.args[-1]
-   registry.QueryValueEx.side_effect=None
-   registry.QueryValueEx.return_value=('different app',registry.REG_SZ)
-   with self.assertRaises(ValueError):startup(False)
-   registry.DeleteValue.assert_not_called()
-   registry.QueryValueEx.return_value=(command,registry.REG_SZ)
-   self.assertTrue(startup()['enabled'])
-   self.assertFalse(startup(False)['enabled'])
-   registry.DeleteValue.assert_called_once()
+  with tempfile.TemporaryDirectory() as folder:
+   target=Path(folder)/'配布 % & !'/'Potion.exe'
+   target.parent.mkdir()
+   target.touch()
+   directory=Path(folder)/'Startup'
+   link=directory/'Potion.lnk'
+   with (patch('sys.frozen',True,create=True),
+         patch('potion.startup._FOLDER','$env:POTION_TEST_FOLDER'),
+         patch.dict('os.environ',POTION_TEST_FOLDER=str(directory)),
+         patch('potion.startup.release.launcher_path',return_value=target) as launcher):
+    self.assertEqual(startup(),{'enabled':False})
+    self.assertFalse(directory.exists())
+    with self.assertRaises(ValueError):startup(1)
+    self.assertTrue(startup(True)['enabled'])
+    original=link.read_bytes()
+    launcher.return_value=Path(folder)/'Potion.exe'
+    with self.assertRaises(ValueError):startup(False)
+    self.assertEqual(link.read_bytes(),original)
+    launcher.return_value=target
+    self.assertTrue(startup()['enabled'])
+    self.assertFalse(startup(False)['enabled'])
+    self.assertFalse(list(directory.iterdir()))
  def test_tab_rows_default_range_and_persistence(self):
   with tempfile.TemporaryDirectory() as folder:
    preferences=Preferences(folder)

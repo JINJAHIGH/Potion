@@ -50,6 +50,7 @@ def build_webview(root=ROOT):
             '/out:' + str(stage / 'PotionWindow.exe'), '/win32icon:' + str(root / 'assets/potion.ico'),
             '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
             *('/reference:' + str(stage / name) for name in ASSEMBLIES),
+            '/main:PotionHost', str(root / 'scripts/PotionHost.cs'), str(root / 'potion/native/PotionShell.cs'),
             str(root / 'scripts/PotionWindow.cs'), str(root / 'scripts/PotionFrame.cs'),
         ], cwd=root, check=True)
         for name in WINDOW_FILES:

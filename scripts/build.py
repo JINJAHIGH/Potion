@@ -13,7 +13,7 @@ from check_build_sources import verify_sources
 from potion import __version__
 from potion.config import load_config, config_text
 from potion.filesystem import inspect_path, ensure_directories
-from potion.release import atomic_write, check_release, publish, write_launcher
+from potion.release import atomic_write, check_release, publish
 
 
 def build_opener(target):
@@ -32,7 +32,10 @@ def main():
     args = parser.parse_args()
     verify_sources(ROOT)
     config = load_config()
-    if args.mode == 'Release': check_release(config)
+    if args.mode == 'Release' and not args.stage_only:
+        check_release(config)
+    else:
+        config = {**config, '配布用フォルダ': '', 'リリース先フォルダ': ''}
     build, dist = ROOT / 'build', ROOT / 'dist'
     ensure_directories([build, dist, build / 'defaults'])
     stamp = dist / 'build-version.txt'
@@ -52,11 +55,10 @@ def main():
     # 以前のビルドの残りやSDK本体を持ち込まないように、対象を4ファイルに限定する。
     for name in WINDOW_FILES:
         command += ['--add-data', str(window / name) + ':window']
-    # 画面・常駐処理の実行ファイルだけを選び、別途配布する文書や通知は取り込まない。
+    # 通知領域は上のホストにコンパイル済み。PowerShell用のソースは開発時だけ使う。
     for folder, patterns in (
         ('potion/web', ('*.js', '*.css', 'index.html', 'emoji-*.json', 'potion.png', 'favicon.ico')),
         ('potion', ('excel_presets.json',)),
-        ('potion/native', ('shell.ps1', 'PotionShell.cs')),
     ):
         for pattern in patterns:
             command += ['--add-data', str(ROOT / folder / pattern) + ':' + folder]
@@ -72,9 +74,8 @@ def main():
         dist = build / 'package'
     else:
         atomic_write(dist / 'Potion.exe', executable.read_bytes())
-    atomic_write(dist / 'build-version.txt', (__version__+'\n').encode())
-    write_launcher(dist)
     if args.mode == 'Release' and not args.stage_only: print('リリース:', publish(dist / 'Potion.exe', config))
+    atomic_write(dist / 'build-version.txt', (__version__+'\n').encode())
     print('検証用作成完了（dist未更新）:' if args.stage_only else '完了:', dist / 'Potion.exe', 'Potion ' + __version__)
 
 

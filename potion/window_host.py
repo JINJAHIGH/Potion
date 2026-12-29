@@ -1,5 +1,6 @@
 """同梱のWinForms画面を起動する。起動URLをコマンドラインに出さない。"""
 import base64
+import os
 import queue
 import subprocess
 import sys
@@ -9,11 +10,20 @@ from pathlib import Path
 from .config import user_root
 
 
+def host_command(executable):
+    """配布時は画面と通知領域を同じ固定パスのプロセスで動かす。"""
+    launcher = os.environ.get("POTION_LAUNCHER")
+    if launcher and getattr(sys, "frozen", False):
+        return [launcher, "--host"], {**os.environ, "POTION_HOST_ROOT": sys._MEIPASS}
+    return [str(executable)], None
+
+
 class WindowHost:
     def __init__(self, executable, url, profile):
         self.events = queue.Queue()
+        command, env = host_command(executable)
         self.process = subprocess.Popen(
-            [str(executable)], cwd=executable.parent, creationflags=subprocess.CREATE_NO_WINDOW,
+            command, cwd=executable.parent, creationflags=subprocess.CREATE_NO_WINDOW, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="ascii")
         self.reader = threading.Thread(target=self._read, daemon=True)

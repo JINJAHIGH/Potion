@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 from potion.config import DEFAULTS, parse_config, config_text
-from potion.release import publish, latest_version, launcher_text
+from potion.release import publish, latest_version, launcher_path
 from potion.server import Lifecycle
 from potion.server import Server
 from potion.app import main, restart_potion
@@ -51,32 +51,25 @@ class ExitTests(unittest.TestCase):
             source = Path(__file__).resolve().parents[1] / 'potion.py'
             self.assertEqual(launch.call_args.args[0], [sys.executable, str(source), *options])
 
-    @unittest.skipUnless(os.name == 'nt', 'Windowsのランチャー試験')
-    def test_fixed_launcher_uses_distribution_or_adjacent_cmd(self):
+    def test_fixed_launcher_uses_distribution_or_current_exe(self):
         args = SimpleNamespace(data_dir=None, no_tray=False, file='sample.md')
-        with tempfile.TemporaryDirectory() as temporary, patch.object(sys, 'frozen', True, create=True):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(sys, 'frozen', True, create=True), \
+             patch('potion.app.subprocess.Popen') as launch:
             root = Path(temporary)
             folder = root / '起動用 & 100% ! %TEMP%'
-            folder.mkdir()
-            result = root / 'test.txt'
-            with patch.dict(os.environ, POTION_TEST_RESULT=str(result)), \
-                 patch.object(sys, 'executable', str(root / 'Potion.exe')):
-                for path, name in [(root, 'local'), (folder, 'distribution')]:
-                    (path / 'Potion_START.cmd').write_text(
-                        f'@echo off\n>"%POTION_TEST_RESULT%" echo {name}-%PYINSTALLER_RESET_ENVIRONMENT%-%1\n',
-                        encoding='ascii')
+            with patch.object(sys, 'executable', str(root / 'Potion_v0.1.4.exe')):
                 restart_potion(args, str(folder))
-                self.assertEqual(result.read_text().strip(), 'distribution-1-')
+                self.assertEqual(launch.call_args.args[0], [str(folder / 'Potion.exe')])
+                self.assertEqual(launch.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'], '1')
                 restart_potion(args)
-                self.assertEqual(result.read_text().strip(), 'local-1-')
+                self.assertEqual(launch.call_args.args[0], [sys.executable])
 
     def test_missing_launcher_restarts_current_exe(self):
         args = SimpleNamespace(data_dir=None, no_tray=False)
-        with patch('potion.app.subprocess.run', side_effect=FileNotFoundError()), \
-             patch('potion.app.subprocess.Popen') as launch, \
+        with patch('potion.app.subprocess.Popen', side_effect=[FileNotFoundError(), None]) as launch, \
              patch.object(sys, 'frozen', True, create=True), \
              self.assertLogs('potion', level='WARNING'):
-            restart_potion(args)
+            restart_potion(args, 'unavailable')
             self.assertEqual(launch.call_args.args[0], [sys.executable])
 
     def test_second_exit_requests_confirmation_before_forced_exit(self):
@@ -144,25 +137,25 @@ class ReleaseTests(unittest.TestCase):
             with patch('potion.release.__version__','0.1.4'):
                 target=publish(exe,config)
                 self.assertEqual(target.read_bytes(),b'test EXE')
-                launcher=(root/'start/Potion_START.cmd').read_text(encoding='utf-8')
-                self.assertIn('Potion_v0.1.4.exe',launcher)
+                launcher = root / 'start/Potion.exe'
+                self.assertEqual(launcher.read_bytes()[:2], b'MZ')
                 with self.assertRaises(ValueError): publish(exe,config)
+            launcher.write_bytes(b'existing launcher')
+            with patch('potion.release.__version__','0.1.9'), patch('potion.release.build_launcher') as compile_exe:
+                publish(exe, config)
+                compile_exe.assert_not_called()
+                self.assertEqual(launcher.read_bytes(), b'existing launcher')
             (root/'release/Potion_v0.1.10.exe').write_bytes(b'x')
-            (root/'release/Potion_v0.1.9.exe').write_bytes(b'x')
             (root/'release/Potion_vinvalid.exe').write_bytes(b'x')
             self.assertEqual(latest_version(root/'release','0.1.3'),'0.1.10')
 
-    def test_launcher_is_portable_and_has_no_policy_override(self):
-        text=launcher_text()
-        self.assertIn('%~dp0Potion.exe',text)
-        self.assertEqual(text.splitlines()[-1], 'start "" "%~dp0Potion.exe"')
-        self.assertNotIn('powershell',text.lower())
-        self.assertNotIn('PotionLauncher',text)
-        self.assertEqual(launcher_text(r'\\\\server\\共有 ! & 100%\\Potion.exe').splitlines()[-1],
-                         r'start "" "\\\\server\\共有 ! & 100%%\\Potion.exe"')
-        with self.assertRaises(ValueError):
-            launcher_text('bad" & exit')
-        native = Path(__file__).resolve().parents[1] / 'potion/native'
-        self.assertNotIn('Intro', (native / 'PotionShell.cs').read_text(encoding='utf-8-sig'))
-        self.assertNotIn('POTION_ANIMATION', (native / 'shell.ps1').read_text(encoding='utf-8-sig'))
-        self.assertIn('100%%', launcher_text(Path(tempfile.gettempdir())/'100%/Potion.exe'))
+    def test_launcher_path_is_shared_with_restart(self):
+        path = Path(tempfile.gettempdir()) / '配布 & % !' / 'Potion.exe'
+        args = SimpleNamespace(data_dir=None, no_tray=False)
+        with patch.dict(os.environ, POTION_LAUNCHER=str(path), POTION_READY_EVENT='old'), \
+             patch.object(sys, 'frozen', True, create=True), patch('potion.app.subprocess.Popen') as launch:
+            self.assertEqual(launcher_path(), path)
+            restart_potion(args)
+            self.assertEqual(launch.call_args.args[0], [str(path)])
+            self.assertNotIn('POTION_READY_EVENT', launch.call_args.kwargs['env'])
+            self.assertNotIn('POTION_LAUNCHER', launch.call_args.kwargs['env'])

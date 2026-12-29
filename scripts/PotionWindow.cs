@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,7 +46,7 @@ internal sealed class WindowSession : ApplicationContext
             u.Scheme == "http" && u.GetLeftPart(UriPartial.Authority) == origin && u.AbsolutePath == "/";
     }
 
-    internal async Task<PotionWindow> Open(string url, bool popup)
+    internal async Task<PotionWindow> Open(string url, bool popup, string intro = null)
     {
         if (stopping || windows.Count >= 32 || !Local(url)) throw new InvalidOperationException();
         var window = new PotionWindow(this, popup);
@@ -54,7 +55,8 @@ internal sealed class WindowSession : ApplicationContext
         window.Activated += delegate { windows.Remove(window); windows.Add(window); };
         try
         {
-            window.Show();
+            if (String.IsNullOrEmpty(intro)) window.Show();
+            else window.Prepare(intro);
             await window.Initialize();
             if (!popup) window.View.CoreWebView2.Navigate(url);
             return window;
@@ -68,9 +70,9 @@ internal sealed class WindowSession : ApplicationContext
 
     internal async Task<PotionWindow> Start(string url)
     {
-        CoreWebView2Environment.SetLoaderDllFolderPath(AppDomain.CurrentDomain.BaseDirectory);
+        CoreWebView2Environment.SetLoaderDllFolderPath(Path.GetDirectoryName(typeof(WindowSession).Assembly.Location));
         Environment = await CoreWebView2Environment.CreateAsync(null, profile);
-        return await Open(url, false);
+        return await Open(url, false, System.Environment.GetEnvironmentVariable("POTION_READY_EVENT"));
     }
 
     internal void Stop()
@@ -154,12 +156,69 @@ internal sealed class PotionWindow : PotionFrame
     internal readonly WebView2 View = new WebView2();
     internal readonly bool Popup;
     private bool loaded, finished, held, searchHeld;
+    private string intro;
+    private bool revealing;
+
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out ScreenRect rect);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+
+    protected override bool ShowWithoutActivation { get { return revealing; } }
+
+    internal async void Prepare(string name)
+    {
+        intro = name;
+        // 非表示でもWebView2の初期化に必要な親ハンドルを用意する。
+        CreateHandle();
+        // 初回のスクリプトが失敗した場合にも、エラーを隠したままにしない。
+        await Task.Delay(90000);
+        if (intro != null && !IsDisposed) Reveal();
+    }
+
+    private async void Reveal()
+    {
+        if (intro == null || finished) return;
+        string name = intro;
+        intro = null;
+        EventWaitHandle ready, reveal, shown;
+        if (!EventWaitHandle.TryOpenExisting(name, out ready)) { Show(); return; }
+        using (ready)
+        {
+            if (!EventWaitHandle.TryOpenExisting(name + "-Reveal", out reveal)) { Show(); return; }
+            using (reveal)
+            {
+                ready.Set();
+                await Task.Run(() => reveal.WaitOne(6000));
+            }
+        }
+        if (finished || IsDisposed) return;
+        long value;
+        long.TryParse(Environment.GetEnvironmentVariable("POTION_SPLASH"), out value);
+        var splash = new IntPtr(value);
+        ScreenRect rect;
+        // 起動画面の直下に置く。読み込み中に切り替えたアプリの前には出さない。
+        revealing = true;
+        Opacity = 0;
+        if (IsIconic(splash)) WindowState = FormWindowState.Minimized;
+        else if (GetWindowRect(splash, out rect))
+            Bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        Show();
+        const uint noMoveSizeActivate = 0x0001 | 0x0002 | 0x0010;
+        if (!SetWindowPos(Handle, splash, 0, 0, 0, 0, noMoveSizeActivate))
+            SetWindowPos(Handle, new IntPtr(1), 0, 0, 0, 0, noMoveSizeActivate);
+        Opacity = 1;
+        revealing = false;
+        if (EventWaitHandle.TryOpenExisting(name + "-Shown", out shown))
+            using (shown) shown.Set();
+    }
 
     internal PotionWindow(WindowSession owner, bool popup)
     {
         session = owner;
         Popup = popup;
-        Text = "Potion";
+        Text = "Potion.exe";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         View.Dock = DockStyle.Fill;
         View.Margin = Padding.Empty;
@@ -199,13 +258,21 @@ internal sealed class PotionWindow : PotionFrame
         {
             if (!session.Local(e.Uri)) e.Cancel = true;
         };
-        core.DocumentTitleChanged += delegate { if (!IsDisposed) Text = core.DocumentTitle; };
+        core.DocumentTitleChanged += delegate {
+            if (IsDisposed) return;
+            string title = core.DocumentTitle;
+            Text = title.EndsWith(" — Potion", StringComparison.Ordinal) ? title + ".exe" : "Potion.exe";
+        };
         core.WebMessageReceived += Message;
         core.NewWindowRequested += NewWindow;
         core.WindowCloseRequested += delegate { if (!IsDisposed) BeginInvoke(new Action(Close)); };
         core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            if (e.IsSuccess && session.Local(core.Source)) { View.Focus(); State(); }
+            if (e.IsSuccess && session.Local(core.Source)) {
+                if (Visible && Form.ActiveForm == this) View.Focus();
+                State();
+            }
+            else if (intro != null) Reveal();
         };
     }
 
@@ -233,6 +300,7 @@ internal sealed class PotionWindow : PotionFrame
         catch (ArgumentException) { return; }
         switch (action)
         {
+            case "editor-ready": Reveal(); return;
             case "state": loaded = true; State(); return;
             case "closed": BeginInvoke(new Action(Finish)); return;
             case "move": case "top": case "top-left": case "top-right":

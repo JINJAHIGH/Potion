@@ -64,7 +64,7 @@ class StagingTests(unittest.TestCase):
                 self.assertFalse(any('license' in Path(path).name.lower() for path in data))
                 self.assertEqual(run.call_args.args[0], [str(root/'build/package/Potion.exe'), '--version'])
             self.assertEqual(external_zip.read_bytes(), b'external')
-            outputs = {'Potion.exe', 'Potion_START.cmd', 'build-version.txt'}
+            outputs = {'Potion.exe', 'build-version.txt'}
             if stage_only:
                 publish.assert_not_called()
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')

@@ -48,6 +48,7 @@ def build_webview(root=ROOT):
         subprocess.run([
             str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
             '/out:' + str(stage / 'PotionWindow.exe'), '/win32icon:' + str(root / 'assets/potion.ico'),
+            '/resource:' + str(root / 'assets/potion.ico') + ',app.ico',
             '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
             *('/reference:' + str(stage / name) for name in ASSEMBLIES),
             '/main:PotionHost', str(root / 'scripts/PotionHost.cs'), str(root / 'potion/native/PotionShell.cs'),

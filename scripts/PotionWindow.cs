@@ -70,7 +70,9 @@ internal sealed class WindowSession : ApplicationContext
 
     internal async Task<PotionWindow> Start(string url)
     {
-        CoreWebView2Environment.SetLoaderDllFolderPath(Path.GetDirectoryName(typeof(WindowSession).Assembly.Location));
+        var loader = System.Environment.GetEnvironmentVariable("POTION_WEBVIEW2_LOADER");
+        if (String.IsNullOrEmpty(loader)) loader = Path.GetDirectoryName(typeof(WindowSession).Assembly.Location);
+        CoreWebView2Environment.SetLoaderDllFolderPath(loader);
         Environment = await CoreWebView2Environment.CreateAsync(null, profile);
         return await Open(url, false, System.Environment.GetEnvironmentVariable("POTION_READY_EVENT"));
     }
@@ -219,7 +221,6 @@ internal sealed class PotionWindow : PotionFrame
         session = owner;
         Popup = popup;
         Text = "Potion.exe";
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         View.Dock = DockStyle.Fill;
         View.Margin = Padding.Empty;
         Controls.Add(View);

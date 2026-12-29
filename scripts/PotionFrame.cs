@@ -2,6 +2,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -45,8 +46,23 @@ internal class PotionFrame : Form
         catch (EntryPointNotFoundException) { }
     }
 
+    // EXEのパスからのアイコン抽出はUNCに対応しない。画面と通知領域で埋め込みICOを使う。
+    internal static Stream OpenAppIcon()
+    {
+        var stream = typeof(PotionFrame).Assembly.GetManifestResourceStream("app.ico");
+        if (stream == null) throw new InvalidOperationException("埋め込みアイコンが見つかりません。");
+        return stream;
+    }
+
     public PotionFrame()
     {
+        using (var stream = OpenAppIcon())
+        using (var source = new Icon(stream))
+        {
+            var icon = (Icon)source.Clone();
+            Icon = icon;
+            Disposed += delegate { icon.Dispose(); };
+        }
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;

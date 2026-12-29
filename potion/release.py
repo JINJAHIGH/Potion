@@ -53,6 +53,7 @@ def build_launcher(stage, release):
     subprocess.run([
         str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
         '/out:' + str(target), '/win32icon:' + str(ROOT / 'assets/potion.ico'),
+        '/resource:' + str(ROOT / 'assets/potion.ico') + ',app.ico',
         '/resource:paths.txt,paths.txt', '/resource:' + str(ROOT / 'potion/web/potion.png') + ',potion.png',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
         *(str(ROOT / 'scripts' / name) for name in ('PotionLauncher.cs', 'PotionFrame.cs', 'PotionIntro.cs')),
@@ -68,7 +69,7 @@ def release_paths(config):
     resources = f'Potion_v{__version__}'
     outputs = {(ROOT / 'dist').resolve(), (ROOT / 'build/package').resolve()}
     # PyInstaller は前回の作業先をフォルダごと作り直す。
-    frozen = (ROOT / 'build/frozen/Potion').resolve()
+    frozen = (ROOT / 'build/frozen').resolve()
     for folder in (release.resolve(), distribution.resolve()):
         if (folder.is_relative_to(frozen) or folder in outputs or
                 any(folder.is_relative_to(out / resources) for out in outputs)):
@@ -113,6 +114,9 @@ def publish(executable, config):
     source = executable.parent / runtime.name
     if release.resolve().is_relative_to(source.resolve()) or distribution.resolve().is_relative_to(source.resolve()):
         raise ValueError('版別資材フォルダの内側には配布できません。')
+    loader = source / 'WebView2Loader.dll'
+    if not loader.is_file() or set(source.iterdir()) != {loader}:
+        raise ValueError('リリース用の版別フォルダには WebView2Loader.dll だけが必要です。')
     launcher = distribution / LAUNCHER
     with ExitStack() as cleanup, ExitStack() as rollback:
         compiled = None
@@ -125,7 +129,8 @@ def publish(executable, config):
         cleanup.callback(shutil.rmtree, stage)
         # 同じ共有先内で資材を先に確定する。起動対象として見えるのは最後のEXE公開後。
         staged = stage / runtime.name
-        shutil.copytree(source, staged)
+        staged.mkdir()
+        shutil.copyfile(loader, staged / loader.name)
         staged.rename(runtime)
         rollback.callback(runtime.rename, staged)
         install_new(executable, target)

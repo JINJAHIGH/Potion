@@ -7,6 +7,7 @@ import sys
 import threading
 from pathlib import Path
 
+from . import __version__
 from .config import user_root
 
 # 0.1.53の固定ランチャーはホストの親フォルダ名の先頭に _MEI を要求する。
@@ -30,6 +31,10 @@ class WindowHost:
     def __init__(self, executable, url, profile):
         self.events = queue.Queue()
         command, env = host_command(executable)
+        if getattr(sys, "frozen", False):
+            # 本体のファイル名は開発用・版付きで異なる。DLLはどちらも同じ版のフォルダに置く。
+            folder = Path(sys.executable).parent / f'Potion_v{__version__}'
+            env = {**(env or os.environ), "POTION_WEBVIEW2_LOADER": str(folder)}
         self.process = subprocess.Popen(
             command, cwd=executable.parent, creationflags=subprocess.CREATE_NO_WINDOW, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

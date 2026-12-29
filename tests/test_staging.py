@@ -24,20 +24,23 @@ class StagingTests(unittest.TestCase):
         build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for name in ('dist', 'build/package', 'build/frozen/Potion/Potion_v0.1.2', 'potion/web'):
+            for name in ('dist', 'build/package', 'build/frozen', 'build/defaults/window', 'potion/web'):
                 (root/name).mkdir(parents=True, exist_ok=True)
             (root/'dist/Potion.exe').write_bytes(b'previous executable')
             (root/'dist/build-version.txt').write_text('0.1.1\n')
-            package = root/'build/frozen/Potion'
+            package = root/'build/frozen'
+            (root/'build/defaults/window/WebView2Loader.dll').write_bytes(b'loader')
+            if stage_only:
+                package = package/'Potion'
+                (package/'Potion_v0.1.2').mkdir(parents=True)
+                (package/'Potion_v0.1.2/WebView2Loader.dll').write_bytes(b'loader')
+                (package/'Potion_v0.1.2/base_library.zip').write_bytes(b'python')
             (package/'Potion.exe').write_bytes(b'staged executable')
-            (package/'Potion_v0.1.2/base_library.zip').write_bytes(b'python')
             for name in ('README.md', 'potion_config.example.py', 'LICENSE', 'potion/web/THIRD_PARTY_LICENSES.txt'):
                 (root/name).write_text('separate')
             external_zip = root/'dist/Potion-0.1.2.zip'
             external_zip.write_bytes(b'external')
-            args = ['build', '--mode', 'Release']
-            if stage_only:
-                args.append('--stage-only')
+            args = ['build', '--stage-only'] if stage_only else ['build', '--mode', 'Release']
             def inspect(path):
                 self.assertEqual(path, root/'dist/build-version.txt')
                 return {'exists': path.exists(), 'file': path.is_file()}
@@ -57,9 +60,14 @@ class StagingTests(unittest.TestCase):
                 window.assert_called_once_with(root)
                 command = next(call.args[0] for call in run.call_args_list if 'PyInstaller' in call.args[0])
                 bundled = {arg for arg in command if arg.endswith(':_MEIHost/window')}
-                self.assertEqual(bundled, {str(window.return_value/name) + ':_MEIHost/window' for name in build.WINDOW_FILES})
-                self.assertIn('--onedir', command)
-                self.assertEqual(command[command.index('--contents-directory') + 1], 'Potion_v0.1.2')
+                self.assertEqual(bundled, {str(window.return_value/name) + ':_MEIHost/window'
+                                           for name in build.WINDOW_FILES if name != build.LOADER})
+                if stage_only:
+                    self.assertIn('--onedir', command)
+                    self.assertEqual(command[command.index('--contents-directory') + 1], 'Potion_v0.1.2')
+                else:
+                    self.assertIn('--onefile', command)
+                    self.assertFalse(any('WebView2Loader.dll' in item for item in command))
                 self.assertIn(str(root/'potion/excel_presets.json') + ':potion', command)
                 self.assertIn(str(root/'potion/web/*.js') + ':potion/web', command)
                 self.assertNotIn(str(root/'potion/web') + ':potion/web', command)
@@ -70,8 +78,9 @@ class StagingTests(unittest.TestCase):
             self.assertEqual(external_zip.read_bytes(), b'external')
             outputs = {'Potion.exe', 'Potion_v0.1.2', 'build-version.txt'}
             output = root/('build/package' if stage_only else 'dist')
-            self.assertEqual((output/'Potion_v0.1.2/base_library.zip').read_bytes(), b'python')
+            self.assertEqual((output/'Potion_v0.1.2/WebView2Loader.dll').read_bytes(), b'loader')
             if stage_only:
+                self.assertEqual((output/'Potion_v0.1.2/base_library.zip').read_bytes(), b'python')
                 publish.assert_not_called()
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
                 self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.1\n')
@@ -80,6 +89,7 @@ class StagingTests(unittest.TestCase):
                 self.assertEqual({p.name for p in (root/'build/package').iterdir()}, outputs)
                 self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')
             else:
+                self.assertEqual([p.name for p in (output/'Potion_v0.1.2').iterdir()], ['WebView2Loader.dll'])
                 publish.assert_called_once_with(root/'dist/Potion.exe', {})
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'staged executable')
                 self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.2\n')

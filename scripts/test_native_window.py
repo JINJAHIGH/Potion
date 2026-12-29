@@ -22,6 +22,7 @@ def compile_test(folder):
     subprocess.run([
         str(compiler), '/nologo', '/target:exe', '/main:TestPotionWindow', '/platform:x64', '/codepage:65001',
         '/out:' + str(target), '/win32icon:' + str(ROOT / 'assets/potion.ico'),
+        '/resource:' + str(ROOT / 'assets/potion.ico') + ',app.ico',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
         *('/reference:' + str(folder / name) for name in ASSEMBLIES),
         *(str(ROOT / 'scripts' / name) for name in ('PotionFrame.cs', 'PotionWindow.cs', 'TestPotionWindow.cs')),

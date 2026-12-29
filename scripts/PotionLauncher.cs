@@ -1,7 +1,6 @@
 // 配布先に一度だけ置く。共有先の列挙も本体の起動も描画スレッドでは行わない。
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -107,8 +106,7 @@ internal static class PotionLauncher
             PotionFrame.EnableDpi();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
-            using (var screen = new PotionFrame { Icon = icon, Text = "Potion.exe", TopMost = true })
+            using (var screen = new PotionFrame { Text = "Potion.exe", TopMost = true })
             {
                 var intro = new PotionIntro(Dark());
                 screen.Controls.Add(intro);
@@ -133,7 +131,7 @@ internal static class PotionLauncher
         }
         catch (Exception error)
         {
-            MessageBox.Show("Potionを起動できません。リリース先と実行権限を確認してください。\n" +
+            MessageBox.Show("Potionを起動できません。\n" +
                 error.Message, "Potion", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

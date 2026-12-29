@@ -421,11 +421,17 @@ function showHandle(target, x, y) {
     }
     $('handles').hidden = true; return
   }
-  hovered = block; const rect = (block.dom.querySelector(':scope > div > summary')||block.dom).getBoundingClientRect()
-  const style=getComputedStyle(block.dom),line=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.6,size=Math.max(12,Math.min(24,line/2))
-  const center=rect.top+rect.height/2
+  hovered = block
+  // リスト記号の外側で先頭行に合わせる。折り返しや子項目は高さに含めない。
+  const item=block.dom.tagName==='LI'
+  const first=item&&block.dom.querySelector(':scope > p, :scope > div > p')
+  const anchor=first||block.dom.querySelector(':scope > div > summary')||block.dom
+  const rect=anchor.getBoundingClientRect(),style=getComputedStyle(first||block.dom)
+  const line=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.6,size=Math.max(12,Math.min(24,line/2))
+  const center=rect.top+(first?parseFloat(style.paddingTop)+line/2:rect.height/2)
+  const left=(item?block.dom.parentElement:block.dom).getBoundingClientRect().left
   $('handles').style.setProperty('--handle-size',size+'px')
-  $('handles').hidden=false;$('handles').style.left=`${Math.max(4,block.dom.getBoundingClientRect().left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
+  $('handles').hidden=false;$('handles').style.left=`${Math.max(4,left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
 }
 function blockMenu(point,extra=[]) {
   if(!hovered||!editor.isEditable||editor.view.composing)return

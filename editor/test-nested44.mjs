@@ -116,6 +116,30 @@ try{
   await page.keyboard.insertText('/2列')
   await loc('#menu .menu-item').filter({hasText:'2列'}).click()
   assert.equal(await loc('.callout-body .potion-column').count(),2)
+  // リスト記号を隠さず、親・子・折り返しの各先頭行からメニューを開ける。
+  const item=(value,...extra)=>({type:'listItem',content:[p(value),...extra]})
+  const list=(...content)=>({type:'bulletList',content})
+  await page.evaluate(content=>noteEditor.commands.setContent({type:'doc',content}),[
+    {type:'pageTitle'},list(item('親項目',list(item('子項目'),item('次の子'))),item('折り返し'.repeat(36))),
+    {type:'orderedList',attrs:{start:12},content:[item('番号付き')]},
+    {type:'taskList',content:[{type:'taskItem',content:[p('タスク')]}]}])
+  for(const name of ['親項目','子項目','折り返し','番号付き','タスク']){
+    const row=text(name)
+    await handle(row)
+    const grip=await loc('#drag-block').boundingBox()
+    const {left,center,top}=await row.evaluate(el=>{
+      const style=getComputedStyle(el),rect=el.getBoundingClientRect()
+      return {left:el.closest('ul,ol').getBoundingClientRect().left,
+        center:rect.top+parseFloat(style.paddingTop)+parseFloat(style.lineHeight)/2,
+        top:el.closest('li').getBoundingClientRect().top}
+    })
+    assert.ok(grip.x+grip.width<left,name)
+    assert.ok(Math.abs(grip.y+grip.height/2-center)<2,name)
+    await page.mouse.click(grip.x+grip.width/2,grip.y+grip.height/2)
+    await loc('#menu.block-panel').waitFor()
+    assert.ok(Math.abs((await loc('.block-target').boundingBox()).y-top)<5,name)
+    await page.keyboard.press('Escape')
+  }
   await set()
   await loc('summary').click({button:'right'})
   await loc('#menu button').filter({hasText:'カラー'}).click()

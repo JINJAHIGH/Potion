@@ -3,14 +3,17 @@
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
+import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from . import __version__
 from .config import load_config
-from .filesystem import inspect_path, ensure_directories
+from .filesystem import inspect_path, inspect_paths, ensure_directories
 
 LAUNCHER = 'Potion.exe'
 ROOT = Path(__file__).absolute().parents[1]
@@ -41,12 +44,11 @@ def atomic_write(path, data):
                 pass
 
 
-def build_launcher(stage, release, config):
+def build_launcher(stage, release):
     """版名を埋め込まず、次回以降も同じ配布用EXEを使えるようにする。"""
     compiler = Path(os.environ['SystemRoot']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     settings = stage / 'paths.txt'
-    work = config.get('端末作業フォルダ') or config.get('保管庫フォルダ') or config.get('保存先フォルダ', '')
-    settings.write_text(f'{release}\n{work}\n', encoding='utf-8')
+    settings.write_text(str(release), encoding='utf-8')
     target = stage / LAUNCHER
     subprocess.run([
         str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
@@ -62,17 +64,26 @@ def release_paths(config):
     values = [config[key] for key in ('リリース先フォルダ', '配布用フォルダ')]
     if not all(values):
         raise ValueError('リリース先フォルダと配布用フォルダを potion_config.py に指定してください。開発用ビルドは指定不要です。')
-    if Path(values[1]).resolve() in ((ROOT / 'dist').resolve(), (ROOT / 'build/package').resolve()):
-        raise ValueError('配布用フォルダには開発用EXEの出力先とは別の場所を指定してください。')
-    return tuple(map(Path, values))
+    release, distribution = map(Path, values)
+    resources = f'Potion_v{__version__}'
+    outputs = {(ROOT / 'dist').resolve(), (ROOT / 'build/package').resolve()}
+    # PyInstaller は前回の作業先をフォルダごと作り直す。
+    frozen = (ROOT / 'build/frozen/Potion').resolve()
+    for folder in (release.resolve(), distribution.resolve()):
+        if (folder.is_relative_to(frozen) or folder in outputs or
+                any(folder.is_relative_to(out / resources) for out in outputs)):
+            raise ValueError('リリース先と配布用フォルダは開発用EXEと版別資材の出力先から分けてください。')
+    if distribution.resolve().is_relative_to((release / resources).resolve()):
+        raise ValueError('版別資材フォルダの内側にはランチャーを配置できません。')
+    return release, distribution
 
 
 def check_release(config):
     release, distribution = release_paths(config)
     ensure_directories([release, distribution])
     target = release / f'Potion_v{__version__}.exe'
-    if inspect_path(target)['exists']:
-        raise ValueError('この版はすでに配布されています。バージョンを更新してください。')
+    if any(item['exists'] for item in inspect_paths([target, target.with_suffix('')])):
+        raise ValueError('この版のEXEまたは資材フォルダはすでに存在します。バージョンを確認してください。')
     return release, distribution, target
 
 
@@ -98,23 +109,35 @@ def has_launcher(path):
 
 def publish(executable, config):
     release, distribution, target = check_release(config)
+    runtime = target.with_suffix('')
+    source = executable.parent / runtime.name
+    if release.resolve().is_relative_to(source.resolve()) or distribution.resolve().is_relative_to(source.resolve()):
+        raise ValueError('版別資材フォルダの内側には配布できません。')
     launcher = distribution / LAUNCHER
-    if has_launcher(launcher):
+    with ExitStack() as cleanup, ExitStack() as rollback:
+        compiled = None
+        if not has_launcher(launcher):
+            folder = cleanup.enter_context(TemporaryDirectory(dir=executable.parent))
+            compiled = build_launcher(Path(folder), release)
+        # 共有先のアクセス権を継承するため、公開用の資材は通常の権限で作成する。
+        stage = release / ('.potion-' + uuid.uuid4().hex)
+        stage.mkdir()
+        cleanup.callback(shutil.rmtree, stage)
+        # 同じ共有先内で資材を先に確定する。起動対象として見えるのは最後のEXE公開後。
+        staged = stage / runtime.name
+        shutil.copytree(source, staged)
+        staged.rename(runtime)
+        rollback.callback(runtime.rename, staged)
         install_new(executable, target)
-        return target
-    with TemporaryDirectory(dir=executable.parent) as folder:
-        compiled = build_launcher(Path(folder), release, config)
-        install_new(executable, target)
-        try:
-            install_new(compiled, launcher)
-        except FileExistsError:
-            # 並行ビルドが先に設置した場合も、既存のランチャーを保つ。
-            if not has_launcher(launcher):
-                target.unlink()
-                raise
-        except Exception:
-            target.unlink()
-            raise
+        rollback.callback(target.unlink, missing_ok=True)
+        if compiled:
+            try:
+                install_new(compiled, launcher)
+            except FileExistsError:
+                # 並行ビルドが先に設置した場合も、既存のランチャーを保つ。
+                if not has_launcher(launcher):
+                    raise
+        rollback.pop_all()
     return target
 
 

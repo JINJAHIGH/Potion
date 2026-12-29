@@ -37,12 +37,9 @@ internal static class PotionLauncher
 
     static Process Start(string name, IntPtr splash)
     {
-        string folder, localRoot;
+        string folder;
         using (var paths = new StreamReader(typeof(PotionLauncher).Assembly.GetManifestResourceStream("paths.txt")))
-        {
             folder = paths.ReadLine();
-            localRoot = paths.ReadLine();
-        }
         var start = new ProcessStartInfo(Latest(folder)) {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder
         };
@@ -51,23 +48,6 @@ internal static class PotionLauncher
         env["POTION_READY_EVENT"] = name;
         env["POTION_SPLASH"] = splash.ToInt64().ToString();
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1";
-        // 共有先にDLLやブラウザーのプロファイルを展開しない。
-        if (!String.IsNullOrEmpty(localRoot) && !localRoot.StartsWith(@"\\") &&
-            !localRoot.StartsWith("C:", StringComparison.OrdinalIgnoreCase))
-        {
-            var work = Path.Combine(localRoot, Environment.UserName, ".potion-local");
-            try
-            {
-                if (new DriveInfo(Path.GetPathRoot(localRoot)).DriveType == DriveType.Fixed)
-                {
-                    Directory.CreateDirectory(work);
-                    if ((File.GetAttributes(work) & FileAttributes.ReparsePoint) == 0)
-                        env["POTION_LOCAL"] = env["TEMP"] = env["TMP"] = work;
-                }
-            }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
-        }
         return Process.Start(start);
     }
 
@@ -113,7 +93,7 @@ internal static class PotionLauncher
         if (args.Length == 1 && args[0] == "--host")
         {
             // 画面と通知領域も同じ配布用Potion.exeで動作し、実装は版ごとの本体から受け取る。
-            // 本体が用意した展開先と専用パイプだけを使い、引数からファイルを読み込まない。
+            // 本体が指定した版別フォルダ内のホストと専用パイプだけを使う。
             try {
                 string root = Environment.GetEnvironmentVariable("POTION_HOST_ROOT");
                 if (!Console.IsInputRedirected || !Path.IsPathRooted(root) ||

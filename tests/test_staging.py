@@ -14,7 +14,7 @@ class StagingTests(unittest.TestCase):
     def test_staging_creates_reviewable_package_without_touching_dist(self):
         self.check_build(stage_only=True)
 
-    def test_release_publishes_only_executable_and_launcher(self):
+    def test_release_publishes_executable_with_resources(self):
         self.check_build(stage_only=False)
 
     def check_build(self, stage_only):
@@ -24,11 +24,13 @@ class StagingTests(unittest.TestCase):
         build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for name in ('dist', 'build/package', 'potion/web'):
+            for name in ('dist', 'build/package', 'build/frozen/Potion/Potion_v0.1.2', 'potion/web'):
                 (root/name).mkdir(parents=True, exist_ok=True)
             (root/'dist/Potion.exe').write_bytes(b'previous executable')
             (root/'dist/build-version.txt').write_text('0.1.1\n')
-            (root/'build/package/Potion.exe').write_bytes(b'staged executable')
+            package = root/'build/frozen/Potion'
+            (package/'Potion.exe').write_bytes(b'staged executable')
+            (package/'Potion_v0.1.2/base_library.zip').write_bytes(b'python')
             for name in ('README.md', 'potion_config.example.py', 'LICENSE', 'potion/web/THIRD_PARTY_LICENSES.txt'):
                 (root/name).write_text('separate')
             external_zip = root/'dist/Potion-0.1.2.zip'
@@ -54,17 +56,21 @@ class StagingTests(unittest.TestCase):
                 verify_sources.assert_called_once_with(root)
                 window.assert_called_once_with(root)
                 command = next(call.args[0] for call in run.call_args_list if 'PyInstaller' in call.args[0])
-                bundled = {arg for arg in command if arg.endswith(':window')}
-                self.assertEqual(bundled, {str(window.return_value/name) + ':window' for name in build.WINDOW_FILES})
-                self.assertIn('--onefile', command)
+                bundled = {arg for arg in command if arg.endswith(':_MEIHost/window')}
+                self.assertEqual(bundled, {str(window.return_value/name) + ':_MEIHost/window' for name in build.WINDOW_FILES})
+                self.assertIn('--onedir', command)
+                self.assertEqual(command[command.index('--contents-directory') + 1], 'Potion_v0.1.2')
                 self.assertIn(str(root/'potion/excel_presets.json') + ':potion', command)
                 self.assertIn(str(root/'potion/web/*.js') + ':potion/web', command)
                 self.assertNotIn(str(root/'potion/web') + ':potion/web', command)
                 data = [command[i+1].rsplit(':', 1)[0] for i, arg in enumerate(command) if arg == '--add-data']
                 self.assertFalse(any('license' in Path(path).name.lower() for path in data))
-                self.assertEqual(run.call_args.args[0], [str(root/'build/package/Potion.exe'), '--version'])
+                self.assertNotIn(str(root/'build/defaults/potion_config.py') + ':.', command)
+                self.assertEqual(run.call_args.args[0], [str(package/'Potion.exe'), '--version'])
             self.assertEqual(external_zip.read_bytes(), b'external')
-            outputs = {'Potion.exe', 'build-version.txt'}
+            outputs = {'Potion.exe', 'Potion_v0.1.2', 'build-version.txt'}
+            output = root/('build/package' if stage_only else 'dist')
+            self.assertEqual((output/'Potion_v0.1.2/base_library.zip').read_bytes(), b'python')
             if stage_only:
                 publish.assert_not_called()
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
@@ -78,4 +84,4 @@ class StagingTests(unittest.TestCase):
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'staged executable')
                 self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.2\n')
                 self.assertEqual({p.name for p in (root/'dist').iterdir()}, outputs | {external_zip.name})
-                self.assertEqual({p.name for p in (root/'build/package').iterdir()}, {'Potion.exe'})
+                self.assertEqual(list((root/'build/package').iterdir()), [])

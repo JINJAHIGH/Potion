@@ -118,6 +118,8 @@ class ExitTests(unittest.TestCase):
 class ReleaseTests(unittest.TestCase):
     def test_retired_intro_is_ignored_only_for_legacy_boolean_settings(self):
         self.assertNotIn('起動アニメーション', DEFAULTS)
+        self.assertNotIn('端末作業フォルダ', DEFAULTS)
+        self.assertEqual(parse_config(r'端末作業フォルダ = r"D:\PotionWork"'), {})
         for old in (True,False):
             self.assertEqual(parse_config(f'起動アニメーション = {old!r}\n通知領域に常駐 = True'),
                              {'通知領域に常駐': True})
@@ -134,9 +136,14 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); exe=root/'input.exe'; exe.write_bytes(b'test EXE')
             config={**DEFAULTS,'リリース先フォルダ':str(root/'release'), '配布用フォルダ':str(root/'start')}
+            for version in ('0.1.4', '0.1.9'):
+                folder = root / f'Potion_v{version}' / 'nested'
+                folder.mkdir(parents=True)
+                (folder/'runtime.dll').write_text(version)
             with patch('potion.release.__version__','0.1.4'):
                 target=publish(exe,config)
                 self.assertEqual(target.read_bytes(),b'test EXE')
+                self.assertEqual((root/'release/Potion_v0.1.4/nested/runtime.dll').read_text(), '0.1.4')
                 launcher = root / 'start/Potion.exe'
                 self.assertEqual(launcher.read_bytes()[:2], b'MZ')
                 with self.assertRaises(ValueError): publish(exe,config)
@@ -145,6 +152,7 @@ class ReleaseTests(unittest.TestCase):
                 publish(exe, config)
                 compile_exe.assert_not_called()
                 self.assertEqual(launcher.read_bytes(), b'existing launcher')
+                self.assertEqual((root/'release/Potion_v0.1.9/nested/runtime.dll').read_text(), '0.1.9')
             (root/'release/Potion_v0.1.10.exe').write_bytes(b'x')
             (root/'release/Potion_vinvalid.exe').write_bytes(b'x')
             self.assertEqual(latest_version(root/'release','0.1.3'),'0.1.10')

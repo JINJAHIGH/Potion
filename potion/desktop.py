@@ -11,7 +11,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from . import __version__
-from .window_host import host_command
+from .window_host import frozen_window, host_command
 
 
 def signal_event(name, *, wait_ms=None):
@@ -43,7 +43,7 @@ class Desktop:
     def __init__(self, root):
         self.events = queue.Queue()
         if getattr(sys, "frozen", False):
-            command, env = host_command(Path(sys._MEIPASS) / "window/PotionWindow.exe")
+            command, env = host_command(frozen_window())
         else:
             executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
             command = [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-File",

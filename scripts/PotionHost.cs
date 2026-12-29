@@ -15,7 +15,7 @@ internal static class PotionHost
         Console.SetIn(new StreamReader(Console.OpenStandardInput(), utf8));
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
         var root = Path.GetDirectoryName(typeof(PotionHost).Assembly.Location);
-        PotionShell.Resident(File.ReadAllBytes(Path.Combine(root, @"..\potion\web\favicon.ico")), name);
+        PotionShell.Resident(File.ReadAllBytes(Path.Combine(root, @"..\..\potion\web\favicon.ico")), name);
         return 0;
     }
 }

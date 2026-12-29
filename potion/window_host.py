@@ -9,12 +9,20 @@ from pathlib import Path
 
 from .config import user_root
 
+# 0.1.53の固定ランチャーはホストの親フォルダ名の先頭に _MEI を要求する。
+# 版別フォルダに常設し、起動時には作成もコピーもしない。
+HOST_DIR = '_MEIHost'
+
+
+def frozen_window():
+    return Path(sys._MEIPASS) / HOST_DIR / 'window/PotionWindow.exe'
+
 
 def host_command(executable):
     """配布時は画面と通知領域を同じ固定パスのプロセスで動かす。"""
     launcher = os.environ.get("POTION_LAUNCHER")
     if launcher and getattr(sys, "frozen", False):
-        return [launcher, "--host"], {**os.environ, "POTION_HOST_ROOT": sys._MEIPASS}
+        return [launcher, "--host"], {**os.environ, "POTION_HOST_ROOT": str(executable.parent.parent)}
     return [str(executable)], None
 
 
@@ -79,9 +87,8 @@ class WindowHost:
 
 
 def open_host(url, testing=False):
-    folder = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False)
-              else Path(__file__).resolve().parents[1] / 'build' / 'defaults')
-    executable = folder / 'window' / 'PotionWindow.exe'
+    executable = (frozen_window() if getattr(sys, 'frozen', False) else
+                  Path(__file__).resolve().parents[1] / 'build/defaults/window/PotionWindow.exe')
     if not executable.is_file():
         return None
     # 実行ファイルや保管庫が共有先にあっても、WebView2の一時データは端末側に置く。

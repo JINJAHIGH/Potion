@@ -63,7 +63,7 @@ def restart_potion(args, distribution=''):
     for name in ("POTION_READY_EVENT", "POTION_SPLASH", "POTION_LAUNCHER", "POTION_LOCAL"):
         env.pop(name, None)
     if getattr(sys, "frozen", False):
-        # 旧EXEの終了後も動作するよう、展開先を新しいプロセス専用にする。
+        # 旧版のランタイムに関する環境変数を新しい本体へ引き継がない。
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         # 試験用の保存先・診断オプションがあるときは通常の保管庫を開かない。
         if not args.data_dir and not args.no_tray:

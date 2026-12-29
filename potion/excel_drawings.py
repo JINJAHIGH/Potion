@@ -159,10 +159,11 @@ def read_drawings(archive, sheet_path, assets, sheet=None, widths=None, hidden=N
             with Image.open(io.BytesIO(info[0])) as image:
                 return image.convert('RGBA')
 
-    grid = Grid(sheet)
+    anchors = xml(archive, path)
+    grid = Grid(sheet, anchors)
     items = []
     drawings = []
-    for anchor in xml(archive, path):
+    for anchor in anchors:
         if anchor.tag.rsplit('}', 1)[-1] not in {'oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor'}:
             continue
         row = int(anchor.findtext('{*}from/{*}row', '0')) + 1

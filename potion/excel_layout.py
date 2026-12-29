@@ -2,7 +2,7 @@
 import math
 import re
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 EMU = 9525
@@ -33,14 +33,41 @@ def _axis(default, spans):
     return at
 
 
+def _column_pixels(width, anchors):
+    """標準の列幅だけのシートでは複数の図の保存幅から数字1文字の幅を推定する。"""
+    votes = Counter()
+    for anchor in anchors:
+        start, end = anchor.find('{*}from'), anchor.find('{*}to')
+        if start is None or end is None or width <= 0:
+            continue
+        columns = int(end.findtext('{*}col', '0')) - int(start.findtext('{*}col', '0'))
+        if columns < 2:
+            continue
+        offset = int(end.findtext('{*}colOff', '0')) - int(start.findtext('{*}colOff', '0'))
+        for node in anchor:
+            size = dimensions(node)
+            if size and not int(size[0].get('rot', '0')):
+                digit = round((size[1]-offset) / (columns*EMU*width))
+                if 5 <= digit <= 16:
+                    votes[digit] += 1
+                break
+    # 列のサイズが一部変わると保存時の図の幅とずれるため、多数の一致が必要。
+    for digit, count in votes.most_common(1):
+        if count >= 2 and count*2 > sum(votes.values()):
+            return round(width*digit)
+    return round(width*8)
+
+
 class Grid:
-    def __init__(self, sheet):
+    def __init__(self, sheet, anchors=()):
         fmt = sheet.find('{*}sheetFormatPr')
         defaults = fmt.attrib if fmt is not None else {}
-        # 日本語版Excelの標準フォントで数字の幅を8pxとする。
-        self.x = _axis(round(float(defaults.get('defaultColWidth', 8.43))*8)*EMU, (
+        width = float(defaults.get('defaultColWidth', 8.43))
+        columns = sheet.findall('{*}cols/{*}col')
+        pixels = _column_pixels(width, anchors) if not columns else round(width*8)
+        self.x = _axis(pixels*EMU, (
             (int(c.get('min'))-1, int(c.get('max')), round(float(c.get('width'))*8)*EMU)
-            for c in sheet.findall('{*}cols/{*}col') if c.get('width')))
+            for c in columns if c.get('width')))
         self.y = _axis(round(float(defaults.get('defaultRowHeight', 15))*12700), (
             (int(r.get('r'))-1, int(r.get('r')), round(float(r.get('ht'))*12700))
             for r in sheet.findall('{*}sheetData/{*}row') if r.get('ht') and r.get('r')))
@@ -145,7 +172,14 @@ def distance(a, b):
 
 
 def callout_tips(node, left, top, w, h):
-    if geometry(node) == 'borderCallout1':
+    kind = geometry(node)
+    if kind in ('wedgeRectCallout', 'wedgeRoundRectCallout', 'wedgeEllipseCallout', 'cloudCallout'):
+        offsets = {g.get('name'): int(g.get('fmla').split()[-1])/100000
+                   for g in node.findall('{*}spPr/{*}prstGeom/{*}avLst/{*}gd')
+                   if g.get('fmla', '').startswith('val ')}
+        tip = (.5+offsets.get('adj1', -.20833), .5+offsets.get('adj2', .625))
+        yield from transform(node, left+w/2, top+h/2, w, h, [tip])
+    elif kind == 'borderCallout1':
         guides = adjustments(node)
         if len(guides) >= 4:
             yield left+w*guides[3], top+h*guides[2]
@@ -202,9 +236,34 @@ def components(items):
         if gap <= limit*EMU:
             join(i, j)
 
+    def arrow_target(point, other, length):
+        # 太いブロック矢印は余白を空けて置かれやすい。軸の延長上の相手に限定する。
+        x, y = point
+        dx, dy = (x-other[0])/length, (y-other[1])/length
+        candidates = []
+        for j, (l, t, r, b) in boxes.items():
+            vx, vy = (l+r)/2-x, (t+b)/2-y
+            if vx*dx + vy*dy <= 0:
+                continue
+            if abs(vx*dy - vy*dx) > (abs(dy)*(r-l)+abs(dx)*(b-t))/2:
+                continue
+            gap = distance((*point, *point), boxes[j])
+            if gap <= min(64*EMU, .8*length):
+                candidates.append((gap, j))
+        return min(candidates, default=(None, None))[1]
+
     for i, points in paths.items():
-        for tag, point in [('stCxn', points[0]), ('endCxn', points[-1])]:
-            ref = items[i].node.find('.//{*}'+tag)
+        node = items[i].node
+        refs = (node.find('.//{*}stCxn'), node.find('.//{*}endCxn'))
+        if (geometry(node) in ARROWS and refs == (None, None)
+                and (length := math.dist(points[0], points[-1]))):
+            start = arrow_target(points[0], points[-1], length)
+            end = arrow_target(points[-1], points[0], length)
+            if start is not None and end is not None and start != end:
+                join(i, start)
+                join(i, end)
+                continue
+        for ref, point in zip(refs, (points[0], points[-1])):
             if ref is not None and ref.get('id') in ids:
                 join(i, ids[ref.get('id')])
             else:
@@ -223,7 +282,24 @@ def components(items):
             if gap <= 5*EMU:
                 join(i, j)
             else:
-                attach(i, tip, 8)
+                attach(i, tip, 14 if geometry(item.node) == 'cloudCallout' else 8)
+
+    # 顔のすぐ下に中央揃えで置かれた短い名札をまとめる。
+    captions = [j for j in boxes if geometry(items[j].node) in ('rect', 'roundRect')
+                and items[j].node.find('{*}txBody/{*}p/{*}r/{*}t') is not None]
+    for i in boxes:
+        face = items[i]
+        if geometry(face.node) != 'smileyFace':
+            continue
+        candidates = []
+        for j in captions:
+            label = items[j]
+            gap = boxes[j][1] - boxes[i][3]
+            if (0 <= gap <= min(28*EMU, face.h/4) and label.h <= face.h/2
+                    and .5*face.w <= label.w <= 1.5*face.w and abs(label.x-face.x) <= face.w/5):
+                candidates.append((gap, j))
+        if candidates:
+            join(i, min(candidates)[1])
     # 線に添えた小さな文字は最も近い1本だけに付ける。
     for i in labels:
         if items[i].h > 48*EMU:

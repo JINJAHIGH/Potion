@@ -19,7 +19,7 @@ from .storage import Store
 from .filesystem import inspect_paths, ensure_directories
 from .config import load_runtime_config, user_root
 from .desktop import Desktop, show_event, signal_event
-from .release import latest_version
+from .release import LAUNCHER, latest_version
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS
 
 
@@ -48,7 +48,7 @@ def launch_edge(edge, url):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def restart_potion(args):
+def restart_potion(args, distribution=''):
     # 起動時に指定されたファイルは再取込しない。保管庫と常駐設定は引き継ぐ。
     command = [sys.executable]
     env = os.environ.copy()
@@ -56,6 +56,22 @@ def restart_potion(args):
     if getattr(sys, "frozen", False):
         # 旧EXEの終了後も動作するよう、展開先を新しいプロセス専用にする。
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        # 固定ランチャーは引数を渡さないため、隔離保管庫と診断用起動は直接開き直す。
+        if not args.data_dir and not args.no_tray:
+            folder = Path(distribution) if distribution else Path(sys.executable).parent
+            shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+            # 空白、%、!、& を含む配布先も文字列連結せず、環境変数から一度だけ展開する。
+            try:
+                subprocess.run('cmd.exe /d /v:off /s /c ""%POTION_RESTART_LAUNCHER%""',
+                               executable=str(shell), creationflags=subprocess.CREATE_NO_WINDOW,
+                               env={**env, "POTION_RESTART_LAUNCHER": str(folder / LAUNCHER)},
+                               check=True, timeout=15)
+                return
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("ランチャーの起動を確認できません。配布先の接続を確認してください。") from exc
+            except (OSError, subprocess.CalledProcessError):
+                # EXE単体で持ち運んだ場合や配布先に接続できない場合も起動を維持する。
+                logging.getLogger("potion").warning("launcher unavailable; restarting current version")
     else:
         command.append(str(Path(__file__).resolve().parents[1] / "potion.py"))
     if args.data_dir:
@@ -344,7 +360,7 @@ def main():
                 if server.life.restart:
                     # 常駐の表示イベントと保管庫ロックを解放してから次の本体を起動する。
                     cleanup()
-                    restart_potion(args)
+                    restart_potion(args, config['配布用フォルダ'])
                 break
             if server.life.expired() and (not desktop or not connected):
                 if not server.life.clients:

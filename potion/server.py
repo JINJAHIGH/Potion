@@ -19,7 +19,7 @@ from .tree import PageTree
 from .templates import Templates, TemplateError
 from .shared import Shared, SharedError
 from .image_references import ImageReferences
-from .importing import ImportFailure
+from .importing import ImportFailure, ImportJobs
 from .file_requests import link_code
 
 WEB_ROOT = Path(__file__).parent / "web"
@@ -105,6 +105,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, store, *, local=None, shared_root=None):
         self.window_bars = None
         self.page_credentials = {}
+        self.import_jobs = ImportJobs()
         self.slots = threading.BoundedSemaphore(32)
         self.request_queue_size = 32
         super().__init__(("127.0.0.1", 0), Handler)
@@ -289,7 +290,11 @@ class Handler(BaseHTTPRequestHandler):
             session_keys = self.server.page_credentials.setdefault(body['client'], {})
             context = protection.credentials.set(session_keys)
             try:
-                result = self.dispatch(body)
+                if self.path in ('/api/import', '/api/external-open') and 'importId' in body:
+                    with self.server.import_jobs.track(body):
+                        result = self.dispatch(body)
+                else:
+                    result = self.dispatch(body)
             finally:
                 protection.credentials.reset(context)
                 if self.path == "/api/leave":
@@ -320,6 +325,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, body):
         store = self.server.store
+        if self.path == '/api/import-cancel':
+            self.server.import_jobs.cancel(body)
+            return {'ok': True}
         if self.path == '/api/templates':
             return self.server.templates.dispatch(body)
         if self.path == '/api/shared':
@@ -356,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ImportFailure('16MB以下のファイルを選んでください。')
                 if name.lower().endswith('.potion.json'):
                     return {**potion_file(raw), 'kind': 'potion'}
-                if name.lower().endswith(('.xlsx', '.xls')) and 'sheets' in body:
+                if name.lower().endswith(('.xlsx', '.xls', '.docx', '.pptx')) and 'sheets' in body:
                     return convert_request(body)
                 return convert_local(name, raw)
             return convert_request(body)
@@ -391,18 +399,19 @@ class Handler(BaseHTTPRequestHandler):
                 return {'ok': True}
             if action == 'info':
                 return {'defaults': {**SETTINGS, 'sidebarPinned': True}, 'version': __version__,
+                        'update': self.server.update_version,
                         'updateConfigured': bool(getattr(self.server, 'update_folder', '')),
                         'root': str(store.root), 'exportFolder': str(store.root / 'exports'),
                         'preferencesFile': str(self.server.preferences.path)}
             if action == 'check-update':
                 from .release import latest_version
                 folder = getattr(self.server, 'update_folder', '')
-                if not folder: return {'message': '更新先は設定されていません。'}
+                if not folder: return {'update': None, 'message': '更新先は設定されていません。'}
                 try: latest = latest_version(folder)
                 except Exception:
                     raise ImportFailure('更新先を確認できませんでした。接続先とアクセス権をご確認ください。') from None
                 self.server.update_version = latest
-                return {'message': '新しいバージョン ' + latest + ' が利用できます。終了後にランチャーから起動してください。' if latest else '既に最新の状態です'}
+                return {'update': latest, 'message': '新しいバージョン ' + latest + ' が利用できます。' if latest else '既に最新の状態です'}
             values = upgrade(body.get('values'))
             if set(values) - (SETTINGS.keys() | {'sidebarPinned'}):
                 raise ValueError('Potionの個人設定を選んでください。')

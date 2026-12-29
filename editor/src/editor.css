@@ -464,6 +464,11 @@ body.dark #force-dialog [data-force]{color:#ffaca7}
 #force-dialog footer{text-align:right;margin-top:14px}
 #force-dialog #rescue{background:var(--selected);color:var(--fg)}
 body:has(#connection-warning:not([hidden])) #notice-force{display:none}
+#notice,#connection-warning{position:relative;padding-right:44px}
+/* 読み込み中のパネルが中止ボタンを隠さないようにする。 */
+body:has(#notice:not([hidden]) #cancel-import:not([hidden])) #import-dialog{display:none}
+#notice #notice-close,#connection-warning #connection-warning-close{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:26px;height:26px;margin:0;padding:0;border:0;background:none;color:inherit;font-size:14px}
+#notice #notice-close:hover,#connection-warning #connection-warning-close:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
 #shared-bar{display:flex;align-items:center;gap:6px;flex:none;padding:5px clamp(8px,2vw,28px);background:var(--code);border-bottom:1px solid var(--line);font-size:12px}
 #shared-bar>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #shared-bar>.fa-icon{color:var(--blue);margin-right:2px}

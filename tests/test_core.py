@@ -6,6 +6,7 @@ import io
 import http.client
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -179,6 +180,53 @@ class ServerTests(unittest.TestCase):
             self.assertIsNone(self.server.life.exit_id)
             self.request('/api/leave', {'token': self.server.token})
             bars.release.assert_called_once_with('test')
+
+    def test_settings_reflect_automatic_and_manual_update_checks(self):
+        self.server.update_folder = self.temp.name
+        self.server.update_version = '2.3.4'
+        self.assertEqual(self.request('/api/settings', {})[1]['update'], '2.3.4')
+        for version in ('2.3.5', None):
+            with patch('potion.release.latest_version', return_value=version):
+                status, checked = self.request('/api/settings', {'action': 'check-update'})
+                self.assertEqual(status, 200)
+                self.assertEqual(checked['update'], version)
+                self.assertEqual(self.request('/api/settings', {})[1]['update'], version)
+
+    def test_cancel_only_stops_matching_import_worker(self):
+        data = {'mode': 'file', 'name': 'test.xlsx', 'data': '', 'importId': 'reading'}
+        cancel = {'importId': data['importId']}
+        started = threading.Event()
+        popen, workers, replies = subprocess.Popen, [], []
+
+        def slow_worker(command, **kwargs):
+            self.assertEqual(command[-1], '--convert-worker')
+            proc = popen([sys.executable, '-c', 'import time;time.sleep(10)'], **kwargs)
+            workers.append(proc)
+            started.set()
+            return proc
+
+        with patch('potion.importing.subprocess.Popen', side_effect=slow_worker):
+            reader = threading.Thread(target=lambda: replies.append(self.request('/api/import', data)))
+            reader.start()
+            try:
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.request('/api/import-cancel', cancel, **{'X-Potion-Token':''})[0], 403)
+                self.request('/api/import-cancel', {**cancel, 'client':'another'})
+                self.request('/api/import-cancel', {'importId':'other'})
+                self.assertIsNone(workers[0].poll())
+                self.assertEqual(self.request('/api/import-cancel', cancel)[0], 200)
+                reader.join(3)
+                self.assertFalse(reader.is_alive())
+                self.assertIsNotNone(workers[0].poll())
+                self.assertEqual(replies, [(400, {'error':'読み込みを中止しました。'})])
+            finally:
+                if workers and workers[0].poll() is None:
+                    workers[0].kill()
+                reader.join()
+            self.request('/api/import-cancel', cancel)
+            self.assertEqual(self.request('/api/import', data)[1], {'error':'読み込みを中止しました。'})
+            self.assertEqual(len(workers), 1)
+        self.assertFalse(self.server.import_jobs.active)
 
     def test_restart_requires_authorization_and_all_windows(self):
         for headers in [{'X-Potion-Token': ''}, {'Origin': 'http://example.invalid'}, {'Host': 'evil.invalid'}]:

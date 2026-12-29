@@ -104,7 +104,7 @@ function chooseFont({label,current,load,select}){
   }).catch(()=>{status.textContent='Windowsのフォントを取得できませんでした。'})
 }
 
-export async function showSettings({read,save,api,preview,exported,pages,templates}){
+export async function showSettings({read,save,api,preview,exported,pages,templates,restart}){
   if(document.querySelector('.settings-dialog'))return
   const info=await api('settings')
   if(document.querySelector('.settings-dialog'))return
@@ -393,14 +393,30 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   product.append(badge)
   const updateStatus=el('p',null,'update-status');updateStatus.setAttribute('role','status')
   const check=el('button','アップデートを確認','settings-primary update-check')
+  const restartButton=el('button','再起動','settings-primary update-restart')
+  restartButton.onclick=()=>finish('save',restart)
+  let updateVersion
+  function showVersion(version,message){
+    updateVersion=version||null
+    restartButton.hidden=!version
+    check.classList.toggle('settings-primary',!version)
+    updateStatus.textContent=message||(version?`新しいバージョン ${version} が利用できます。`:'')
+  }
+  showVersion(info.update)
+  dialog.addEventListener('update-version',({detail})=>{
+    if(!check.disabled&&updateVersion!==(detail||null))showVersion(detail)
+  })
   check.onclick=async()=>{
-    check.disabled=true;updateStatus.textContent='確認中…'
-    try{updateStatus.textContent=(await api('settings',{action:'check-update'})).message}
+    check.disabled=restartButton.disabled=true;updateStatus.textContent='確認中…'
+    try{
+      const {update,message}=await api('settings',{action:'check-update'})
+      showVersion(update,message)
+    }
     catch(error){updateStatus.textContent=error.message}
-    finally{check.disabled=false}
+    finally{check.disabled=restartButton.disabled=false}
   }
   about.classList.add('settings-about')
-  about.append(trigger,product,el('p','バージョン '+info.version),check,updateStatus)
+  about.append(trigger,product,el('p','バージョン '+info.version),check,updateStatus,restartButton)
   const replay=el('button','再生')
   row(group(6,'プレビュー'),'preview','起動アニメーション','設定を閉じてから約'+openingSeconds+'秒間再生します。',replay,'div')
   replay.onclick=()=>finish('close',replayOpening)

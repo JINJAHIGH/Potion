@@ -50,10 +50,14 @@ try{
   await page.locator('#restart-help').waitFor({state:'visible'})
   assert.match(await page.locator('#restart-help').textContent(),/未保存/)
   assert.equal(await page.evaluate(()=>!!window.testClosed),false)
+  await page.getByRole('button',{name:'接続警告を閉じる'}).click()
+  assert.equal(await warning.isVisible(),false)
   recovered=true
-  await warning.waitFor({state:'hidden'})
+  await page.waitForResponse('**/api/ping')
   assert.equal(await page.locator('#notice-text').textContent(),notice)
   assert.equal(await page.locator('#retry').isVisible(),true)
+  await page.getByRole('button',{name:'通知を閉じる'}).click()
+  assert.equal(await page.locator('#notice').isVisible(),false)
   await status('保存できていません')
   console.log('PASS: transient failures, automatic recovery, independent save error, offline restart')
 
@@ -79,7 +83,7 @@ try{
   await restored.waitForFunction(()=>document.querySelector('.page-title')?.textContent==='再起動の保存試験')
   console.log('PASS: restart cancellation, save on restart, restored document')
 
-  // 通常のメニューからの再起動でも、別画面の未保存ページまで保存する。
+  // 更新時の再起動でも、別画面の未保存ページまで保存する。
   const second=await browser.newPage()
   await second.goto(url)
   await second.waitForFunction(()=>document.querySelector('.page-title')?.textContent==='再起動の保存試験')
@@ -93,15 +97,37 @@ try{
     await view.keyboard.insertText('同時保存'+index)
     await view.waitForFunction(()=>document.getElementById('status').textContent==='未保存の変更')
   }
-  await restored.locator('#page-menu').click()
-  await restored.getByText('保存してPotionを再起動',{exact:true}).click()
+  // 通知の有無は模擬し、再起動の要求から全画面の保存確認までは実際の処理を通す。
+  let update=null
+  for(const endpoint of ['settings','ping']){
+    await restored.route('**/api/'+endpoint,async route=>{
+      const response=await route.fetch(),json=await response.json()
+      if(route.request().postDataJSON().action==='check-update'){
+        update=update?null:'1.2.3'
+        json.message=update?'新しいバージョン '+update+' が利用できます。':'既に最新の状態です'
+      }
+      await route.fulfill({response,json:{...json,update}})
+    })
+  }
+  await restored.locator('#settings').click()
+  await restored.getByRole('tab',{name:'Potion について',exact:true}).click()
+  const restart=restored.locator('.update-restart')
+  await restart.waitFor({state:'attached'})
+  assert.equal(await restart.isVisible(),false)
+  update='1.2.3'
+  await restart.waitFor()
+  await restored.locator('.update-check').click()
+  await restart.waitFor({state:'hidden'})
+  await restored.locator('.update-check').click()
+  await restart.click()
+  await restored.locator('.settings-hub').waitFor({state:'detached'})
   await Promise.all(windows.map(view=>view.waitForFunction(()=>window.testClosed)))
   const folder=path.join(root,'pages')
   const files=(await readdir(folder)).filter(name=>name.endsWith('.potion.json'))
   const saved=await Promise.all(files.map(name=>readFile(path.join(folder,name),'utf8')))
   for(const index of [0,1])assert.ok(saved.some(text=>text.includes('同時保存'+index)))
   assert.deepEqual(errors,[])
-  console.log('PASS: menu restart saves both windows with autosave disabled')
+  console.log('PASS: update restart saves both windows with autosave disabled')
 }finally{
   await browser?.close()
   server.stdin.end('\n')

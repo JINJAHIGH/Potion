@@ -26,7 +26,8 @@ class ExitTests(unittest.TestCase):
              patch('potion.app.restart_potion') as restart:
             server.return_value.life = Lifecycle()
             desktop.return_value.poll.side_effect = ['restart']
-            def check_closed(args):
+            def check_closed(args, distribution):
+                self.assertEqual(distribution, DEFAULTS['配布用フォルダ'])
                 desktop.return_value.close.assert_called_once()
                 store.return_value.close.assert_called_once()
                 server.return_value.server_close.assert_called_once()
@@ -49,6 +50,34 @@ class ExitTests(unittest.TestCase):
             restart_potion(args)
             source = Path(__file__).resolve().parents[1] / 'potion.py'
             self.assertEqual(launch.call_args.args[0], [sys.executable, str(source), *options])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windowsのランチャー試験')
+    def test_fixed_launcher_uses_distribution_or_adjacent_cmd(self):
+        args = SimpleNamespace(data_dir=None, no_tray=False, file='sample.md')
+        with tempfile.TemporaryDirectory() as temporary, patch.object(sys, 'frozen', True, create=True):
+            root = Path(temporary)
+            folder = root / '起動用 & 100% ! %TEMP%'
+            folder.mkdir()
+            result = root / 'test.txt'
+            with patch.dict(os.environ, POTION_TEST_RESULT=str(result)), \
+                 patch.object(sys, 'executable', str(root / 'Potion.exe')):
+                for path, name in [(root, 'local'), (folder, 'distribution')]:
+                    (path / 'Potion_START.cmd').write_text(
+                        f'@echo off\n>"%POTION_TEST_RESULT%" echo {name}-%PYINSTALLER_RESET_ENVIRONMENT%-%1\n',
+                        encoding='ascii')
+                restart_potion(args, str(folder))
+                self.assertEqual(result.read_text().strip(), 'distribution-1-')
+                restart_potion(args)
+                self.assertEqual(result.read_text().strip(), 'local-1-')
+
+    def test_missing_launcher_restarts_current_exe(self):
+        args = SimpleNamespace(data_dir=None, no_tray=False)
+        with patch('potion.app.subprocess.run', side_effect=FileNotFoundError()), \
+             patch('potion.app.subprocess.Popen') as launch, \
+             patch.object(sys, 'frozen', True, create=True), \
+             self.assertLogs('potion', level='WARNING'):
+            restart_potion(args)
+            self.assertEqual(launch.call_args.args[0], [sys.executable])
 
     def test_second_exit_requests_confirmation_before_forced_exit(self):
         def server(store, **options):

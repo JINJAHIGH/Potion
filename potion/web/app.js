@@ -39,7 +39,11 @@ async function api(name,data={}) {
   if(!response.ok) throw Object.assign(Error(result.error||'処理を完了できませんでした。'),{passwordRequired:result.passwordRequired})
   return result
 }
-function notice(text,error=false) {
+const cancelImport=document.createElement('button')
+cancelImport.id='cancel-import';cancelImport.textContent='中止';cancelImport.hidden=true
+byId('notice').append(cancelImport)
+function notice(text,error=false,cancel=null) {
+  cancelImport.hidden=!cancel;cancelImport.onclick=cancel
   byId('export-actions').hidden=true
   byId('notice').hidden=!text; byId('notice-text').textContent=text
   byId('notice').setAttribute('role',error?'alert':'status')
@@ -47,6 +51,14 @@ function notice(text,error=false) {
   byId('protect').hidden=!error||!current; byId('retry').hidden=!error||!current
 }
 function report(error) { notice(error.message,true) }
+for(const [id,label] of [['notice','通知を閉じる'],['connection-warning','接続警告を閉じる']]){
+  const bar=byId(id),close=document.createElement('button')
+  close.id=id+'-close'
+  iconButton(close,'close',label)
+  // 表示だけを閉じる。保存の成否や再接続処理には触れない。
+  close.onclick=()=>{bar.hidden=true}
+  bar.append(close)
+}
 function updateState(tab) {
   if(tab.error&&!tab.revision){pages=pages.filter(p=>p.id!==tab.id);renderPages()}
   renderTabs();renderUpdated()
@@ -675,9 +687,42 @@ async function openDocument(result){
   if(warnings.size&&!await confirmSafeImport(result.filename||result.name,warnings))return null
   return {document,copy:result.converted||warnings.size>0}
 }
+let reading=false
+async function readImport(endpoint,request,filename=request.name||''){
+  if(reading)throw Error('別のファイルを読み込み中です。')
+  const importId=crypto.randomUUID(),controller=new AbortController(),{signal}=controller
+  const kind=/\.xlsx?$/i.test(filename)?'Excel':/\.pptx$/i.test(filename)?'PowerPoint':
+    /\.docx$/i.test(filename)?'Word':request.mode==='website'?'ウェブサイト':'ファイル'
+  let submitted=false
+  const cancel=()=>{
+    controller.abort()
+    if(submitted)api('import-cancel',{importId}).catch(()=>{})
+  }
+  const cancelled=new Promise((_,reject)=>signal.onabort=()=>reject(signal.reason))
+  async function read(){
+    const payload=typeof request==='function'?await request(signal):request
+    signal.throwIfAborted()
+    submitted=true
+    const result=await api(endpoint,{...payload,importId})
+    // 中止が変換完了とすれ違った場合も、外部タブや履歴の仮登録を残さない。
+    if(signal.aborted&&endpoint==='external-open'){
+      if(result.ticket)api('external-remember',{ticket:result.ticket,cancel:true}).catch(()=>{})
+      if(result.id)api('external-close',{id:result.id}).catch(()=>{})
+    }
+    signal.throwIfAborted()
+    return result
+  }
+  reading=true;fileBusy++
+  notice(kind+'を読み取り中…',false,cancel)
+  try{return await Promise.race([read(),cancelled])}
+  finally{
+    reading=false;fileBusy--
+    if(cancelImport.onclick===cancel)notice('')
+  }
+}
 function importPage() {
   const parent=tree.parent
-  showImport({convert:payload=>api('import',payload),commit:async result=>{
+  showImport({convert:payload=>readImport('import',payload),commit:async result=>{
     const opened=await openDocument(result)
     if(opened)await navigate(()=>newPage(parent,{document:opened.document,assets:result.assets||{}},false),true)
   }})
@@ -687,14 +732,15 @@ async function openExternal(file,handle,previousId,received){
   checkCapacity();fileBusy++
   let result
   try{
-    notice('ファイルを開いています…')
-    const request=file?{...await filePayload(file),previous:previousId}:previousId?{recent:previousId}:{queued:true}
-    result=received||await api('external-open',{...request,chooseSheets:true})
+    result=received||await readImport('external-open',async signal=>{
+      const request=file?{...await filePayload(file,signal),previous:previousId}:previousId?{recent:previousId}:{queued:true}
+      return {...request,chooseSheets:true}
+    },file?.name||recentFiles.get(previousId)?.filename||'')
     if(result.sheetNames){
       const ticket=result.ticket
       const sheets=await chooseSheets(result.filename,result.sheetNames)
       if(!sheets){await api('external-remember',{ticket,cancel:true});notice('');return}
-      try{result=await api('external-open',{excelTicket:ticket,sheets})}
+      try{result=await readImport('external-open',{excelTicket:ticket,sheets},result.filename)}
       catch(error){await api('external-remember',{ticket,cancel:true}).catch(()=>{});throw error}
     }
     if(result.code){
@@ -748,6 +794,9 @@ async function openExternal(file,handle,previousId,received){
         renderRecent()
       }
     }
+  }catch(error){
+    if(error.name==='AbortError')return false
+    throw error
   }finally{
     fileBusy--
     if(result?.id&&!tabs.has(result.id))api('external-close',{id:result.id}).catch(()=>{})
@@ -815,7 +864,7 @@ byId('new-tab').onclick=()=>navigate(newPage)
 byId('protect').onclick=()=>protect().catch(report)
 byId('retry').onclick=()=>autosave.flush(tabs.get(current)).then(()=>notice('')).catch(report)
 for(const target of ['folder','file'])byId('open-export-'+target).onclick=async()=>{const button=byId('open-export-'+target);button.disabled=true;try{await api('open-export',{exportId:lastExport,target})}catch(error){report(error)}finally{button.disabled=false}}
-byId('settings').onclick=()=>showSettings({read:()=>({...preferences}),api,preview:previewAppearance,exported:showExport,
+byId('settings').onclick=()=>showSettings({read:()=>({...preferences}),api,preview:previewAppearance,exported:showExport,restart:requestRestart,
   pages:()=>pages,templates:()=>templates(),save:async patch=>{
     if(!preferencesReady)throw Error('既存の設定を読み込めないため上書きできません。')
     await flushPreferences()
@@ -1051,11 +1100,10 @@ async function heartbeat() {
     if(!active)return
     // 接続が戻っても保存済みとは限らない。保存状態とほかの通知は変更しない。
     failedPings=0
-    if(!connectionWarning.hidden){
-      connectionWarning.hidden=true
-      byId('restart-help').textContent=''
-    }
-    byId('version').title=result.update&&preferences.updateNotice!==false?`Potion ${result.update} を利用できます。終了してランチャーから起動してください。`:''
+    connectionWarning.hidden=true
+    byId('restart-help').textContent=''
+    byId('version').title=result.update&&preferences.updateNotice!==false?`Potion ${result.update} を利用できます。「Potion について」から再起動できます。`:''
+    document.querySelector('.settings-hub')?.dispatchEvent(new CustomEvent('update-version',{detail:result.update}))
     if(result.external&&!result.exit&&canOpenIncoming()){
       openExternal().catch(report)
     }
@@ -1115,7 +1163,7 @@ async function deletePage(node,automatic=false){
 async function start(){
   window.noteEditor.setEditable(false)
   let settingsError
-  const incoming=launchParams.get('open')==='1'?api('external-open',{queued:true,chooseSheets:true}).catch(error=>({error})):null
+  const incoming=launchParams.get('open')==='1'?readImport('external-open',{queued:true,chooseSheets:true}).catch(error=>({error})):null
   const listing=api('list',{brief:true})
   try{preferences=await api('preferences')}catch(error){preferencesReady=false;settingsError=error}
   applyAppearance(preferences)
@@ -1151,7 +1199,7 @@ async function start(){
     closeTabs,reorder(id,target,after){reorderTab(id,target,after);rememberTabs()}})
   if(incoming){
     const result=await incoming
-    if(result.error)settingsError=result.error
+    if(result.error){if(result.error.name!=='AbortError')settingsError=result.error}
     else await openExternal(null,null,null,result).catch(error=>{settingsError=error})
     await navigation
   }

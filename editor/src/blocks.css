@@ -63,7 +63,7 @@
 .note-callout[data-tone=pink]{--tone:#ad1a72}
 .tiptap[contenteditable=false] .callout-tone{display:none}
 .callout-style strong{font-size:13px;font-weight:550}
-.tone-row{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;margin:8px 0 20px}
+.tone-row{display:grid;grid-template-columns:repeat(11,1fr);gap:6px;margin:8px 0 20px}
 .tone-row button{padding:0;aspect-ratio:1;color:var(--chip,var(--fg));background:var(--bg);border:1px solid var(--line);font-weight:600}
 .tone-row button:empty{background:color-mix(in srgb,var(--chip,transparent) 22%,var(--bg))}
 .tone-row button:empty:first-child{background:linear-gradient(135deg,transparent 47%,#d44c47 49% 51%,transparent 53%)}
@@ -110,3 +110,11 @@
 .tiptap .potion-column{padding:0}
 @media(max-width:680px){.column-divider{display:none}}
 .tiptap[contenteditable=false] .columns-tools{display:none}
+
+.custom-color{width:min(335px,94vw)}
+.custom-color form{display:grid;grid-template-columns:52px 1fr auto;gap:10px;margin-top:12px}
+.custom-color input{height:38px;min-width:0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.custom-color input[type=color]{width:52px;cursor:pointer}
+.custom-color input[type=text]{grid-column:2/4;font:16px monospace;padding:0 10px}
+.custom-color button:first-of-type{grid-column:2;justify-self:end}
+.tiptap span[data-color] mark{color:inherit}

@@ -1,3 +1,5 @@
+import {installTableMarkdown} from './table-markdown.js'
+import {backgrounds,isColor,pickColor} from './colors.js'
 import {showPageMenu} from './page-menu.js'
 import {Toggle,colors,blockExtensions,choices,insertBlock,refreshPaths} from './blocks.js'
 import {blockSelection} from './block-selection.js'
@@ -16,7 +18,7 @@ import {showEmojiPicker,closeEmojiPicker} from './emoji.js'
 import {v2 as Editor,v0 as TiptapNode,v3 as mergeAttributes} from './vendor.js'
 import {v4 as StarterKit} from './vendor.js'
 import {v5 as Placeholder} from './vendor.js'
-import {v6 as TableKit} from './vendor.js'
+import {Tables,showTableTools} from './tables.js'
 import {v7 as TaskList} from './vendor.js'
 import {v8 as TaskItem} from './vendor.js'
 import {v11 as DetailsContent} from './vendor.js'
@@ -34,14 +36,14 @@ import {v23 as json} from './vendor.js'
 import {v24 as xml} from './vendor.js'
 import {v25 as powershell} from './vendor.js'
 
-const TextColor=Mark.create({name:'textColor',addAttributes(){return {color:{default:'#7952dc',parseHTML:e=>e.getAttribute('data-color')||'#7952dc'}}},parseHTML(){return [{tag:'span[data-color]'}]},renderHTML({HTMLAttributes}){return ['span',{'data-color':HTMLAttributes.color,style:'color:'+HTMLAttributes.color},0]}})
+const TextColor=Mark.create({name:'textColor',addAttributes(){return {color:{default:'#7952dc',parseHTML:e=>isColor(e.dataset.color)?e.dataset.color:'#7952dc'}}},parseHTML(){return [{tag:'span[data-color]'}]},renderHTML({HTMLAttributes}){return ['span',{'data-color':HTMLAttributes.color,style:'color:'+HTMLAttributes.color},0]}})
 const Highlight=Mark.create({
   name:'highlight',
-  addAttributes(){return {color:{default:'#fff2a8',parseHTML:()=> '#fff2a8'}}},
+  addAttributes(){return {color:{default:'#fff2a8',parseHTML:e=>isColor(e.dataset.color)?e.dataset.color:'#fff2a8'}}},
   parseHTML(){return [{tag:'mark'}]},
   renderHTML({HTMLAttributes}) {
     const color=/^#[0-9a-f]{6}$/i.test(HTMLAttributes.color)?HTMLAttributes.color:'#fff2a8'
-    return ['mark',{style:'background-color:'+color+';color:#29231b'},0]
+    return ['mark',{'data-color':color,style:'background-color:'+color},0]
   }
 })
 const $ = id => document.getElementById(id)
@@ -114,6 +116,10 @@ function queueImage(dom, decode) {
   decoders.push(job)
   imageJobs.set(dom, job)
 }
+// 本文の幅設定とは独立に、サイドバーとスクロールバーを除いた表示幅を使う。
+new ResizeObserver(([entry])=>{
+  $('editor').style.setProperty('--image-pane',entry.contentRect.width+'px')
+}).observe($('scroll'))
 const NoteImage = Image.extend({
   addAttributes() { return { ...this.parent?.(), width: { default: 600 }, align: {default:'center'}, reference: {default:''}, alt: { default: '' } } },
   addNodeView() { return ({ node, getPos, editor: ed }) => {
@@ -127,7 +133,29 @@ const NoteImage = Image.extend({
     const commit = attrs => { const pos = getPos(); if (typeof pos === 'number') ed.view.dispatch(closeHistory(ed.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, ...attrs }))) }
     caption.onchange = () => commit({ alt: caption.value }); width.onchange = () => commit({ width: Math.max(48, Math.min(4096, Number(width.value) || 600)) })
     controls.append(button('複製', '画像を複製', () => { const pos = getPos(); ed.chain().focus().insertContentAt(pos + current.nodeSize, current.toJSON()).run() }), width)
-    handle.onpointerdown = event => { event.preventDefault(); const startX = event.clientX, startWidth = dom.getBoundingClientRect().width; handle.setPointerCapture(event.pointerId); handle.onpointermove = move => { dom.style.width = `${Math.max(48, Math.min(dom.parentElement.clientWidth, startWidth + (move.clientX - startX)*(current.attrs.align==='right'?-1:current.attrs.align==='center'?2:1)))}px` }; handle.onpointerup = () => { commit({ width: Math.round(dom.getBoundingClientRect().width) }); handle.onpointermove = handle.onpointerup = null }; handle.onpointercancel = () => { dom.style.width = `${current.attrs.width}px`; handle.onpointermove = handle.onpointerup = null } }
+    const setWidth=pixels=>dom.style.setProperty('--image-width',pixels+'px')
+    handle.onpointerdown = event => {
+      if(event.button!==0||!ed.isEditable)return
+      event.preventDefault()
+      const start=dom.getBoundingClientRect().width,body=dom.parentElement.clientWidth
+      const {align}=current.attrs
+      // 左右揃えも本文を越えた分は両側へ伸ばし、つまみをポインターに追従させる。
+      const edge=start-Math.max(0,start-body)/2
+      handle.setPointerCapture(event.pointerId)
+      handle.onpointermove = move => {
+        const dx=(move.clientX-event.clientX)*(align==='right'?-1:1)
+        const pixels=align==='center'?start+2*dx:edge+dx+Math.max(0,edge+dx-body)
+        setWidth(Math.max(48,Math.min(4096,pixels)))
+      }
+      handle.onpointerup = () => {
+        const actual=dom.getBoundingClientRect().width
+        if(actual!==start)commit({width:Math.max(48,Math.round(actual))})
+      }
+      handle.onlostpointercapture = () => {
+        handle.onpointermove=handle.onpointerup=null
+        setWidth(current.attrs.width||600)
+      }
+    }
     for(const [align,label] of [['left','左揃え'],['center','中央揃え'],['right','右揃え']])controls.append(button(label,label,()=>commit({align})))
     const missing = el('div', 'image-missing', '参照先の画像を表示できません。ファイルの移動・削除や接続を確認してください。')
     const placeholder = el('div', 'image-loading', '読み込み中')
@@ -162,9 +190,7 @@ const NoteImage = Image.extend({
       const {alt, align, width: pixels} = current.attrs
       img.alt = caption.value = alt || ''
       dom.dataset.align = align || 'center'
-      dom.style.marginLeft = align === 'left' ? '0' : 'auto'
-      dom.style.marginRight = align === 'right' ? '0' : 'auto'
-      dom.style.width = (pixels || 600) + 'px'
+      setWidth(pixels || 600)
       width.value = pixels || 600
     }
     dom.append(img, placeholder, missing, controls, handle, caption)
@@ -351,11 +377,28 @@ function linkMenu() {
   menu.append(button('適用', 'リンクを適用', apply), button('リンクを解除', 'リンクを解除', () => { input.value = ''; apply() })); input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }; place(menu, rect.left, rect.bottom + 8); input.focus(); input.select()
 }
 
-function textColorMenu(){
- const {from,to}=editor.state.selection,rect=$('bubble').getBoundingClientRect()
- renderMenu(colors.map(([label,color])=>({label,symbol:'font',color,run:()=>{closeMenu();const chain=editor.chain().focus().setTextSelection({from,to});(color?chain.setMark('textColor',{color}):chain.unsetMark('textColor')).run()}})),'文字色',rect.left,rect.bottom+6,{compact:true})
+function textColorMenu(mark){
+  const active=editor, {from,to}=active.state.selection, doc=active.state.doc
+  const rect=$('bubble').getBoundingClientRect(),background=mark==='highlight'
+  const title=background?'背景色':'文字色'
+  function apply(color){
+    closeMenu()
+    if(active!==editor||active.state.doc!==doc||!active.isEditable)return
+    const chain=active.chain().focus().setTextSelection({from,to})
+    if(color)chain.setMark(mark,{color}).run()
+    else chain.unsetMark(mark).run()
+  }
+  const items=colors.map(([label,hex],i)=>{
+    const color=background?backgrounds[i]:hex
+    return {label:background&&!i?'背景なし':label,symbol:background?'highlight':'font',color,run:()=>apply(color)}
+  })
+  items.push({label:'カスタム色',symbol:'edit',run:()=>{
+    closeMenu()
+    pickColor(title+'を指定',active.getAttributes(mark).color||items[background?4:7].color,apply)
+  }})
+  renderMenu(items,title,rect.left,rect.bottom+6,{compact:true})
 }
-function format(kind) { if(kind==='color'){textColorMenu();return}if(kind==='highlight'){editor.chain().focus().toggleMark('highlight').run();return} if (kind === 'link') { linkMenu(); return } if (kind === 'type') { const rect = $('bubble').getBoundingClientRect(); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.bottom + 6, true); return } const commands = { bold: 'toggleBold', italic: 'toggleItalic', underline: 'toggleUnderline', strike: 'toggleStrike', code: 'toggleCode' }; editor.chain().focus()[commands[kind]]().run() }
+function format(kind) { if(kind==='color'||kind==='highlight'){textColorMenu(kind==='color'?'textColor':kind);return} if (kind === 'link') { linkMenu(); return } if (kind === 'type') { const rect = $('bubble').getBoundingClientRect(); menuMode = 'convert'; menuQuery = ''; showChoices(rect.left, rect.bottom + 6, true); return } const commands = { bold: 'toggleBold', italic: 'toggleItalic', underline: 'toggleUnderline', strike: 'toggleStrike', code: 'toggleCode' }; editor.chain().focus()[commands[kind]]().run() }
 document.querySelectorAll('[data-format]').forEach(item => { item.onmousedown = e => e.preventDefault(); item.onclick = () => format(item.dataset.format) })
 
 function selectionKind(selection){
@@ -376,7 +419,7 @@ function updateOverlays() {
   const bubble = $('bubble'); bubble.hidden = true; $('table-tools').hidden = true
   if(!editor.isEditable)return
   if (menuMode === 'context'||blockPanel||blocks.active()) return
-  if (!selection.empty && !(selection instanceof NodeSelection) && !editor.isActive('codeBlock') && !editor.isActive('rawBlock') && selection.$from.parent.type.name !== 'pageTitle' && !editor.view.composing) {
+  if (!selection.empty && !selection.$headCell && !(selection instanceof NodeSelection) && !editor.isActive('codeBlock') && !editor.isActive('rawBlock') && selection.$from.parent.type.name !== 'pageTitle' && !editor.view.composing) {
     const a = editor.view.coordsAtPos(selection.from), b = editor.view.coordsAtPos(selection.to)
     const type=bubble.querySelector('[data-format=type]'),label=selectionKind(selection)
     type.replaceChildren(document.createTextNode(label),faIcon('down'))
@@ -384,9 +427,8 @@ function updateOverlays() {
     place(bubble, Math.min(a.left,b.left), a.top>110?a.top:b.bottom+8, a.top>110)
     document.querySelectorAll('[data-format]').forEach(item => item.setAttribute('aria-pressed', String(editor.isActive(item.dataset.format))))
   }
-  if (editor.isActive('table') && menuMode === '') {
-    const cell = editor.view.domAtPos(selection.from).node.parentElement?.closest('td,th'), table = cell?.closest('table')
-    if (table) { const r = table.getBoundingClientRect(); place($('table-tools'), r.left, r.top, true) }
+  if ((editor.isActive('table')||selection.$headCell) && menuMode === '' && bubble.hidden){
+    showTableTools(editor,$('table-tools'),place)
   }
   checkSlash()
 }
@@ -430,8 +472,20 @@ function showHandle(target, x, y) {
   const line=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.6,size=Math.max(12,Math.min(24,line/2))
   const center=rect.top+(first?parseFloat(style.paddingTop)+line/2:rect.height/2)
   const left=(item?block.dom.parentElement:block.dom).getBoundingClientRect().left
-  $('handles').style.setProperty('--handle-size',size+'px')
-  $('handles').hidden=false;$('handles').style.left=`${Math.max(4,left-size*2-10)}px`;$('handles').style.top=`${Math.max(64,center-size/2)}px`
+  const handles=$('handles')
+  let handleX=left-size*2-10,handleY=center-size/2
+  const pane=block.node.type.name==='image'&&$('scroll').getBoundingClientRect()
+  const overlay=pane&&handleX<pane.left
+  if(overlay){
+    // 外側に置く余白がなければ、画像ツールと反対側の隅へ移す。
+    handleX=block.dom.dataset.align==='left'?rect.right-size*2-28:rect.left+20
+    handleY=Math.min(pane.bottom-size-16,Math.max(pane.top,rect.top)+8)
+  }
+  handles.classList.toggle('over-image',overlay)
+  handles.style.setProperty('--handle-size',size+'px')
+  handles.style.left=Math.max(4,handleX)+'px'
+  handles.style.top=Math.max(64,handleY)+'px'
+  handles.hidden=false
 }
 function blockMenu(point,extra=[]) {
   if(!hovered||!editor.isEditable||editor.view.composing)return
@@ -540,7 +594,6 @@ function pageMenu(){
 $('page-menu').onclick = () => pageMenu(); $('open').onclick = () => sendAction('open'); $('save').onclick = () => sendAction('save')
 function iconMenu() { closeMenu();showEmojiPicker($('emoji').hidden?$('add-icon'):$('emoji'),window.Note.getRecentEmoji?.()||[],icon=>{setDocAttr('icon',icon);if(icon)window.Note.rememberEmoji?.(icon)}) }
 $('add-icon').onclick = iconMenu; $('emoji').onclick = iconMenu
-for (const [label, command] of [['行＋', 'addRowAfter'], ['列＋', 'addColumnAfter'], ['行−', 'deleteRow'], ['列−', 'deleteColumn'], ['見出し', 'toggleHeaderRow'], ['表を削除', 'deleteTable']]) { const item = button(label, label, () => editor.chain().focus()[command]().run()); item.onmousedown = e => e.preventDefault(); $('table-tools').append(item) }
 $('end-space').onclick = () => { if (editor.state.doc.lastChild.type.name !== 'paragraph') editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph' }); editor.commands.focus('end') }
 let pointer=null
 $('scroll').addEventListener('scroll', () => { $('handles').hidden = true; if(menuMode==='slash'||menuMode==='block'&&menuScroll!==$('scroll').scrollTop)closeMenu(); updateOverlays();requestAnimationFrame(()=>{if(pointer){const target=document.elementFromPoint(pointer.x,pointer.y);if(target&&!target.closest('.popover'))showHandle(target,pointer.x,pointer.y)}}) })
@@ -631,7 +684,7 @@ function createEditor(content) {
     element: $('editor'), content,
     extensions: [TableOfContents,TextColor,Highlight,Root, PageTitle, RawBlock, Column, Columns, StarterKit.configure({ document: false, codeBlock: false, heading: { levels: [1, 2, 3, 4, 5, 6] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'] }, dropcursor: false }),
       Placeholder.configure({ includeChildren: true, showOnlyCurrent: false, placeholder: ({ node }) => node.type.name === 'pageTitle' ? '無題' : node.type.name === 'detailsSummary' ? 'トグル' : node.type.name === 'paragraph' ? '「/」を入力してブロックを挿入' : '' }),
-      TableKit.configure({ table: { resizable: true, allowTableNodeSelection: true } }), TaskList, TaskItem.configure({ nested: true }), Toggle.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), ...blockExtensions, DetailsContent, NoteImage, NoteCode],
+      Tables, TaskList, TaskItem.configure({ nested: true }), Toggle.configure({ persist: true, openWithoutDelay: true, renderToggleButton: ({ element, isOpen }) => { element.setAttribute('aria-label', isOpen ? '折りたたむ' : '展開する'); element.setAttribute('aria-expanded', String(isOpen)) } }), ...blockExtensions, DetailsContent, NoteImage, NoteCode],
     editorProps: {
       handleDOMEvents:{copy:(view,event)=>copyEvent(view,event,false,assets),cut:(view,event)=>copyEvent(view,event,true,assets)},
       attributes: { 'aria-label': 'ページの本文', spellcheck: 'false' },
@@ -772,6 +825,7 @@ window.Note = {
 Note.load({ document: blank() })
 
 const markdownParser = new MarkdownIt({html:false, linkify:false})
+installTableMarkdown(markdownParser)
 // HTMLは許可せず、変換器が検査・同梱した画像だけをブロックに戻す。
 markdownParser.renderer.rules.image = (tokens, index, options, env) => {
   const token=tokens[index]

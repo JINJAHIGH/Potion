@@ -1,3 +1,4 @@
+import {backgrounds,pickColor} from './colors.js'
 import {toneNames} from './blocks.js'
 import {icon} from './icons.js'
 import {v17 as closeHistory,v16 as TextSelection} from './vendor.js'
@@ -14,7 +15,7 @@ const names={callout:'callout',paragraph:'text',blockquote:'quote',codeBlock:'co
 const titles={breadcrumb:'パンくずリスト',bookmark:'Webブックマーク',equation:'数式ブロック',attachment:'ファイル添付',pdf:'PDF埋め込み',image:'画像',table:'テーブル',tableOfContents:'目次',horizontalRule:'区切り線',rawBlock:'原文'}
 const paragraph=content=>({type:'paragraph',content})
 const listItem=node=>['listItem','taskItem'].includes(node.type.name)
-const backgrounds=['#efefee','#f5e6db','#fae4cc','#fff2a8','#dbeddb','#d3e5ff','#e8deee','#f5e0e9','#ffe2dd']
+
 
 // リストの途中であれば、選んだ項目の前後を元のリストとして残す。
 function rangeFor(state,{node,pos},replacement){
@@ -149,13 +150,24 @@ function actionsFor(editor,block,{colors,close,extra,add,valid,batch,copyOne}){
   }
   const container=name==='callout'||name==='details'
   if(batch||container||(!pinned&&node.textContent&&name!=='codeBlock'&&name!=='rawBlock')){
-    const choices=['textColor','highlight'].flatMap((mark,i)=>colors.map(([label,hex],index)=>{
-      const color=i?backgrounds[index-1]:hex
-      return {label:i?(index?label+'の背景':'背景なし'):label,symbol:'font',color,background:i,
-        group:i?'背景色':'文字色',
-        checked:!batch&&container&&node.attrs[i?'tone':'ink']===toneNames[index],
-        run:()=>!batch&&container?apply(state=>state.tr.setNodeMarkup(pos,undefined,{...node.attrs,tone:'default',ink:'default',[i?'tone':'ink']:toneNames[index]})):batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))}
-    }))
+    const choices=['textColor','highlight'].flatMap((mark,i)=>{
+      const group=i?'背景色':'文字色',key=i?'tone':'ink'
+      const change=(color,value)=>!batch&&container
+        ?apply(state=>state.tr.setNodeMarkup(pos,undefined,{...node.attrs,[key]:value}))
+        :batch?runBatch(()=>batch.color(mark,color)):apply(state=>colorBlock(state,block,mark,color))
+      const items=colors.map(([label,hex],index)=>{
+        const color=i?backgrounds[index]:hex
+        return {label:i?(index?label+'の背景':'背景なし'):label,symbol:'font',color,background:i,
+          group,checked:!batch&&container&&node.attrs[key]===toneNames[index],
+          run:()=>change(color,toneNames[index])}
+      })
+      items.push({label:group+'を指定',symbol:'edit',group,run:()=>{
+        const initial=container?node.attrs[key]:editor.getAttributes(mark).color
+        close()
+        pickColor(group+'を指定',initial,color=>change(color,color))
+      }})
+      return items
+    })
     actions.push({label:'カラー',symbol:'highlight',choices})
   }
   if(batch){

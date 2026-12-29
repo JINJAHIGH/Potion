@@ -226,6 +226,21 @@ button>.fa-icon{margin-right:.45em}button>.fa-icon:only-child{margin:0}.menu-ico
 .columns-block{position:relative;margin:14px 0;padding:6px 0}.potion-columns{display:flex;gap:24px;align-items:flex-start}.potion-column{flex:1;min-width:0;min-height:48px;border-radius:5px;padding:4px}.potion-column:focus-within{box-shadow:0 0 0 1px var(--line)}.columns-tools{display:flex;justify-content:flex-end;font-size:11px;color:var(--muted);opacity:0}.columns-block:hover>.columns-tools,.columns-block:focus-within>.columns-tools{opacity:1}.potion-column .image-block{max-width:100%}.image-block[data-align=right] .resize-handle{right:auto;left:5px}.image-actions{flex-wrap:wrap;max-width:100%}.image-actions button{font-size:11px}.image-missing{font-size:13px;line-height:1.6;padding:20px;background:var(--code)}
 @media(max-width:680px){.potion-columns{flex-direction:column;gap:12px}.potion-column{width:100%}}
 .image-actions{width:max-content;max-width:min(440px,calc(100vw - 32px));flex-wrap:nowrap;line-height:1.4}.image-actions input{flex:none}.image-block[data-align=left] .image-actions{left:7px;right:auto}
+.image-block{width:var(--image-width)}
+.image-block[data-align=left]{margin-left:0}
+.image-block[data-align=right]{margin-right:0}
+.image-block .resize-handle{touch-action:none}
+/* 本文直下だけ編集領域の両端まで広げる。列や入れ子、印刷は親の幅まで。 */
+@media screen{
+  .tiptap > .image-block{
+    --visible-width:min(var(--image-width),var(--image-pane,100%));
+    --offset:calc((100% - var(--visible-width)) / 2);
+    width:var(--visible-width);max-width:none;margin-left:var(--offset)
+  }
+  .tiptap > .image-block[data-align=left]{margin-left:min(0px,var(--offset))}
+  .tiptap > .image-block[data-align=right]{margin-left:max(var(--offset),var(--offset) * 2)}
+  #handles.over-image{background:var(--panel);color:var(--fg);padding:4px;border-radius:4px;box-shadow:var(--shadow)}
+}
 #notice{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#notice-text{min-width:0;flex:1;overflow-wrap:anywhere}#export-actions{display:flex;gap:6px;margin-left:auto;flex:none}#export-actions button{border:1px solid #bfa364;background:#ffffff55;white-space:nowrap;font-size:12px}
 /* 個人設定は文書の内容と分け、画面だけに反映する。 */
 body{font-family:var(--ui-font,"Segoe UI","Yu Gothic UI",sans-serif)}
@@ -504,3 +519,44 @@ body:has(#connection-warning:not([hidden])) #notice-force{display:none}
 [aria-checked=true] .action-switch{background:var(--blue)}
 [aria-checked=true] .action-switch:before{transform:translateX(12px)}
 .page-panel .font-options button{padding:6px;border-radius:6px}
+
+/* 表のツールバーとセル書式 */
+.tiptap .tableWrapper{position:relative}
+.tiptap .tableWrapper.row-edge,.tiptap .tableWrapper.row-edge :is(td,th,p){cursor:row-resize}
+.tiptap .row-resize-guide{position:absolute;z-index:3;left:0;transform:translateY(-2px);height:3px;pointer-events:none;background:var(--blue)}
+.tiptap.resize-cursor :is(td,th,p){cursor:col-resize}
+@media print{.row-resize-guide{display:none}}
+.tiptap :is(td,th) .is-empty::before,.tiptap :is(table,tr,td,th).is-empty::before{content:none}
+#table-tools{max-width:calc(100vw - 20px);align-items:center;flex-wrap:wrap;gap:2px;font-size:13px;line-height:1.4}
+#table-tools i{display:block;height:17px;width:1px;background:var(--line);margin:0 3px}
+#table-tools button,#table-tools select{display:inline-flex;align-items:center;gap:4px;justify-content:center;height:29px;border-radius:5px;padding:4px 7px;white-space:nowrap}
+#table-tools select{font-size:inherit;cursor:pointer;border:none;background:var(--panel);color:var(--fg);width:6em;padding-right:0}
+#table-tools button[aria-expanded=true],#table-tools select:hover{background:var(--hover)}
+#table-tools [aria-expanded] svg:last-child:not(:only-child){height:10px;width:10px;color:var(--muted)}
+#table-tools .table-popup{position:absolute;min-width:175px;width:max-content;max-width:90vw;max-height:calc(100vh - 98px);padding:5px;overflow:auto;border-radius:8px;box-shadow:var(--shadow);background:var(--panel)}
+#table-tools .table-popup>button{width:100%;justify-content:space-between;padding:4px 9px;min-height:32px}
+#table-tools .table-popup>button[aria-pressed]{color:inherit;background:none}
+#table-tools .table-popup>button[aria-pressed]:hover{background:var(--hover)}
+#table-tools .danger{color:#d44c47;border-top:1px solid var(--line);margin-top:3px}
+.table-switch{display:block;width:26px;height:16px;border-radius:10px;background:var(--muted);padding:2px}
+.table-switch:before{content:'';display:block;width:12px;height:12px;border-radius:50%;background:white}
+[aria-pressed=true] .table-switch{background:var(--blue)}
+[aria-pressed=true] .table-switch:before{margin-left:auto}
+.cell-style-line,.cell-heading,.cell-palette{display:flex;gap:4px;align-items:center;justify-content:space-between;padding:4px}
+.cell-heading{border-top:1px solid var(--line);font-size:12px;margin-top:5px;padding:6px 4px 1px}
+.cell-picker{display:flex;align-items:center;gap:4px;cursor:pointer}
+.cell-picker:after{content:'';height:16px;width:16px;background:var(--current);border-radius:5px;border:1px solid var(--line)}
+#table-tools .cell-style-line button{width:31px;font-size:13px}
+#table-tools .cell-palette button{width:20px;height:20px;border-radius:5px;background:var(--cell-ink);border:1px solid var(--line)}
+#table-tools .cell-palette button:is(:hover,[aria-pressed=true]){outline:2px solid var(--blue);outline-offset:1px}
+.tiptap .table-summary td{border:none;padding:5px 8px;text-align:right;color:var(--fg);font-weight:500;font-size:13px;vertical-align:middle;font-variant-numeric:tabular-nums;cursor:default}
+.table-calc-empty{height:24px;display:grid;align-items:stretch;opacity:0;transition:opacity var(--motion-fast) var(--motion-ease)}
+.table-calc-empty>div{position:relative;text-align:right;line-height:24px;color:var(--muted);font-size:12px;border-radius:4px}
+.table-calc-empty>div::before{content:'計算 ▾';display:block;padding-right:8px;overflow:hidden;white-space:nowrap}
+.table-calc-empty>div:is(:hover,:focus-within){background:var(--hover);color:var(--fg)}
+.tableWrapper:hover>.table-calc-empty,.table-calc-empty:focus-within,.tableWrapper:has(.selectedCell)>.table-calc-empty{opacity:1}
+.tiptap[contenteditable=false] .table-calc-empty{display:none}
+@media print{.table-calc-empty{display:none}}
+.table-calc-empty select,.table-summary select{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;opacity:0}
+.table-summary td:has(select):is(:hover,:focus-within){background:var(--hover);border-radius:4px}
+.tableWrapper:hover .table-summary span:empty::before,.table-summary td:focus-within span:empty::before{content:attr(data-placeholder);color:var(--muted)}

@@ -16,14 +16,20 @@ LIMITS = {'callout': {'icon': 48, 'tone': 10}, 'equation': {'formula': 4096, 'ma
 LIMITS['pdf'] = LIMITS['attachment']
 
 
+def palette_color(palette, value):
+    if isinstance(value, str) and re.fullmatch(r'#[a-fA-F0-9]{6}', value):
+        return value
+    return palette.get(value) if isinstance(value, str) else None
+
+
 def validate_block(node):
     kind = node['type']
     a = node.get('attrs', {})
-    if kind == 'details':
+    if kind in ('details', 'callout'):
         for key, palette in [('ink', INKS), ('tone', TONES)]:
             color = a.get(key, 'default')
-            if not isinstance(color, str) or color not in palette:
-                raise ValueError('トグルの色が不正です。')
+            if palette_color(palette, color) is None:
+                raise ValueError('ブロックの色が不正です。')
     if kind == 'detailsSummary' and a.get('level') not in (None, 1, 2, 3):
         raise ValueError('トグル見出しの段階が不正です。')
     if kind not in LIMITS and kind != 'breadcrumb':
@@ -35,7 +41,7 @@ def validate_block(node):
             raise ValueError('ブロックの設定またはサイズを確認してください。')
     if kind == 'equation' and (not a['formula'].strip() or '$$' in a['formula']):
         raise ValueError('数式は区切り文字なしで入力してください。')
-    if kind == 'callout' and (a['tone'] not in TONES or a.get('ink', 'default') not in INKS or not node.get('content')):
+    if kind == 'callout' and not node.get('content'):
         raise ValueError('コールアウトの内容を確認してください。')
     if kind == 'bookmark':
         url = urlsplit(a['url'])
@@ -92,7 +98,7 @@ def block_html(kind, a, body):
         icon = f'<img width="24" src="{picture}" alt="">' if picture else escape(a['icon'])
         border = 'border:1px solid #ddd;' if a['tone']=='default' else ''
         badge = f'<span>{icon}</span>' if icon else ''
-        return f'<aside style="{border}display:flex;gap:14px;padding:14px;border-radius:6px;color:{INKS[a.get("ink","default")]};background:{TONES[a["tone"]]}">{badge}<div style="min-width:0;flex:1">{body}</div></aside>'
+        return f'<aside style="{border}display:flex;gap:14px;padding:14px;border-radius:6px;color:{palette_color(INKS, a.get("ink","default"))};background:{palette_color(TONES, a["tone"])}">{badge}<div style="min-width:0;flex:1">{body}</div></aside>'
     if kind == 'equation':
         return math_html(a)
     if kind == 'breadcrumb':

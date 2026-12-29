@@ -237,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
             "window-bar.css", "toc.js", "save-worker.js", "shared.js", "shared.css", "shared-page.js",
             "shared-dialogs.js", "history.js", "page-menu.js", "page-actions.js", "page-actions.css",
             "settings.css", "templates.js", "templates.css", "sidebar.css", "page-search.js", "potion-logo.js", "opening.js",
-            "autosave.js", "clipboard.js", "columns.js", "emoji.js", "icons.js", "settings.js",
+            "autosave.js", "clipboard.js", "tables.js", "colors.js", "table-markdown.js", "columns.js", "emoji.js", "icons.js", "settings.js",
             "sidebar.js", "block-menu.js", "block-selection.js", "transfer.js", "tree.js", "potion.png", "favicon.ico", "THIRD_PARTY_LICENSES.txt",
             *{f'emoji-{group}.json' for group in (0,1,3,4,5,6,7,8,9)},
         }:

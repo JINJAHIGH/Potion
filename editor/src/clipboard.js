@@ -1,3 +1,4 @@
+import {cellGrid,cellStyle,cellText} from './tables.js'
 // コピー専用の変換。埋込み画像の本体や認可情報をクリップボードへ出さない。
 const escape=value=>String(value||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const textOf=node=>(node.text||'')+(node.content||[]).map(textOf).join('')
@@ -20,7 +21,16 @@ function html(node){
  if(node.type==='column')return '<div style="flex:'+(Number(a.weight)||1000)+';min-width:0">'+body+'</div>'
  if(node.type==='details')return '<details'+(a.open?' open':'')+'>'+body+'</details>'
  if(node.type==='taskItem')return '<li><input type="checkbox" disabled'+(a.checked?' checked':'')+'>'+body+'</li>'
- if(['tableCell','tableHeader'].includes(node.type)){const tag=node.type==='tableHeader'?'th':'td';return `<${tag} colspan="${Number(a.colspan)||1}" rowspan="${Number(a.rowspan)||1}">${body}</${tag}>`}
+ if(node.type==='tableRow'&&a.height)return `<tr style="height:${Number(a.height)}px">${body}</tr>`
+ if(['tableCell','tableHeader'].includes(node.type)){
+   const tag=node.type==='tableHeader'?'th':'td'
+   const width=Array.isArray(a.colwidth)&&a.colwidth.every(v=>v>0)?a.colwidth.reduce((a,b)=>a+b,0):0
+   const style=[cellStyle(a),width?'width:'+width+'px':''].filter(Boolean).join(';')
+   // Excelは段落区切りを別の行とみなす。結合セルの複数段落はセル内改行にする。
+   const inner=body.replaceAll('</p><p>','<br>').replaceAll(/<\/?p>/g,'')
+     .replaceAll('<br>','<br style="mso-data-placement:same-cell">')
+   return `<${tag} colspan="${Number(a.colspan)||1}" rowspan="${Number(a.rowspan)||1}"${style?' style="'+style+'"':''}>${inner}</${tag}>`
+ }
  const tag={paragraph:'p',pageTitle:'h1',heading:'h'+(a.level||1),bulletList:'ul',orderedList:'ol',taskList:'ul',listItem:'li',blockquote:'blockquote',detailsSummary:'summary',detailsContent:'div',table:'table',tableRow:'tr'}[node.type]
  return tag?`<${tag}>${body}</${tag}>`:body
 }
@@ -34,7 +44,7 @@ function markdown(node){
  if(node.type==='equation')return '$$'+a.formula+'$$'
  if(node.type==='callout')return ('> '+(a.icon||'')+' '+blocks().replace(/\n/g,'\n> ')).trim()
  if(node.type==='table')return children.flatMap((row,i)=>{
-   const cells=row.content.map(cell=>markdown(cell).replace(/\n/g,' ').replace(/\|/g,'\\|'))
+   const cells=(row.content||[]).map(cell=>markdown(cell).replace(/\n/g,' ').replace(/\|/g,'\\|'))
    return ['| '+cells.join(' | ')+' |',...(!i?['| '+cells.map(()=>'---').join(' | ')+' |']:[])]
  }).join('\n')
  if(node.type==='pageTitle'||node.type==='heading')return '#'.repeat(node.type==='pageTitle'?1:a.level||1)+' '+inline()
@@ -54,7 +64,25 @@ export function clipboardContent(editor,whole=false){
  }
  return clipboardBlocks(whole?doc.toJSON().content:selection.content().content.toJSON()||[])
 }
+// 貼り付け先がExcelならHTMLの結合情報と書式、テキストのみならタブ区切りを使う。
+function tabSeparated(rows){
+ const {grid,width}=cellGrid(rows)
+ return grid.map(entries=>{
+   const fields=Array(width).fill('')
+   for(const {cell,column} of entries){
+     const value=cellText(cell)
+     fields[column]=/[\r\n\t"]/.test(value)?'"'+value.replaceAll('"','""')+'"':value
+   }
+   return fields.join('\t')
+ }).join('\r\n')
+}
 export function clipboardBlocks(blocks){
+ if(blocks.length&&blocks.every(block=>block.type==='tableRow'))blocks=[{type:'table',content:blocks}]
+ if(blocks.length===1&&blocks[0].type==='table'){
+   const table=blocks[0]
+   return {markdown:markdown(table),html:html(table),tableText:tabSeparated(table.content||[])}
+ }
+
  const content={type:'doc',content:blocks};const headings=[],toc=[];const visit=node=>{if(node.type==='heading'){node._anchor='potion-heading-'+(headings.length+1);headings.push(node)}if(node.type==='tableOfContents')toc.push(node);for(const child of node.content||[])visit(child)};visit(content);const list='<ul>'+headings.map(node=>`<li style="margin-left:${((node.attrs?.level||1)-1)*20}px"><a href="#${node._anchor}">${escape(textOf(node)||'無題の見出し')}</a></li>`).join('')+'</ul>';for(const node of toc)node._toc=list;return {markdown:markdown(content),html:html(content)}}
 
 // 構造と埋め込み画像はウィンドウ内だけで保持し、クリップボードには照合用IDを渡す。
@@ -80,6 +108,14 @@ export async function copyContent(editor,format='markdown',whole=false,assets={}
   const value=clipboardContent(editor,whole)
   if(format==='html')return navigator.clipboard.writeText(value.html)
   const record=remember(editor.state,assets,whole)
+  if(value.tableText!=null&&!whole){
+    await navigator.clipboard.write([new ClipboardItem({
+      'text/plain':new Blob([value.tableText],{type:'text/plain'}),
+      'text/html':new Blob([value.html],{type:'text/html'})
+    })])
+    local={...record,text:value.tableText}
+    return
+  }
   await navigator.clipboard.writeText(value.markdown)
   local={...record,text:value.markdown}
 }
@@ -87,7 +123,8 @@ export function copyEvent(view,event,cut=false,assets={}){
   if(view.state.selection.empty||view.composing||!event.clipboardData)return false
   const value=clipboardContent({state:view.state})
   local=remember(view.state,assets)
-  event.clipboardData.setData('text/plain',value.markdown)
+  event.clipboardData.setData('text/plain',value.tableText??value.markdown)
+  if(value.tableText!=null)event.clipboardData.setData('text/html',value.html)
   event.clipboardData.setData(copyType,local.id)
   event.preventDefault()
   if(cut&&view.editable)view.dispatch(view.state.tr.deleteSelection().scrollIntoView())

@@ -2,6 +2,7 @@
 import html
 import re
 from .storage import image_info
+from .table_format import cell_style, table_html
 from .toc import headings, toc_html
 
 
@@ -69,21 +70,25 @@ def render_html(node, assets, outline=None):
     if kind == 'rawBlock':
         return '<pre>' + escape(''.join(child.get('text','') for child in children)) + '</pre>'
     if kind == 'details':
-        from .blocks import INKS, TONES
+        from .blocks import INKS, TONES, palette_color
         style = ''
         if attrs.get('ink', 'default') != 'default' or attrs.get('tone', 'default') != 'default':
-            style = f' style="color:{INKS[attrs.get("ink","default")]};background:{TONES[attrs.get("tone","default")]}"'
+            style = f' style="color:{palette_color(INKS, attrs.get("ink","default"))};background:{palette_color(TONES, attrs.get("tone","default"))}"'
         return '<details' + (' open' if attrs.get('open') else '') + style + '>' + body + '</details>'
+    if kind == 'tableRow' and attrs.get('height'):
+        return f'<tr style="height:{int(attrs["height"])}px">{body}</tr>'
     if kind in {'tableCell','tableHeader'}:
         tag = 'th' if kind == 'tableHeader' else 'td'
         span = ''.join(f' {name}="{int(attrs[name])}"' for name in ('colspan','rowspan') if attrs.get(name,1)>1)
         style = 'border:1px solid #999;padding:6px;vertical-align:top'
         widths = attrs.get('colwidth')
-        if widths and sum(widths): style += f';width:{sum(widths)}px'
-        if attrs.get('align') in {'left','center','right','justify'}: style += ';text-align:'+attrs['align']
+        if widths and sum(widths):
+            style += f';width:{sum(widths)}px'
+            span += ' colwidth="' + ','.join(str(int(w)) for w in widths) + '"'
+        if fmt := cell_style(attrs): style += ';'+fmt
         return f'<{tag}{span} style="{style}">{body}</{tag}>'
     if kind == 'table':
-        return '<table style="border-collapse:collapse">'+body+'</table>'
+        return table_html(children, body, attrs.get('calculations'))
     if kind == 'orderedList':
         return f'<ol start="{int(attrs.get("start",1))}">{body}</ol>'
     if kind == 'taskItem':
@@ -97,13 +102,15 @@ def render_html(node, assets, outline=None):
 
 
 def needs_html_table(node):
+    if node.get('attrs', {}).get('calculations'): return True
     rows = node.get('content', [])
     widths = {len(row.get('content', [])) for row in rows}
     if len(widths) != 1: return True
     for i, row in enumerate(rows):
+        if row.get('attrs', {}).get('height'): return True
         for cell in row.get('content', []):
             attrs, content = cell.get('attrs', {}), cell.get('content', [])
-            if attrs.get('colspan',1)>1 or attrs.get('rowspan',1)>1 or attrs.get('colwidth') or attrs.get('align'): return True
+            if attrs.get('colspan',1)>1 or attrs.get('rowspan',1)>1 or attrs.get('colwidth') or cell_style(attrs): return True
             if cell['type'] != ('tableHeader' if i == 0 else 'tableCell'): return True
             if len(content)!=1 or content[0]['type']!='paragraph': return True
     return False

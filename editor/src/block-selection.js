@@ -335,14 +335,14 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
   // 外部へ渡すのはMarkdownとHTMLだけ。元の構造と画像はこのウィンドウ内で照合する。
   function pack(nodes=blocksOf(picked())){
     const blocks=nodes.map(node=>node.toJSON())
-    const {markdown,html}=clipboardBlocks(blocks)
+    const {markdown,html,tableText}=clipboardBlocks(blocks)
     const id='potion-blocks-'+crypto.randomUUID(),media={}
     const collect=node=>{
       if(node.type==='image')media[node.attrs.src]=getAssets()[node.attrs.src]
       node.content?.forEach(collect)
     }
     blocks.forEach(collect)
-    return {id,blocks,media,markdown,html:'<div id="'+id+'">'+html+'</div>'}
+    return {id,blocks,media,markdown:tableText??markdown,table:tableText!=null,html:'<div id="'+id+'">'+html+'</div>'}
   }
   async function copy(cut=false,nodes){
     if(!nodes&&!active())return
@@ -383,6 +383,7 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
       event.preventDefault();event.stopPropagation()
       const value=pack()
       event.clipboardData.setData('text/plain',value.markdown)
+      if(value.table)event.clipboardData.setData('text/html',value.html)
       event.clipboardData.setData(copyType,value.id)
       clipboard=value
       if(name==='cut')change('delete')

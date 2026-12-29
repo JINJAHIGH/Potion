@@ -1,3 +1,4 @@
+import {isColor,pickColor} from './colors.js'
 import {v0 as Node, v9 as Details, v10 as DetailsSummary, v17 as closeHistory} from './vendor.js'
 import {icon} from './icons.js'
 import {showEmojiPicker} from './emoji.js'
@@ -38,6 +39,22 @@ function calloutStyle(attrs,update){
       }
       row.append(button)
     })
+    const choose=el('button','custom-chip','＋')
+    choose.type='button'
+    choose.title=title+'・カスタム色'
+    choose.setAttribute('aria-label',choose.title)
+    function show(color){
+      choose.style.backgroundColor=color
+      choose.setAttribute('aria-pressed','true')
+      choose.textContent=''
+    }
+    if(isColor(values[key]))show(values[key])
+    choose.onclick=()=>pickColor(title+'を指定',values[key],color=>{
+      for(const b of row.children)b.setAttribute('aria-pressed','false')
+      values[key]=color
+      show(color)
+    })
+    row.append(choose)
   }
   const custom=el('label','custom-icon','画像アイコンを選択')
   const input=el('input','')
@@ -84,8 +101,9 @@ export const Toggle=Details.extend({
     return ctx=>{
       const view=build(ctx),update=view.update
       function paint({attrs}){
-        view.dom.style.color=colors[toneNames.indexOf(attrs.ink)]?.[1]||''
+        view.dom.style.color=isColor(attrs.ink)?attrs.ink:colors[toneNames.indexOf(attrs.ink)]?.[1]||''
         view.dom.dataset.tone=attrs.tone
+        view.dom.style.backgroundColor=isColor(attrs.tone)?attrs.tone:''
         view.dom.style.setProperty('--toggle-color',colors[toneNames.indexOf(attrs.tone)]?.[1]||'transparent')
       }
       paint(ctx.node)
@@ -108,7 +126,8 @@ const Callout=Node.create({
   addNodeView(){return ctx=>{
     const {node,editor}=ctx,dom=el('aside','note-callout'),contentDOM=el('div','callout-body')
     dom.dataset.tone=node.attrs.tone
-    dom.style.color=colors[toneNames.indexOf(node.attrs.ink)]?.[1]||'inherit'
+    if(isColor(node.attrs.tone))dom.style.backgroundColor=node.attrs.tone
+    dom.style.color=isColor(node.attrs.ink)?node.attrs.ink:colors[toneNames.indexOf(node.attrs.ink)]?.[1]||'inherit'
     const emoji=el('button','callout-emoji',node.attrs.icon||'＋')
     if(node.attrs.picture){
       const img=el('img','');img.src=node.attrs.picture;img.alt='';emoji.replaceChildren(img)

@@ -13,6 +13,7 @@ from uuid import uuid4
 from datetime import datetime, timezone
 
 from PIL import Image
+from .table_format import CELL_STYLE, validate_table
 from .filesystem import inspect_path, ensure_directories, list_files, list_names, write_file, remove_file, read_file
 
 from . import protection
@@ -34,8 +35,9 @@ ATTRS = {
     "orderedList": {"start", "type"}, "taskItem": {"checked"},
     "codeBlock": {"language", "lines", "wrap"}, "details": {"open", "tone", "ink"}, "column": {"weight"},
     "image": {"src", "alt", "title", "width", "height", "align", "reference"},
-    "tableCell": {"colspan", "rowspan", "colwidth", "align"},
-    "tableHeader": {"colspan", "rowspan", "colwidth", "align"},
+    "table": {"calculations"}, "tableRow": {"height"},
+    "tableCell": CELL_STYLE | {"colspan", "rowspan", "colwidth", "align"},
+    "tableHeader": CELL_STYLE | {"colspan", "rowspan", "colwidth", "align"},
 }
 
 
@@ -104,6 +106,8 @@ def validate(document, assets):
         if set(attrs) - ATTRS.get(node["type"], set()):
             raise ValueError("未知のブロック設定があります。元のファイルは変更しません。")
         validate_block(node)
+        if node["type"] in ("table", "tableCell", "tableHeader"):
+            validate_table(attrs)
         if 'picture' in attrs and attrs['picture'] != '':
             if not isinstance(attrs['picture'], str) or len(attrs['picture']) > 800000:
                 raise ValueError('サムネイルが大きすぎます。')

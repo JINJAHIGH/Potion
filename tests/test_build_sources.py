@@ -5,17 +5,20 @@ from scripts.check_build_sources import REQUIRED, verify_sources
 
 
 class BuildSourceTests(unittest.TestCase):
-    def test_missing_renamed_and_empty_license_fail_before_packaging(self):
+    def test_sources_required_without_licenses_or_documents(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for name in REQUIRED:
                 path = root / name
+                if name == 'LICENSE' or name.startswith('licenses/') or path.suffix in ('.txt', '.md'):
+                    continue
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture', encoding='utf-8')
             verify_sources(root)
-            (root / 'LICENSE').rename(root / 'LICENSE.txt')
-            with self.assertRaisesRegex(ValueError, 'LICENSEは拡張子なし'):
+            icon = root / 'assets/potion.ico'
+            icon.rename(root / 'assets/renamed.ico')
+            with self.assertRaisesRegex(ValueError, 'assets/potion.ico'):
                 verify_sources(root)
-            (root / 'LICENSE').write_bytes(b'')
-            with self.assertRaisesRegex(ValueError, 'LICENSE'):
+            icon.write_bytes(b'')
+            with self.assertRaisesRegex(ValueError, 'assets/potion.ico'):
                 verify_sources(root)

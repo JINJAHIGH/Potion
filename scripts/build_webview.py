@@ -32,14 +32,7 @@ def sdk_bytes(root):
 
 
 def prepare_sdk(root, output):
-    def lines(data):
-        return [line.rstrip() for line in data.decode('utf-8-sig').splitlines()]
-
     with zipfile.ZipFile(io.BytesIO(sdk_bytes(root))) as package:
-        for notice in ('LICENSE.txt', 'NOTICE.txt'):
-            path = root / 'licenses' / ('WebView2-' + notice)
-            if lines(path.read_bytes()) != lines(package.read(notice)):
-                raise ValueError(f'{path.name} がWebView2 SDKの通知文と一致しません。')
         for name in ASSEMBLIES:
             (output / name).write_bytes(package.read('lib/net462/' + name))
         (output / LOADER).write_bytes(package.read('runtimes/win-x64/native/' + LOADER))

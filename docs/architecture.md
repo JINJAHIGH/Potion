@@ -163,8 +163,10 @@ Windows標準PowerShell 5.1上の.NET Framework/WinFormsを使う。新たなラ
 
 ノートは利用PCのLOCALAPPDATA/Potionへ保存する。個人用Python構成ファイルは読み込まない。旧構成ファイルや旧保存先のノートを自動削除・移動しない。書出しは毎回Windowsの保存ダイアログを開き、選ばれた場所へだけ保存する。設定JSONの書出しも同じ方式とし、キャンセル時はファイルを作らない。
 
-## Node.jsを使わないビルド（0.1.12）
+## Node.jsを使わないビルド
 
-固定依存のブラウザー用ES moduleをeditor/vendorへ同梱し、画面ソースと一緒にPythonでpotion/webへ配置する。通常の編集・ビルド・回帰試験にNode.js/npmは使用しない。Python試験は通常ビルドで実行する。Seleniumと既存Edgeによる画面試験は-BrowserTests指定時だけ実行し、WebDriverはその開発環境だけに必要。省略した画面試験はbuild-verification.jsonにnot_runとして記録する。配布EXEはこれらの開発用依存を必要としない。
+固定版のブラウザー用ES moduleを `editor/vendor` に同梱し、Pythonで画面ソースと一緒に `potion/web` へ配置する。通常のビルドにはNode.js、npm、Selenium、WebDriverは不要。`-FullTests` を指定した場合だけ、EXE作成前にPython全件試験を行う。Edge画面試験とEXE変換試験はビルドから独立している。
+
+0.1.49以降、ビルドの出力は単体EXE、ランチャー、版番号ファイルの3点。配布用の文書とライセンス類はビルド時に検査・同梱せず、ZIPも別途作成する。同じ版のビルドは `dist/build-version.txt` で、公開済みの版はリリース先のEXE名で検出する。
 
 設定タブは[Animate UIのTabs](https://animate-ui.com/docs/primitives/animate-ui/tabs)の選択背景移動と内容切替を参考に、同梱CSSとJavaScriptで実装した。矢印・Home・Endキーに対応し、非表示パネルはhidden/inertにする。アニメーション無効設定・OSの動きを減らす設定では即時に切り替える。

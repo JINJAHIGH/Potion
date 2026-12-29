@@ -4,7 +4,7 @@ Potionのソースと自作アイコンはリポジトリのMIT Licenseで提供
 
 ## 数式・PDFの同梱資材
 
-- KaTeX 0.19.4（MIT）のMathML出力を使います。通知は licenses/KaTeX.txt に同梱しています。
+- KaTeX 0.19.4（MIT）のMathML出力を使います。通知は `licenses/KaTeX.txt` にあります。
 - Mozilla PDF.js 6.5.438（Apache-2.0）の本体とワーカーをローカルで実行します。通知は licenses/PDFjs.txt と各配布ファイルの先頭にあります。
 
 ## 再利用した実装
@@ -31,7 +31,9 @@ VBA2SRC（Copyright 2026 JINJAHIGH、MIT）の `549b63b9601cdf154666e7ac03c93914
 | esbuild | 0.28.2 | MIT、開発時のJSビルド |
 | Playwright | 1.58.2 | Apache-2.0、開発時のみの隔離Edge試験 |
 
-依存の全文通知は `potion/web/THIRD_PARTY_LICENSES.txt` と `licenses/` に保持し、配布EXEへも同梱する。正確なJS依存とバージョンは `editor/package-lock.json`。Pythonビルド環境は `requirements-build.txt`、任意の画面試験用依存は `requirements-test.txt` に固定。
+依存の全文通知は `potion/web/THIRD_PARTY_LICENSES.txt` と `licenses/` に保持する。0.1.49以降、これらとルートの `LICENSE` はビルド時に検査・同梱しない。配布時に別途添える。PyInstallerがPythonパッケージの一部として取り込む `.dist-info` 内の通知や、コード中の著作権表示はそのまま残す。
+
+正確なJS依存とバージョンは `editor/package-lock.json`。Pythonビルド環境は `requirements-build.txt`、任意の画面試験用依存は `requirements-test.txt` に固定。
 
 markdown-itは新規追加時に監査で既知の問題が報告された14.1.0を採用せず、同じメジャー版の修正版14.3.4へ固定した。`npm audit` は今回の固定依存で指摘0件。これを将来の脆弱性がない保証とはしない。PillowはQt画像処理を置換するため新規導入し、導入時に取得できた13.0.0を固定した。
 

@@ -12,7 +12,6 @@ if '--environment-only' in sys.argv:
     raise SystemExit(0)
 errors = []
 files=['requirements.txt', 'requirements-build.txt']
-if '--browser-tests' in sys.argv:files.append('requirements-test.txt')
 for filename in files:
     for line in (root / filename).read_text(encoding='utf-8').splitlines():
         if '==' not in line or line.startswith('#'): continue

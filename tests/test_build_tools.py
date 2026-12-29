@@ -138,7 +138,7 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
         result=self.run_ps("$ログ=$env:POTION_TEST_LOG; Invoke-BuildProcess $env:POTION_TEST_PYTHON @($env:POTION_TEST_SOURCE)")
         self.assertNotEqual(result.returncode,0)
 
-    def test_build_browser_tests_are_explicit_and_failure_blocks_packaging(self):
+    def test_build_runs_only_optional_unit_tests_and_stops_on_failure(self):
         project=self.root/'build fixture';scripts=project/'scripts';scripts.mkdir(parents=True)
         shutil.copyfile(ROOT/'scripts/build.ps1',scripts/'build.ps1')
         helper=(ROOT/'scripts/build_tools.ps1').read_text(encoding='utf-8-sig')
@@ -146,29 +146,31 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
 function Invoke-BuildProcess([string]$Executable,[string[]]$Arguments) {
  [IO.File]::AppendAllText($env:POTION_TEST_CALLS,(ConvertTo-Json -InputObject @($Arguments) -Compress)+[Environment]::NewLine)
  if($Arguments -contains '--report') { [IO.File]::WriteAllText($Arguments[[Array]::IndexOf($Arguments,'--report')+1],'{"install":[]}') }
- if($env:POTION_TEST_FAIL_BROWSER -eq '1' -and $Arguments[0] -eq 'scripts/test_browser.py'){return 5}
+ if($env:POTION_TEST_FAIL_UNIT -eq '1' -and $Arguments[0] -eq 'scripts/test_unit.py'){return 5}
  return 0
 }
 '''
         (scripts/'build_tools.ps1').write_text(helper,encoding='utf-8-sig')
         shell=str(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe')
-        for browser,fail in [(False,False),(True,False),(True,True)]:
-            with self.subTest(browser=browser,fail=fail):
-                calls=self.root/f'calls-{browser}-{fail}.jsonl'
-                env={**os.environ,'POTION_TEST_CALLS':str(calls),'POTION_TEST_FAIL_BROWSER':str(int(fail))}
+        for full,fail in [(False,False),(True,False),(True,True)]:
+            with self.subTest(full=full,fail=fail):
+                calls=self.root/f'calls-{full}-{fail}.jsonl'
+                env={**os.environ,'POTION_TEST_CALLS':str(calls),'POTION_TEST_FAIL_UNIT':str(int(fail))}
                 command=[shell,'-NoProfile','-File',str(scripts/'build.ps1'),'-Mode','Development','-Yes','-Python',sys.executable]
-                if browser:command.append('-BrowserTests')
+                if full:command.append('-FullTests')
                 result=subprocess.run(command,env=env,capture_output=True,timeout=20)
                 self.assertEqual(result.returncode,1 if fail else 0,result.stderr)
                 invoked=[json.loads(line) for line in calls.read_text(encoding='utf-8').splitlines()]
-                self.assertEqual(any(args[0]=='scripts/test_browser.py' for args in invoked),browser)
-                self.assertEqual(any(args[0]=='scripts/build.py' for args in invoked),not fail)
-                self.assertFalse(any('--report' in args for args in invoked))
-                self.assertFalse(any(args[0]=='scripts/test_unit.py' for args in invoked))
+                for args in invoked:
+                    self.assertNotIn('--report',args)
+                    self.assertNotIn('--browser-tests',args)
+                    self.assertNotIn('requirements-test.txt',args)
+                steps=[args for args in invoked if args[0] in (
+                    'scripts/test_unit.py','scripts/test_browser.py','scripts/smoke_conversion.py','scripts/build.py')]
+                expected=[['scripts/test_unit.py']] if full else []
                 if not fail:
-                    package=next(args for args in invoked if args[0]=='scripts/build.py')
-                    self.assertNotIn('--unit-tests-passed',package)
-                if browser:self.assertTrue(any('--browser-tests' in args for args in invoked))
+                    expected.append(['scripts/build.py','--mode','Development'])
+                self.assertEqual(steps,expected)
 
     def test_batch_keeps_selected_directory_and_exit_code(self):
         project = self.root / '日本語 project'

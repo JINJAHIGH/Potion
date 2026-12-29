@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly, [switch]$BrowserTests, [switch]$FullTests, [switch]$Clean)
+param([ValidateSet('Release','Development','')][string]$Mode='', [Alias('Python指定')][string]$Python='python', [switch]$Yes, [switch]$StageOnly, [switch]$FullTests, [switch]$Clean)
 $ErrorActionPreference='Stop'
 $ビルド時計=[Diagnostics.Stopwatch]::StartNew()
 . (Join-Path $PSScriptRoot 'build_tools.ps1')
@@ -35,41 +35,31 @@ try {
     工程を実行 'Python環境の確認' 1 $Python @('scripts/check_dependencies.py','--environment-only')
     工程を実行 '必須資材の確認' 1 $Python @('scripts/check_build_sources.py')
     $依存確認=@('scripts/check_dependencies.py')
-    if($BrowserTests){$依存確認+='--browser-tests'}
     $依存済み=(Invoke-BuildProcess $Python $依存確認) -eq 0
     if(-not $依存済み) {
-    $計画パス=[IO.Path]::ChangeExtension($ログ,'.pip.json')
-    $依存ファイル=if($BrowserTests){'requirements-test.txt'}else{'requirements-build.txt'}
-    工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r',$依存ファイル)
-    $計画=Get-Content -LiteralPath $計画パス -Raw -Encoding UTF8 | ConvertFrom-Json
-    $導入対象=@(foreach($項目 in $計画.install) { '{0}=={1}' -f $項目.metadata.name,$項目.metadata.version })
-    if($導入対象.Count -gt 0) {
-        Write-Host ($導入対象 -join "`n")
-        if(-not $Yes -and (Read-Host '上記の固定依存を導入しますか？ [y/N]') -notmatch '^[yY]$') { exit 130 }
-        工程を実行 '固定依存の導入' 4 $Python (@('-m','pip','--disable-pip-version-check','--no-input','install','--no-deps')+$導入対象)
+        $計画パス=[IO.Path]::ChangeExtension($ログ,'.pip.json')
+        工程を実行 '依存ライブラリの導入計画' 3 $Python @('-m','pip','--disable-pip-version-check','--no-input','install','--dry-run','--quiet','--report',$計画パス,'-r','requirements-build.txt')
+        $計画=Get-Content -LiteralPath $計画パス -Raw -Encoding UTF8 | ConvertFrom-Json
+        $導入対象=@(foreach($項目 in $計画.install) { '{0}=={1}' -f $項目.metadata.name,$項目.metadata.version })
+        if($導入対象.Count -gt 0) {
+            Write-Host ($導入対象 -join "`n")
+            if(-not $Yes -and (Read-Host '上記の固定依存を導入しますか？ [y/N]') -notmatch '^[yY]$') { exit 130 }
+            工程を実行 '固定依存の導入' 4 $Python (@('-m','pip','--disable-pip-version-check','--no-input','install','--no-deps')+$導入対象)
+        }
     }
-    }
-    if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 2 $Python @('-m','potion.release','check') }
-    $依存確認=@('scripts/check_dependencies.py')
-    if($BrowserTests){$依存確認+='--browser-tests'}
+    if($Mode -eq 'Release') { 工程を実行 '配布先の確認' 5 $Python @('-m','potion.release','check') }
     工程を実行 '固定依存の確認' 5 $Python $依存確認
     工程を実行 '依存関係の確認' 10 $Python @('-m','pip','check')
     工程を実行 '画面資材の作成' 15 $Python @('scripts/build_assets.py')
-    if($FullTests){工程を実行 '保存と終了の試験' 25 $Python @('scripts/test_unit.py')}
-    else { Write-BuildMessage 'Python全件試験・EXE変換試験: 未実施（-FullTests で実行）' Yellow }
-    if($BrowserTests){工程を実行 'Edgeの編集試験' 40 $Python @('scripts/test_browser.py')}
-    else { Write-BuildMessage 'Edgeの画面試験: 未実施（通常ビルドでは省略。実行する場合は -BrowserTests を指定）' Yellow }
+    if($FullTests){工程を実行 'Python全件試験' 25 $Python @('scripts/test_unit.py')}
     $packageArgs=@('scripts/build.py','--mode',$Mode)
-    if($FullTests){$packageArgs+=@('--full-tests','--unit-tests-passed')}
     if($Clean){$packageArgs+='--clean'}
-    if($BrowserTests){$packageArgs+='--browser-tests-passed'}
     if($StageOnly){$packageArgs+='--stage-only'}
-    $packageLabel=if($StageOnly){'検証用EXE作成'}else{'EXE・ランチャー・ZIP作成'}
+    $packageLabel=if($StageOnly){'検証用EXE・ランチャー作成'}else{'EXE・ランチャー作成'}
     工程を実行 $packageLabel 60 $Python $packageArgs
     $resultPath=if($StageOnly){"build/package/Potion.exe（dist未更新）"}else{"dist/Potion.exe"}
     Write-BuildMessage '[■■■■■■■■■■■■■■■■■■■■] 100% 完了' Green
     Write-Host "`n完了: $resultPath`nログ: $ログ" -ForegroundColor Green
-    if(-not $BrowserTests){Write-BuildMessage 'このビルドではEdgeの画面試験を実施していません。' Yellow}
     exit 0
 } catch { Write-BuildMessage "`n失敗: $($_.Exception.Message)`nログ: $ログ" Red; exit 1 }
 

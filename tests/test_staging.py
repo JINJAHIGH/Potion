@@ -1,4 +1,4 @@
-"""StageOnlyが配布先の版・EXEを変更しないことを検証する。"""
+"""ビルド出力を確認し、StageOnlyでは既存の配布先も保護する。"""
 import importlib.util
 from pathlib import Path
 import sys
@@ -12,41 +12,69 @@ ROOT = Path(__file__).absolute().parents[1]
 
 class StagingTests(unittest.TestCase):
     def test_staging_creates_reviewable_package_without_touching_dist(self):
+        self.check_build(stage_only=True)
+
+    def test_release_publishes_only_executable_and_launcher(self):
+        self.check_build(stage_only=False)
+
+    def check_build(self, stage_only):
         sys.path.insert(0, str(ROOT/'scripts'))
         self.addCleanup(lambda: sys.path.remove(str(ROOT/'scripts')))
         spec = importlib.util.spec_from_file_location('potion_build_test', ROOT/'scripts/build.py')
         build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for name in ('dist', 'build/package', 'potion/web', 'licenses'):
+            for name in ('dist', 'build/package', 'potion/web'):
                 (root/name).mkdir(parents=True, exist_ok=True)
             (root/'dist/Potion.exe').write_bytes(b'previous executable')
             (root/'dist/build-version.txt').write_text('0.1.1\n')
             (root/'build/package/Potion.exe').write_bytes(b'staged executable')
-            (root/'potion/web/THIRD_PARTY_LICENSES.txt').write_text('notices')
-            def launcher(target):
-                (target/'Potion_START.cmd').write_text('launcher')
-                (target/'Potion_START.NOTICE.txt').write_text('notice')
+            for name in ('README.md', 'potion_config.example.py', 'LICENSE', 'potion/web/THIRD_PARTY_LICENSES.txt'):
+                (root/name).write_text('separate')
+            external_zip = root/'dist/Potion-0.1.2.zip'
+            external_zip.write_bytes(b'external')
+            args = ['build', '--mode', 'Release']
+            if stage_only:
+                args.append('--stage-only')
             def inspect(path):
+                self.assertEqual(path, root/'dist/build-version.txt')
                 return {'exists': path.exists(), 'file': path.is_file()}
             with patch.object(build, 'ROOT', root), patch.object(build, '__version__', '0.1.2'), \
                  patch.object(build, 'load_config', return_value={}), \
                  patch.object(build, 'inspect_path', side_effect=inspect), \
                  patch.object(build, 'ensure_directories', side_effect=lambda paths: [p.mkdir(parents=True, exist_ok=True) for p in paths]), \
-                 patch.object(build, 'list_files', return_value=[]), \
-                 patch.object(build, 'write_launcher', side_effect=launcher), \
+                 patch.object(build, 'check_release'), \
+                 patch.object(build, 'publish') as publish, \
                  patch.object(build, 'build_webview', return_value=root/'build/defaults/window') as window, \
                  patch.object(build, 'verify_runtime_sources'), \
                  patch.object(build, 'verify_sources') as verify_sources, \
                  patch.object(build.subprocess, 'run', return_value=SimpleNamespace(stdout='Potion 0.1.2\n')) as run, \
-                 patch.object(sys, 'argv', ['build', '--stage-only']):
+                 patch.object(sys, 'argv', args):
                 build.main()
                 verify_sources.assert_called_once_with(root)
                 window.assert_called_once_with(root)
                 command = next(call.args[0] for call in run.call_args_list if 'PyInstaller' in call.args[0])
                 bundled = {arg for arg in command if arg.endswith(':window')}
                 self.assertEqual(bundled, {str(window.return_value/name) + ':window' for name in build.WINDOW_FILES})
-            self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
-            self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.1\n')
-            self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')
-            self.assertTrue((root/'build/package/Potion-0.1.2.zip').is_file())
+                self.assertIn('--onefile', command)
+                self.assertIn(str(root/'potion/web/*.js') + ':potion/web', command)
+                self.assertNotIn(str(root/'potion/web') + ':potion/web', command)
+                data = [command[i+1].rsplit(':', 1)[0] for i, arg in enumerate(command) if arg == '--add-data']
+                self.assertFalse(any('license' in Path(path).name.lower() for path in data))
+                self.assertEqual(run.call_args.args[0], [str(root/'build/package/Potion.exe'), '--version'])
+            self.assertEqual(external_zip.read_bytes(), b'external')
+            outputs = {'Potion.exe', 'Potion_START.cmd', 'build-version.txt'}
+            if stage_only:
+                publish.assert_not_called()
+                self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
+                self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.1\n')
+                self.assertEqual({p.name for p in (root/'dist').iterdir()},
+                                 {'Potion.exe', 'build-version.txt', external_zip.name})
+                self.assertEqual({p.name for p in (root/'build/package').iterdir()}, outputs)
+                self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')
+            else:
+                publish.assert_called_once_with(root/'dist/Potion.exe', {})
+                self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'staged executable')
+                self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.2\n')
+                self.assertEqual({p.name for p in (root/'dist').iterdir()}, outputs | {external_zip.name})
+                self.assertEqual({p.name for p in (root/'build/package').iterdir()}, {'Potion.exe'})

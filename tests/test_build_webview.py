@@ -16,12 +16,8 @@ class WebViewBuildTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.cache = self.root / 'build/nuget' / host.PACKAGE
-        (self.root / 'licenses').mkdir()
         payload = io.BytesIO()
         with zipfile.ZipFile(payload, 'w') as package:
-            for name in ('LICENSE.txt', 'NOTICE.txt'):
-                package.writestr(name, name + ' \r\n')
-                (self.root / 'licenses' / ('WebView2-' + name)).write_bytes((name + '\n').encode())
             for name in host.ASSEMBLIES:
                 package.writestr('lib/net462/' + name, name)
             package.writestr('runtimes/win-x64/native/WebView2Loader.dll', b'x64')
@@ -53,7 +49,7 @@ class WebViewBuildTests(unittest.TestCase):
             host.prepare_sdk(host.ROOT, Path(folder))
             self.assertEqual({p.name for p in Path(folder).iterdir()}, {*host.ASSEMBLIES, host.LOADER})
 
-    def test_cache_builds_x64_host_and_checks_notices(self):
+    def test_cache_builds_x64_host_without_notices(self):
         def compile_host(args, cwd, check):
             self.assertEqual(cwd, self.root)
             self.assertTrue(check)
@@ -77,7 +73,4 @@ class WebViewBuildTests(unittest.TestCase):
             self.assertEqual((output / host.LOADER).read_bytes(), b'x64')
             self.assertEqual(self.cache.read_bytes(), self.package)
             self.assertEqual(host.sdk_bytes(self.root), self.package)
-            (self.root / 'licenses/WebView2-NOTICE.txt').write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError, 'WebView2-NOTICE'):
-                host.build_webview(self.root)
             compiler.assert_called_once()

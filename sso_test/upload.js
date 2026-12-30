@@ -5,12 +5,11 @@ async function upload({site, folder, name, size}, read) {
     const full = folder + "/" + name;
     const file = "web/GetFileByServerRelativePath(decodedUrl=" + quote(full) + ")";
     let phase = "認証確認", sent = false;
-    async function request(path, options = {}, missingOK = false) {
+    async function request(path, options = {}) {
         const response = await fetch(api + path, {
             mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
             ...options, headers: {Accept: "application/json;odata=verbose", ...options.headers}
         });
-        if (missingOK && response.status === 404) return null;
         if (!response.ok) throw new Error("HTTP " + response.status);
         const data = (await response.json()).d;
         if (!data) throw new Error();
@@ -22,25 +21,39 @@ async function upload({site, folder, name, size}, read) {
         phase = "フォルダ確認";
         const dest = await request(dir + "?$select=ServerRelativePath,Exists");
         if (!dest.Exists || dest.ServerRelativePath?.DecodedUrl !== folder) throw new Error();
-        phase = "同名ファイル確認";
-        if (await request(file + "?$select=Exists", {}, true))
-            return "同名ファイルがあるため送信を中止しました。";
         phase = "書き込み準備";
         const digest = (await request("contextinfo", {method:"POST"})).GetContextWebInformation.FormDigestValue;
         if (!digest) throw new Error();
 
         const bytes = await read();
         if (bytes.length !== size) throw new Error();
-        phase = "新規アップロード";
+        phase = "アップロード（同名は上書き）";
         sent = true;
-        await request(dir + "/Files/AddUsingPath(decodedUrl=" + quote(name) + ",overwrite=false)", {
+        const written = await request(dir + "/Files/AddUsingPath(decodedUrl=" + quote(name) + ",overwrite=true)", {
             method: "POST", body: bytes,
             headers: {"Content-Type":"application/octet-stream", "X-RequestDigest":digest}
         });
         phase = "保存結果の確認";
-        const saved = await request(file + "?$select=ServerRelativePath,Length");
-        if (saved.ServerRelativePath?.DecodedUrl !== full || Number(saved.Length) !== size) throw new Error();
-        return "成功";
+        const fields = file + "?$select=ServerRelativePath,Length,Name,UniqueId,TimeCreated,TimeLastModified,ETag,UIVersionLabel";
+        let saved;
+        try {
+            saved = await request(fields + ",LinkingUri,LinkingUrl");
+        } catch (error) {
+            // リンク用プロパティが未対応の場合も、書き込みは繰り返さない。
+            if (error.message !== "HTTP 400") throw error;
+            saved = await request(fields);
+        }
+        const path = saved.ServerRelativePath?.DecodedUrl;
+        if (path !== full || saved.Length == null || Number(saved.Length) !== size ||
+            (written.UniqueId && written.UniqueId !== saved.UniqueId) ||
+            (written.ETag && written.ETag !== saved.ETag)) throw new Error();
+        return JSON.stringify({
+            Path: path, Length: Number(saved.Length), UniqueId: saved.UniqueId,
+            Created: saved.TimeCreated, Modified: saved.TimeLastModified,
+            Version: saved.UIVersionLabel, ETag: saved.ETag,
+            Link: saved.LinkingUri?.DecodedUrl || saved.LinkingUri?.Url ||
+                (typeof saved.LinkingUri === "string" && saved.LinkingUri) || saved.LinkingUrl || null
+        });
     } catch (error) {
         const http = /^HTTP [0-9]{3}$/.test(error.message) ? " " + error.message : "";
         return phase + "に失敗しました。" + http + (sent ? " 再試行前に送信先を確認してください。" : " ファイルは送信していません。");

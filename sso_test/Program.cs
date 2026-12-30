@@ -58,7 +58,7 @@ internal sealed class Program : Form
         if (upload != null)
         {
             Console.WriteLine($"送信先 {url.IdnHost}  |  {upload.Name}（{upload.Bytes.Length:N0} バイト）");
-            Console.Write("指定した共有リンクのフォルダに自動送信します。続行しますか？ [y/N] > ");
+            Console.Write("同名ファイルは確認なしで上書きします。送信しますか？ [y/N] > ");
             if (!string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase)) return 0;
         }
         Console.WriteLine("WebView2 を起動します。処理が終わるまでこの画面を閉じないでください。");
@@ -174,13 +174,56 @@ internal sealed class Program : Form
     }
 
     bool background, finished, success;
+    sealed record SavedFile(string Path, long Length, string? UniqueId, string? Created,
+        string? Modified, string? Version, string? ETag, string? Link);
+    SavedFile? saved;
+
+    static void PrintFile(SavedFile file, Uri origin)
+    {
+        static string Display(string? value) => string.IsNullOrWhiteSpace(value)
+            ? "取得なし" : Regex.Replace(value, @"\p{Cc}", "");
+        Console.WriteLine($"ファイル名  {Path.GetFileName(file.Path)}");
+        Console.WriteLine($"保存先      {file.Path}");
+        Console.WriteLine($"サイズ      {file.Length:N0} バイト");
+        Console.WriteLine($"作成日時    {Display(file.Created)}");
+        Console.WriteLine($"更新日時    {Display(file.Modified)}");
+        Console.WriteLine($"バージョン  {Display(file.Version)}");
+        Console.WriteLine($"ファイルID  {Display(file.UniqueId)}");
+        Console.WriteLine($"ETag        {Display(file.ETag)}");
+
+        string link;
+        if (!string.IsNullOrWhiteSpace(file.Link) && Uri.TryCreate(origin, file.Link, out var uri)
+            && uri.GetLeftPart(UriPartial.Authority) == origin.GetLeftPart(UriPartial.Authority)
+            && uri.Fragment.Length == 0 && uri.AbsolutePath != "/")
+        {
+            link = uri.AbsoluteUri;
+            Console.WriteLine("共有リンク（既存のアクセス権）");
+        }
+        else
+        {
+            link = origin.GetLeftPart(UriPartial.Authority)
+                + string.Join("/", Array.ConvertAll(file.Path.Split('/'), Uri.EscapeDataString));
+            Console.WriteLine("共有リンクを取得できなかったため、ファイルの直接 URL を使用します。");
+        }
+        Console.WriteLine(link);
+        try
+        {
+            Clipboard.SetText(link);
+            Console.WriteLine("クリップボードにコピーしました。");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"コピーできませんでした（0x{ex.HResult:X8}）。上の URL を手動でコピーしてください。");
+        }
+    }
 
     void Finish(string result)
     {
         if (finished || IsDisposed) return;
         finished = true;
-        success = result == "成功";
+        success = saved != null && result == "成功";
         Console.WriteLine(success ? "アップロード成功。保存先とサイズを確認しました。" : result);
+        if (success) PrintFile(saved!, new Uri(address.Text));
         BeginInvoke(Close);
     }
 
@@ -296,6 +339,14 @@ internal sealed class Program : Form
             if (state != "ready" || sent)
             {
                 await Run($"(delete {entry}, 'done')");
+                if (sent && state.StartsWith('{'))
+                {
+                    var info = JsonSerializer.Deserialize<SavedFile>(state);
+                    if (info == null || info.Path != dest.Folder + "/" + file.Name || info.Length != file.Bytes.Length)
+                        return "保存結果が一致しません。送信先を確認してください。";
+                    saved = info;
+                    return "成功";
+                }
                 return state;
             }
             Console.WriteLine($"認証・送信先確認済み。送信中 {dest.Folder}");

@@ -2,7 +2,7 @@ using Microsoft.Web.WebView2.Core;
 using System;
 using System.Drawing;
 using System.IO;
-using System.Text;
+using System.Threading.Tasks;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -64,7 +64,16 @@ internal sealed class Program : Form
         Console.WriteLine("WebView2 を起動します。処理が終わるまでこの画面を閉じないでください。");
         ApplicationConfiguration.Initialize();
         using var form = new Program(url, proxy, upload);
-        Application.Run(form);
+        if (upload == null) Application.Run(form);
+        else
+        {
+            // 最初から非表示のまま HWND とメッセージループを用意する。
+            form.FormClosed += (_, _) => Application.ExitThread();
+            _ = form.Handle;
+            _ = form.browser.Handle;
+            form.BeginInvoke(form.initialize);
+            Application.Run();
+        }
         if (upload != null)
         {
             if (!form.finished) Console.WriteLine("送信完了を確認できませんでした。");
@@ -83,6 +92,7 @@ internal sealed class Program : Form
         && uri.IdnHost.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase)
         && uri.IdnHost.Split('.').Length == 3 ? uri : null;
 
+    readonly Action initialize;
     Program(Uri url, string? proxy, Upload? upload)
     {
         Text = Title;
@@ -109,7 +119,7 @@ internal sealed class Program : Form
             try { browser.CoreWebView2.Navigate(target.AbsoluteUri); }
             catch (Exception ex) { status.Text = $"移動できませんでした（0x{ex.HResult:X8}）。"; }
         };
-        Shown += async (_, _) => {
+        initialize = async () => {
             try
             {
                 string profile = Path.Combine(Environment.GetFolderPath(
@@ -127,7 +137,7 @@ internal sealed class Program : Form
                 {
 
                     open.Text = "再読込";
-                    ConfigureUpload(core, environment, url, upload);
+                    ConfigureUpload(core, url, upload);
                 }
                 core.NavigationStarting += (_, e) => {
                     if (background) return;
@@ -155,120 +165,150 @@ internal sealed class Program : Form
             }
             catch (Exception ex)
             {
-                if (!IsDisposed)
-                    status.Text = $"起動失敗（{ex.GetType().Name} 0x{ex.HResult:X8}）。Runtime と保存先の権限を確認してください。";
+                if (IsDisposed) return;
+                status.Text = $"起動失敗（{ex.GetType().Name} 0x{ex.HResult:X8}）。Runtime と保存先の権限を確認してください。";
+                if (upload != null) Finish(status.Text);
             }
         };
+        if (upload == null) Shown += (_, _) => initialize();
     }
 
     bool background, finished, success;
 
     void Finish(string result)
     {
-        if (finished) return;
+        if (finished || IsDisposed) return;
         finished = true;
         success = result == "成功";
         Console.WriteLine(success ? "アップロード成功。保存先とサイズを確認しました。" : result);
         BeginInvoke(Close);
     }
 
-    void ConfigureUpload(CoreWebView2 core, CoreWebView2Environment environment, Uri target, Upload file)
+    void ShowForLogin()
     {
-        // 認証画面のスクリプトにファイルを渡さず、専用のローカル文書で同一オリジンの REST を実行する。
-        string worker = target.GetLeftPart(UriPartial.Authority) + "/_sso_test_" + Guid.NewGuid().ToString("N");
-        using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("upload.js")!);
-        byte[] html = Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><script>" +
-            reader.ReadToEnd() + "</script>");
-        bool loaded = false, served = false, sent = false;
+        if (Visible || background || finished || IsDisposed) return;
+        Console.WriteLine("サインインまたは接続先の確認が必要です。WebView2 を表示します。");
+        Show();
+        Activate();
+    }
+
+    const string Prefix = "資産管理企画部";
+    void ConfigureUpload(CoreWebView2 core, Uri target, Upload file)
+    {
+        bool loaded = false;
         ulong navigation = 0;
         string? stable = null;
-        string site = "", folder = "";
+        long since = Environment.TickCount64;
         var timer = new System.Windows.Forms.Timer { Interval = 500 };
         FormClosed += (_, _) => timer.Dispose();
-        core.AddWebResourceRequestedFilter(worker, CoreWebView2WebResourceContext.Document);
-        core.WebResourceRequested += (_, e) => {
-            if (background && !served && e.Request.Uri == worker)
-            {
-                served = true;
-                e.Response = environment.CreateWebResourceResponse(new MemoryStream(html), 200, "OK",
-                    "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'");
-            }
-        };
+        Console.WriteLine("非表示でサインイン状態を確認しています。");
         core.NavigationStarting += (_, e) => {
             if (background)
             {
-                if (e.Uri != worker || served) e.Cancel = true;
+                e.Cancel = true;
                 return;
             }
             loaded = false;
             stable = null;
             navigation = e.NavigationId;
+            since = Environment.TickCount64;
         };
         core.NavigationCompleted += (_, e) => {
-            if (!background)
-            {
-                if (navigation == e.NavigationId)
-                    loaded = e.IsSuccess && e.HttpStatusCode is >= 200 and < 300;
-                return;
-            }
-            if (!e.IsSuccess || !served || core.Source != worker)
-            {
-                Finish("バックグラウンド画面を準備できませんでした。");
-                return;
-            }
-            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { site, folder, name = file.Name, size = file.Bytes.Length }));
+            if (background || navigation != e.NavigationId) return;
+            loaded = e.IsSuccess && e.HttpStatusCode is >= 200 and < 300;
+            since = Environment.TickCount64;
+            if (!loaded && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                BeginInvoke(ShowForLogin);
         };
-        core.WebMessageReceived += (_, e) => {
-            if (!background || !served || finished || e.Source != worker || core.Source != worker) return;
-            string result;
-            try { result = e.TryGetWebMessageAsString(); }
-            catch (ArgumentException) { Finish("応答を確認できませんでした。"); return; }
-            if (result == "ready" && !sent)
-            {
-                sent = true;
-                Console.WriteLine($"認証・送信先確認済み。送信中 {folder}");
-                core.PostWebMessageAsString(Convert.ToBase64String(file.Bytes));
-            }
-            else Finish(result);
-        };
-        timer.Tick += (_, _) => {
+        timer.Tick += async (_, _) => {
+            if (finished || background) return;
             try
             {
-                if (background)
+                long elapsed = Environment.TickCount64 - since;
+                if (!loaded)
                 {
-                    timer.Stop();
-                    Finish("タイムアウト。再試行前に送信先を確認してください。");
+                    if (elapsed > 60000) ShowForLogin();
                     return;
                 }
-                if (!loaded) return;
-                if (!core.DocumentTitle.StartsWith("資産管理企画部", StringComparison.Ordinal)
-                    || Target(core.Source) is not Uri page || page.IdnHost != target.IdnHost)
+                bool sameHost = Target(core.Source)?.IdnHost == target.IdnHost;
+                if (!sameHost || !core.DocumentTitle.StartsWith(Prefix, StringComparison.Ordinal))
                 {
                     stable = null;
                     status.Text = "サインイン後、指定された部署のフォルダ画面が表示されるまで待機します。";
+                    // 自動認証の途中に表示される一時的なリダイレクトを待つ。
+                    if (elapsed >= (sameHost ? 15000 : 4000)) ShowForLogin();
                     return;
                 }
-                if (Upload.Resolve(target, page) is not { } destination)
+                if (Upload.Resolve(target, new Uri(core.Source)) is not { } destination)
                 {
                     stable = null;
-                    status.Text = "送信先を特定できません。対象フォルダを開いてください（id または RootFolder が必要です）。";
+                    status.Text = "送信先を特定できません。対象フォルダを開いてください。";
+                    if (elapsed >= 15000) ShowForLogin();
                     return;
                 }
-                // SharePoint の画面遷移後にタイトルと URL が揃うまで待つ。
                 if (stable != core.Source) { stable = core.Source; return; }
-                (site, folder) = destination;
+                timer.Stop();
                 background = true;
-                timer.Interval = 120000;
-                Hide();
-                Console.WriteLine("ページの読み込み完了。バックグラウンドで認証とフォルダを確認しています。");
-                core.Navigate(worker);
+                if (Visible) Hide();
+                Console.WriteLine("ページの読み込み完了。現在のページで認証とフォルダを確認しています。");
+                string result = await SendAsync(core, stable, destination, file)
+                    .WaitAsync(TimeSpan.FromSeconds(120));
+                Finish(result);
+            }
+            catch (TimeoutException)
+            {
+                Finish("タイムアウト。再試行前に送信先を確認してください。");
             }
             catch (Exception ex)
             {
-                timer.Stop();
-                Finish($"処理を継続できませんでした（0x{ex.HResult:X8}）。");
+                Finish($"処理を継続できませんでした（{ex.GetType().Name} 0x{ex.HResult:X8}）。再試行前に送信先を確認してください。");
             }
         };
         timer.Start();
+    }
+
+    async Task<string> SendAsync(CoreWebView2 core, string source, (string Site, string Folder) dest, Upload file)
+    {
+        // ページを移動せず、実行ごとに固有の受け渡し口を作る。ページ全体へのメッセージ配信は使わない。
+        using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("upload.js")!);
+        string key = JsonSerializer.Serialize("__sso_" + Guid.NewGuid().ToString("N"));
+        var args = JsonSerializer.Serialize(new {
+            site = dest.Site, folder = dest.Folder, name = file.Name, size = file.Bytes.Length
+        });
+        string guard = $"location.href === {JsonSerializer.Serialize(source)} && document.readyState === 'complete' && document.title.startsWith('{Prefix}')";
+        const string changed = "送信対象ページの変更を検出しました。再試行前に送信先を確認してください。";
+        async Task<string?> Run(string expression)
+        {
+            if (finished || IsDisposed || core.Source != source) return null;
+            var json = await core.ExecuteScriptAsync($"({guard}) ? ({expression}) : null");
+            return JsonSerializer.Deserialize<string>(json);
+        }
+        string entry = $"window[{key}]";
+        if (await Run($"(() => {{ {reader.ReadToEnd()}\n return start({key}, {args}); }})()") != "started")
+            return "フォルダ画面で送信処理を開始できませんでした。";
+        bool sent = false;
+        while (!finished && !IsDisposed)
+        {
+            await Task.Delay(200);
+            string? state = await Run($"{entry}?.state");
+            if (state == null) return changed;
+            if (state == "pending") continue;
+            if (state != "ready" || sent)
+            {
+                await Run($"(delete {entry}, 'done')");
+                return state;
+            }
+            Console.WriteLine($"認証・送信先確認済み。送信中 {dest.Folder}");
+            const int block = 192 * 1024;
+            for (int offset = 0; offset < file.Bytes.Length; offset += block)
+            {
+                int length = Math.Min(block, file.Bytes.Length - offset);
+                string chunk = Convert.ToBase64String(file.Bytes, offset, length);
+                if (await Run($"{entry}?.append('{chunk}')") != "ok") return changed;
+            }
+            sent = true;
+            if (await Run($"{entry}?.send()") != "ok") return changed;
+        }
+        return changed;
     }
 }

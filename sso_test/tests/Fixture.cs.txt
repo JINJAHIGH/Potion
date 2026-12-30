@@ -9,7 +9,17 @@ internal static class Fixture
         const string folder = "/sites/demo/Documents/資料";
         const string name = "試験 #1%.md";
         var mode = System.Environment.GetEnvironmentVariable("CASE");
-        bool uploaded = false;
+        bool uploaded = false, shown = form.Visible;
+        string? folderUrl = null;
+        int length = mode == "large" ? 10 * 1024 * 1024 : 4;
+        form.VisibleChanged += (_, _) => {
+            if (!form.Visible) return;
+            shown = true;
+            System.Console.WriteLine("SHOWN");
+            if (mode == "login" && core.Source == "https://login.example.invalid/" && folderUrl != null)
+                form.BeginInvoke(() => core.Navigate(folderUrl));
+        };
+        int documents = 0;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var watchdog = new System.Windows.Forms.Timer {Interval = 18000};
         watchdog.Tick += (_, _) => { System.Console.WriteLine("TIMEOUT"); form.Close(); };
@@ -18,11 +28,23 @@ internal static class Fixture
         core.WebResourceRequested += (_, e) => {
             var uri = new System.Uri(e.Request.Uri);
             string path = System.Uri.UnescapeDataString(uri.AbsolutePath);
-            if (path.StartsWith("/_sso_test_")) return;
+            if (e.ResourceContext == CoreWebView2WebResourceContext.Document && ++documents > (mode == "login" ? 3 : 1))
+                throw new System.Exception("Unexpected navigation");
             void Respond(string body, int code = 200, string type = "application/json") =>
                 e.Response = env.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes(body)),
                     code, "Mock", "Content-Type: " + type + "; charset=utf-8");
             void Json(object d) => Respond(JsonSerializer.Serialize(new {d}));
+            if (uri.Host == "login.example.invalid")
+            {
+                Respond("<title>Sign in</title>",200,"text/html");
+                return;
+            }
+            if (mode == "login" && folderUrl == null && path.EndsWith("/AllItems.aspx"))
+            {
+                folderUrl = e.Request.Uri;
+                Respond("<script>location.replace('https://login.example.invalid/')</script>",200,"text/html");
+                return;
+            }
             if (path.EndsWith("/AllItems.aspx"))
             {
                 clock.Restart();
@@ -30,7 +52,7 @@ internal static class Fixture
                 return;
             }
             if (!path.StartsWith("/sites/demo/_api/")) { Respond("",404); return; }
-            if (form.Visible || clock.ElapsedMilliseconds < 1650) throw new System.Exception("Early request");
+            if (shown != (mode == "login") || form.Visible || clock.ElapsedMilliseconds < 1650) throw new System.Exception("Early request");
             System.Console.WriteLine("MOCK " + e.Request.Method + " " + path);
             if (path.EndsWith("/currentuser")) {
                 if (mode == "denied") Respond("",403);
@@ -38,7 +60,7 @@ internal static class Fixture
             }
             else if (path.Contains("GetFileByServerRelativePath")) {
                 if (!uploaded && mode != "duplicate") Respond("",404);
-                else Json(new {Exists=true,ServerRelativePath=new {DecodedUrl=folder+"/"+name},Length=mode=="wrongSize" ? "2":"4"});
+                else Json(new {Exists=true,ServerRelativePath=new {DecodedUrl=folder+"/"+name},Length=mode=="wrongSize" ? "2":length.ToString()});
             }
             else if (path.EndsWith("/contextinfo")) Json(new {GetContextWebInformation=new {FormDigestValue="test"}});
             else if (path.Contains("/Files/AddUsingPath")) {
@@ -47,7 +69,10 @@ internal static class Fixture
                     throw new System.Exception("Invalid upload");
                 using var copy = new System.IO.MemoryStream();
                 e.Request.Content.CopyTo(copy);
-                if (System.Convert.ToHexString(copy.ToArray()) != "00FF0102") throw new System.Exception("Invalid bytes");
+                var bytes = copy.ToArray();
+                if (bytes.Length != length) throw new System.Exception("Invalid length");
+                for (int i = 0; i < bytes.Length; i++)
+                    if (bytes[i] != ((i % 4) switch {0=>0, 1=>255, 2=>1, _=>2})) throw new System.Exception("Invalid bytes");
                 uploaded=true;
                 Json(new {Exists=true});
             }

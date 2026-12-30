@@ -47,18 +47,27 @@ async function upload({site, folder, name, size}, read) {
     }
 }
 
-if (typeof window !== "undefined") {
-    const bridge = window.chrome.webview;
-    bridge.addEventListener("message", async ({data}) => {
-        const result = await upload(data, () => new Promise(resolve => {
-            bridge.addEventListener("message", e => {
-                const raw = atob(e.data);
-                const bytes = new Uint8Array(raw.length);
-                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-                resolve(bytes);
-            }, {once:true});
-            bridge.postMessage("ready");
-        }));
-        bridge.postMessage(result);
-    }, {once:true});
+function start(key, args) {
+    const task = {state: "pending"};
+    Object.defineProperty(window, key, {value:task, configurable:true});
+    upload(args, () => new Promise(resolve => {
+        const bytes = new Uint8Array(args.size);
+        let offset = 0;
+        task.append = chunk => {
+            const raw = atob(chunk);
+            if (offset + raw.length > bytes.length) return "overflow";
+            for (let i = 0; i < raw.length; i++) bytes[offset++] = raw.charCodeAt(i);
+            return "ok";
+        };
+        task.send = () => {
+            if (offset !== bytes.length) return "short";
+            task.state = "pending";
+            delete task.append;
+            delete task.send;
+            resolve(bytes);
+            return "ok";
+        };
+        task.state = "ready";
+    })).then(result => { task.state = result; });
+    return "started";
 }

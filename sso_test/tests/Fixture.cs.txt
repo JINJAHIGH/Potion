@@ -1,0 +1,59 @@
+using Microsoft.Web.WebView2.Core;
+using System.Text;
+using System.Text.Json;
+
+internal static class Fixture
+{
+    public static void Install(CoreWebView2 core, CoreWebView2Environment env, System.Windows.Forms.Form form)
+    {
+        const string folder = "/sites/demo/Documents/資料";
+        const string name = "試験 #1%.md";
+        var mode = System.Environment.GetEnvironmentVariable("CASE");
+        bool uploaded = false;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var watchdog = new System.Windows.Forms.Timer {Interval = 18000};
+        watchdog.Tick += (_, _) => { System.Console.WriteLine("TIMEOUT"); form.Close(); };
+        watchdog.Start();
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, e) => {
+            var uri = new System.Uri(e.Request.Uri);
+            string path = System.Uri.UnescapeDataString(uri.AbsolutePath);
+            if (path.StartsWith("/_sso_test_")) return;
+            void Respond(string body, int code = 200, string type = "application/json") =>
+                e.Response = env.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes(body)),
+                    code, "Mock", "Content-Type: " + type + "; charset=utf-8");
+            void Json(object d) => Respond(JsonSerializer.Serialize(new {d}));
+            if (path.EndsWith("/AllItems.aspx"))
+            {
+                clock.Restart();
+                Respond("<title>前置き資産管理企画部</title><script>setTimeout(()=>document.title='資産管理企画部 - test',1700)</script>",200,"text/html");
+                return;
+            }
+            if (!path.StartsWith("/sites/demo/_api/")) { Respond("",404); return; }
+            if (form.Visible || clock.ElapsedMilliseconds < 1650) throw new System.Exception("Early request");
+            System.Console.WriteLine("MOCK " + e.Request.Method + " " + path);
+            if (path.EndsWith("/currentuser")) {
+                if (mode == "denied") Respond("",403);
+                else Json(new {Id=1});
+            }
+            else if (path.Contains("GetFileByServerRelativePath")) {
+                if (!uploaded && mode != "duplicate") Respond("",404);
+                else Json(new {Exists=true,ServerRelativePath=new {DecodedUrl=folder+"/"+name},Length=mode=="wrongSize" ? "2":"4"});
+            }
+            else if (path.EndsWith("/contextinfo")) Json(new {GetContextWebInformation=new {FormDigestValue="test"}});
+            else if (path.Contains("/Files/AddUsingPath")) {
+                if (uploaded || !path.EndsWith("/Files/AddUsingPath(decodedUrl='"+name+"',overwrite=false)") ||
+                    e.Request.Headers.GetHeader("X-RequestDigest") != "test" || e.Request.Method != "POST")
+                    throw new System.Exception("Invalid upload");
+                using var copy = new System.IO.MemoryStream();
+                e.Request.Content.CopyTo(copy);
+                if (System.Convert.ToHexString(copy.ToArray()) != "00FF0102") throw new System.Exception("Invalid bytes");
+                uploaded=true;
+                Json(new {Exists=true});
+            }
+            else if (path.EndsWith("GetFolderByServerRelativePath(decodedUrl='"+folder+"')"))
+                Json(new {Exists=true,ServerRelativePath=new {DecodedUrl= mode=="mismatch" ? "/other" : folder}});
+            else Respond("",400);
+        };
+    }
+}

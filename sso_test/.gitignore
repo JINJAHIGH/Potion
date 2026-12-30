@@ -1,0 +1,5 @@
+.work/
+bin/
+obj/
+publish/
+!WebView2SsoTest-win-x86.zip

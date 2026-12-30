@@ -136,14 +136,10 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); exe=root/'input.exe'; exe.write_bytes(b'test EXE')
             config={**DEFAULTS,'リリース先フォルダ':str(root/'release'), '配布用フォルダ':str(root/'start')}
-            for version in ('0.1.4', '0.1.9'):
-                folder = root / f'Potion_v{version}'
-                folder.mkdir(parents=True)
-                (folder/'WebView2Loader.dll').write_text(version)
             with patch('potion.release.__version__','0.1.4'):
                 target=publish(exe,config)
                 self.assertEqual(target.read_bytes(),b'test EXE')
-                self.assertEqual((root/'release/Potion_v0.1.4/WebView2Loader.dll').read_text(), '0.1.4')
+                self.assertFalse((root/'release/Potion_v0.1.4').exists())
                 launcher = root / 'start/Potion.exe'
                 self.assertEqual(launcher.read_bytes()[:2], b'MZ')
                 with self.assertRaises(ValueError): publish(exe,config)
@@ -152,7 +148,7 @@ class ReleaseTests(unittest.TestCase):
                 publish(exe, config)
                 compile_exe.assert_not_called()
                 self.assertEqual(launcher.read_bytes(), b'existing launcher')
-                self.assertEqual((root/'release/Potion_v0.1.9/WebView2Loader.dll').read_text(), '0.1.9')
+                self.assertFalse((root/'release/Potion_v0.1.9').exists())
             (root/'release/Potion_v0.1.10.exe').write_bytes(b'x')
             (root/'release/Potion_vinvalid.exe').write_bytes(b'x')
             self.assertEqual(latest_version(root/'release','0.1.3'),'0.1.10')

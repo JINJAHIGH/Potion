@@ -14,7 +14,7 @@ class StagingTests(unittest.TestCase):
     def test_staging_creates_reviewable_package_without_touching_dist(self):
         self.check_build(stage_only=True)
 
-    def test_release_publishes_executable_with_resources(self):
+    def test_release_publishes_only_executable(self):
         self.check_build(stage_only=False)
 
     def check_build(self, stage_only):
@@ -67,7 +67,7 @@ class StagingTests(unittest.TestCase):
                     self.assertEqual(command[command.index('--contents-directory') + 1], 'Potion_v0.1.2')
                 else:
                     self.assertIn('--onefile', command)
-                    self.assertFalse(any('WebView2Loader.dll' in item for item in command))
+                    self.assertIn(str(window.return_value/build.LOADER) + ':.', command)
                 self.assertIn(str(root/'potion/excel_presets.json') + ':potion', command)
                 self.assertIn(str(root/'potion/web/*.js') + ':potion/web', command)
                 self.assertNotIn(str(root/'potion/web') + ':potion/web', command)
@@ -78,8 +78,8 @@ class StagingTests(unittest.TestCase):
             self.assertEqual(external_zip.read_bytes(), b'external')
             outputs = {'Potion.exe', 'Potion_v0.1.2', 'build-version.txt'}
             output = root/('build/package' if stage_only else 'dist')
-            self.assertEqual((output/'Potion_v0.1.2/WebView2Loader.dll').read_bytes(), b'loader')
             if stage_only:
+                self.assertEqual((output/'Potion_v0.1.2/WebView2Loader.dll').read_bytes(), b'loader')
                 self.assertEqual((output/'Potion_v0.1.2/base_library.zip').read_bytes(), b'python')
                 publish.assert_not_called()
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'previous executable')
@@ -89,7 +89,7 @@ class StagingTests(unittest.TestCase):
                 self.assertEqual({p.name for p in (root/'build/package').iterdir()}, outputs)
                 self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')
             else:
-                self.assertEqual([p.name for p in (output/'Potion_v0.1.2').iterdir()], ['WebView2Loader.dll'])
+                outputs.remove('Potion_v0.1.2')
                 publish.assert_called_once_with(root/'dist/Potion.exe', {})
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'staged executable')
                 self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.2\n')

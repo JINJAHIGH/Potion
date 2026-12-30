@@ -3,10 +3,8 @@
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
-import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -110,29 +108,12 @@ def has_launcher(path):
 
 def publish(executable, config):
     release, distribution, target = check_release(config)
-    runtime = target.with_suffix('')
-    source = executable.parent / runtime.name
-    if release.resolve().is_relative_to(source.resolve()) or distribution.resolve().is_relative_to(source.resolve()):
-        raise ValueError('版別資材フォルダの内側には配布できません。')
-    loader = source / 'WebView2Loader.dll'
-    if not loader.is_file() or set(source.iterdir()) != {loader}:
-        raise ValueError('リリース用の版別フォルダには WebView2Loader.dll だけが必要です。')
     launcher = distribution / LAUNCHER
     with ExitStack() as cleanup, ExitStack() as rollback:
         compiled = None
         if not has_launcher(launcher):
             folder = cleanup.enter_context(TemporaryDirectory(dir=executable.parent))
             compiled = build_launcher(Path(folder), release)
-        # 共有先のアクセス権を継承するため、公開用の資材は通常の権限で作成する。
-        stage = release / ('.potion-' + uuid.uuid4().hex)
-        stage.mkdir()
-        cleanup.callback(shutil.rmtree, stage)
-        # 同じ共有先内で資材を先に確定する。起動対象として見えるのは最後のEXE公開後。
-        staged = stage / runtime.name
-        staged.mkdir()
-        shutil.copyfile(loader, staged / loader.name)
-        staged.rename(runtime)
-        rollback.callback(runtime.rename, staged)
         install_new(executable, target)
         rollback.callback(target.unlink, missing_ok=True)
         if compiled:

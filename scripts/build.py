@@ -1,7 +1,6 @@
 """固定依存でEXEとランチャーを作る。リリース時だけ指定先へ配置する。"""
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 from contextlib import ExitStack, contextmanager
@@ -29,24 +28,21 @@ def build_opener(target):
 
 
 @contextmanager
-def install_package(executable, dist, resources, stage_only, loader=None):
+def install_package(executable, dist, resources, stage_only, release=False):
     """資材を先に配置し、配布に失敗したときは以前の開発版に戻す。"""
     runtime = dist / resources
     target = dist / 'Potion.exe'
     with TemporaryDirectory(dir=dist) as folder, ExitStack() as rollback:
         previous = Path(folder) / 'previous'
-        if runtime.exists():
+        if not release and runtime.exists():
             if not stage_only or not (runtime / LOADER).is_file():
                 raise ValueError('同じ版の資材フォルダがあります。バージョンを確認してください。')
             runtime.rename(previous)
             rollback.callback(previous.rename, runtime)
-        source = executable.parent / resources
-        if loader:
-            source = Path(folder) / resources
-            source.mkdir()
-            shutil.copyfile(loader, source / LOADER)
-        source.rename(runtime)
-        rollback.callback(runtime.rename, source)
+        if not release:
+            source = executable.parent / resources
+            source.rename(runtime)
+            rollback.callback(runtime.rename, source)
         if target.exists():
             backup = Path(folder) / 'previous.exe'
             target.rename(backup)
@@ -84,7 +80,7 @@ def main():
     version = f"""VSVersionInfo(ffi=FixedFileInfo(filevers={number}, prodvers={number}, mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), kids=[StringFileInfo([StringTable('041104B0',[StringStruct('FileDescription','Potion'),StringStruct('ProductName','Potion'),StringStruct('FileVersion','{__version__}'),StringStruct('ProductVersion','{__version__}'),StringStruct('OriginalFilename','Potion.exe')])]),VarFileInfo([VarStruct('Translation',[1041,1200])])])"""
     (build / 'version-info.txt').write_text(version, encoding='utf-8')
     resources = 'Potion_v' + __version__
-    # リリース先ではPythonと画面ホストを本体にまとめ、版別フォルダにはローダーだけを置く。
+    # リリース用はローダーも一時展開先の直下に含める。
     layout = ['--onefile'] if release else ['--onedir', '--contents-directory', resources]
     command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', *layout, '--paths', str(build / 'defaults'),
         '--name', 'Potion', '--console', '--hide-console', 'hide-early', '--noupx',
@@ -94,8 +90,7 @@ def main():
     for name in WINDOW_FILES:
         if name != LOADER:
             command += ['--add-data', str(window / name) + ':' + HOST_DIR + '/window']
-    if not release:
-        command += ['--add-data', str(window / LOADER) + ':.']
+    command += ['--add-data', str(window / LOADER) + ':.']
     # 通知領域は上のホストにコンパイル済み。PowerShell用のソースは開発時だけ使う。
     for folder, patterns in (
         ('potion/web', ('*.js', '*.css', 'index.html', 'emoji-*.json', 'potion.png', 'favicon.ico')),
@@ -113,7 +108,7 @@ def main():
     if args.stage_only:
         dist = build / 'package'
         ensure_directories([dist])
-    with install_package(executable, dist, resources, args.stage_only, window / LOADER if release else None) as installed:
+    with install_package(executable, dist, resources, args.stage_only, release) as installed:
         if release and not args.stage_only:
             print('リリース:', publish(installed, config))
     atomic_write(dist / 'build-version.txt', (__version__+'\n').encode())

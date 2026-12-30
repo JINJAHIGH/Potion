@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .filesystem import ensure_directories, FileCheckError, read_file, write_file
-from .importing import ImportFailure, MAX_IMPORT, convert_request
+from .importing import SELECTABLE_FILES, ImportFailure, MAX_IMPORT, convert_request
 from .markdown import markdown, plain
 from .recent import RecentFiles
 from .storage import ConflictError, encode_page, fingerprint, validate, validate_payload
@@ -188,7 +188,7 @@ class ExternalFiles:
             name, raw = path.name, read_original(path)
         if not name or len(raw) > MAX_IMPORT:
             raise ImportFailure('16MB以下のファイルを選んでください。')
-        selectable = body.get('chooseSheets') and name.lower().endswith(('.xlsx', '.xls', '.docx', '.pptx'))
+        selectable = body.get('chooseSheets') and name.lower().endswith(SELECTABLE_FILES)
         if selectable:
             result = convert_request({'mode':'choose', 'name':name, 'data':base64.b64encode(raw).decode()})
             if 'sheetNames' not in result:

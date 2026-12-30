@@ -28,6 +28,49 @@ def markdown(book):
 
 
 class ExcelTests(unittest.TestCase):
+    def test_macro_workbook_and_addin_match_xlsx(self):
+        book = Workbook()
+        book.active['A1'] = '参照先'
+        book.active['A1'].hyperlink = 'https://example.invalid/'
+        book.active.add_image(Image('assets/potion-purple-48.png'), 'A3')
+        book.create_sheet('別紙')['A1'] = '除外'
+        book.create_sheet('非表示').sheet_state = 'veryHidden'
+        raw = data(book)
+        expected = {}
+        text = convert_bytes(raw, '例.xlsx', sheets=['Sheet'], extra=expected)
+        self.assertTrue(expected['assets'])
+        for suffix, kind in [('XLSM', 'sheet'), ('xlam', 'addin')]:
+            stream = io.BytesIO()
+            with ZipFile(io.BytesIO(raw)) as src, ZipFile(stream, 'w') as dest:
+                for path in src.namelist():
+                    content = src.read(path)
+                    if path == '[Content_Types].xml':
+                        content = content.replace(
+                            b'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml',
+                            f'application/vnd.ms-excel.{kind}.macroEnabled.main+xml'.encode())
+                    dest.writestr(path, content)
+                dest.writestr('xl/vbaProject.bin', b'ignored')
+            name = '例.' + suffix
+            payload = stream.getvalue()
+            self.assertEqual(convert_bytes(payload, name, 'sheets')[0], ['Sheet', '別紙'])
+            extra = {}
+            self.assertEqual(convert_bytes(payload, name, sheets=['Sheet'], extra=extra), text)
+            self.assertEqual(extra, expected)
+            with self.assertRaises(ValueError):
+                convert_bytes(payload, name, sheets=['非表示'])
+
+    def test_legacy_display_values_and_visibility(self):
+        raw = Path(__file__).with_name('fixtures').joinpath('summary.xls').read_bytes()
+        self.assertEqual(convert_bytes(raw, '例.XLS', 'sheets')[0], ['集計', '別紙'])
+        result = convert_bytes(raw, '例.xls', sheets=['集計'])[0]
+        self.assertIn('# 月次集計', result)
+        self.assertIn('| 2026-12-30 | 42.5% | 0042 | TRUE |', result)
+        self.assertNotIn('隠し', result)
+        self.assertNotIn('別の内容', result)
+        self.assertIn('別の内容', convert_bytes(raw, '例.xls')[0])
+        with self.assertRaises(ValueError):
+            convert_bytes(raw, '例.xls', sheets=['非表示'])
+
     def test_only_selected_visible_sheets_are_rendered(self):
         book = Workbook()
         book.active['A1'] = '除外する'

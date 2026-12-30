@@ -5,10 +5,10 @@ import re
 from datetime import datetime, time
 from zipfile import ZipFile
 
-from openpyxl import load_workbook
+from openpyxl.reader.excel import ExcelReader, XLSM
 
 from .excel_drawings import read_drawings
-from .excel_links import Links
+from .excel_links import Links, external
 from .excel_markdown import Cell, render_sheet
 from .excel_tables import merge_ranges
 from .excel_shapes import palette
@@ -136,9 +136,65 @@ def selected_names(visible, selected):
     return [name for name in visible if name in selected]
 
 
+class WorkbookReader(ExcelReader):
+    def read_manifest(self):
+        super().read_manifest()
+        # openpyxl が認識しないアドインの種類だけをメモリ上で読み替える。
+        for part in self.package.Override:
+            if (part.PartName == '/xl/workbook.xml' and
+                    part.ContentType == 'application/vnd.ms-excel.addin.macroEnabled.main+xml'):
+                part.ContentType = XLSM
+
+
+def legacy_rows(book, sheet, merges):
+    import xlrd
+
+    rows = []
+    size = 0
+    for i in range(sheet.nrows):
+        if i in sheet.rowinfo_map and sheet.rowinfo_map[i].hidden:
+            continue
+        row = []
+        for j, cell in enumerate(sheet.row(i)):
+            if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                continue
+            if j in sheet.colinfo_map and sheet.colinfo_map[j].hidden:
+                continue
+            xf = book.xf_list[cell.xf_index]
+            fmt = book.format_map[xf.format_key].format_str
+            value = cell.value
+            if cell.ctype == xlrd.XL_CELL_DATE:
+                stamp = xlrd.xldate_as_datetime(value, book.datemode)
+                value = stamp.time() if 0 <= value < 1 else stamp
+            elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                value = bool(value)
+            elif cell.ctype == xlrd.XL_CELL_ERROR:
+                value = xlrd.error_text_from_code.get(value, '#N/A')
+            elif cell.ctype == xlrd.XL_CELL_NUMBER and value.is_integer() and re.fullmatch('0{2,32}', fmt):
+                value = int(value)
+            text = display(value, fmt)
+            if not text:
+                continue
+            size += len(text)
+            if size > 1024 * 1024:
+                raise ValueError('変換後の本文は1MB以下にしてください。')
+            font = book.font_list[xf.font_index]
+            link = sheet.hyperlink_map.get((i, j))
+            style = dict(bold=bool(font.bold), italic=bool(font.italic),
+                         underline=bool(font.underline_type), strike=bool(font.struck_out))
+            row.append(Cell(i+1, j+1, text, font.height / 20 or 11, font.bold,
+                            j+1 in merges.get(i+1, {}), bool(xf.background.fill_pattern),
+                            font.name in ('Consolas', 'Courier New', 'ＭＳ ゴシック', 'MS Gothic'),
+                            external(link.url_or_path) if link else None, (cell.xf_index,), style))
+        if row:
+            rows.append(row)
+    return rows
+
+
 def legacy_workbook(data, name, selected, preview):
     import xlrd
-    book = xlrd.open_workbook(file_contents=data, on_demand=True)
+    book = xlrd.open_workbook(file_contents=data, on_demand=True, formatting_info=True,
+                              ragged_rows=True, logfile=io.StringIO())
     try:
         visible = [n for n in book.sheet_names() if book.sheet_by_name(n).visibility == 0]
         names = selected_names(visible, selected)
@@ -147,16 +203,13 @@ def legacy_workbook(data, name, selected, preview):
         parts = []
         for title in names:
             sheet = book.sheet_by_name(title)
-            if sheet.ncols > 100 or sheet.nrows * (1 + 3*sheet.ncols) > 29000:
-                raise ValueError('Excelの表が大きすぎます。')
-            rows = []
-            for i in range(sheet.nrows):
-                row = [Cell(i+1, j+1, str(v), 11, False, False, False, False, None)
-                       for j,v in enumerate(sheet.row_values(i)) if v != '']
-                if row:
-                    rows.append(row)
+            merges = {}
+            for top, bottom, left, right in sheet.merged_cells:
+                merges.setdefault(top+1, {})[left+1] = (right+1, bottom+1)
+            rows = legacy_rows(book, sheet, merges)
             if rows:
-                parts.append(render_sheet(title, rows, [], first=not parts, book_name=name if len(names)>1 else None))
+                parts.append(render_sheet(title, rows, [], first=not parts, merges=merges,
+                                          book_name=name if len(names)>1 else None))
         return '\n\n'.join(parts)
     finally:
         book.release_resources()
@@ -170,8 +223,10 @@ def workbook_markdown(data, name, assets, widths, selected=None, preview=False):
         names = selected_names(visible, selected)
         if preview:
             return names
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+        reader = WorkbookReader(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
         try:
+            reader.read()
+            book = reader.wb
             parts, size = [], 0
             sheets = [ws for ws in book.worksheets if ws.title in names]
             links = Links(archive, sheets)
@@ -194,4 +249,4 @@ def workbook_markdown(data, name, assets, widths, selected=None, preview=False):
                     parts.append(text)
             return links.resolve('\n\n'.join(parts))
         finally:
-            book.close()
+            reader.archive.close()

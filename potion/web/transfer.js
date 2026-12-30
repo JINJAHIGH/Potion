@@ -22,6 +22,8 @@ export function filePayload(file,signal) {
   })
 }
 
+export const isExcel=name=>/\.(xls[xm]?|xlam)$/i.test(name)
+
 export function chooseSheets(filename,names){
   if(names.length===1)return Promise.resolve(names)
   const unit=/\.pptx$/i.test(filename)?'スライド':/\.docx$/i.test(filename)?'ページ':'シート'
@@ -87,7 +89,7 @@ export function showImport({convert,commit}) {
     status.textContent='読み込み中…'
     try{
       const request=await payload
-      const selectable=request.mode==='file'&&/\.(xlsx?|docx|pptx)$/i.test(request.name)
+      const selectable=request.mode==='file'&&(isExcel(request.name)||/\.(docx|pptx)$/i.test(request.name))
       let result=await convert(selectable?{...request,mode:'choose'}:request)
       if(!dialog.open)return
       if(result.sheetNames){

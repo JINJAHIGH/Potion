@@ -356,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok': True}
         if self.path == '/api/import':
             import base64
-            from .importing import convert_request, MAX_IMPORT
+            from .importing import SELECTABLE_FILES, convert_request, MAX_IMPORT
             if body.get('mode') in {'file', 'html'}:
                 name = Path(body['name']).name
                 raw = base64.b64decode(body['data'], validate=True)
@@ -364,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ImportFailure('16MB以下のファイルを選んでください。')
                 if name.lower().endswith('.potion.json'):
                     return {**potion_file(raw), 'kind': 'potion'}
-                if name.lower().endswith(('.xlsx', '.xls', '.docx', '.pptx')) and 'sheets' in body:
+                if name.lower().endswith(SELECTABLE_FILES) and 'sheets' in body:
                     return convert_request(body)
                 return convert_local(name, raw)
             return convert_request(body)

@@ -37,6 +37,21 @@ output = io.BytesIO()
 book.save(output)
 sys.stdout.buffer.write(output.getvalue())
 `],{windowsHide:true})
+function macroBook(kind){
+  return execFileSync(python,['-c',String.raw`
+import io, sys, zipfile
+output = io.BytesIO()
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as src, zipfile.ZipFile(output,'w') as dest:
+    for path in src.namelist():
+        content = src.read(path)
+        if path == '[Content_Types].xml':
+            content = content.replace(b'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml',
+                                      f'application/vnd.ms-excel.{sys.argv[1]}.macroEnabled.main+xml'.encode())
+        dest.writestr(path, content)
+sys.stdout.buffer.write(output.getvalue())
+`,kind],{input:buffer,windowsHide:true})
+}
+const addin=macroBook('addin')
 const name='備品一覧.xlsx',mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const server=spawn(python,[path.resolve('../scripts/test_server.py')],{stdio:['pipe','pipe','inherit'],windowsHide:true})
 const exited=once(server,'exit')
@@ -86,7 +101,13 @@ try{
   }
   await choose({name,mimeType,buffer})
   await page.locator('.excel-picker button').first().click()
-  await choose({name,mimeType,buffer})
+  await choose({name:'集計.xls',mimeType:'application/vnd.ms-excel',buffer:await readFile('../tests/fixtures/summary.xls')})
+  await pick()
+  await page.locator('.page-title').filter({hasText:'月次集計'}).waitFor()
+  await saved()
+  assert.match(await page.locator('.tiptap').innerText(),/42.5%/)
+  assert.doesNotMatch(await page.locator('.tiptap').innerText(),/隠し|別の内容/)
+  await choose({name:'備品一覧.XLSM',mimeType:'application/vnd.ms-excel.sheet.macroEnabled.12',buffer:macroBook('sheet')})
   await pick()
   await checkDocument()
   await saved()
@@ -127,7 +148,7 @@ try{
     try{
       document.querySelector('.tiptap').dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}))
     }finally{DataTransferItem.prototype.getAsFileSystemHandle=original}
-  },{name,data:buffer.toString('base64')})
+  },{name:'備品一覧.xlam',data:addin.toString('base64')})
   await pick()
   await checkDocument()
   assert.equal(await page.locator('#auto-save').isChecked(),false)
@@ -142,8 +163,8 @@ try{
   const original=await page.evaluate(async name=>{
     const handle=await (await navigator.storage.getDirectory()).getFileHandle(name)
     return [...new Uint8Array(await (await handle.getFile()).arrayBuffer())]
-  },name)
-  assert.deepEqual(Buffer.from(original),buffer)
+  },'備品一覧.xlam')
+  assert.deepEqual(Buffer.from(original),addin)
   assert.deepEqual(requests,[])
   assert.deepEqual(errors,[])
   console.log('PASS: simulated Excel drop, saved copy, unchanged original and no remote Markdown image fetch')

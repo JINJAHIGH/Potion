@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+XML_WORKBOOKS = ('.xlsx', '.xlsm', '.xlam')
+SELECTABLE_FILES = (*XML_WORKBOOKS, '.xls', '.docx', '.pptx')
 MAX_IMPORT = 16 * 1024 * 1024
 _slot=threading.BoundedSemaphore(1)
 _current = ContextVar('current_import', default=None)

@@ -7,6 +7,8 @@ import sys
 import zipfile
 from pathlib import PurePosixPath
 
+from .importing import XML_WORKBOOKS
+
 MAX_INPUT=16*1024*1024
 MAX_OUTPUT=1024*1024
 
@@ -41,10 +43,10 @@ def convert_bytes(data,name,mode='file', *, extra=None, sheets=None):
             return fence + 'mermaid\n' + text + '\n' + fence, 'markdown'
         return text,'text' if mode=='text' or extension in {'.txt','.tsv'} else 'markdown'
     check_archive(data)
-    if extension == '.xls' and (mode == 'sheets' or sheets is not None):
+    if extension == '.xls':
         from .excel import legacy_workbook
         return legacy_workbook(data, PurePosixPath(name).stem, sheets, mode == 'sheets'), 'markdown'
-    if extension == '.xlsx':
+    if extension in XML_WORKBOOKS:
         from .excel import workbook_markdown
         if not data.startswith(b'PK'):
             raise ValueError('Excelのファイル形式を確認してください。')
@@ -62,8 +64,8 @@ def convert_bytes(data,name,mode='file', *, extra=None, sheets=None):
         return text, 'markdown'
     # 自動判定、外部プラグイン、画像説明、音声、YouTube、クラウド変換器を登録しない。
     from markitdown import StreamInfo
-    from markitdown.converters import HtmlConverter,XlsConverter,PdfConverter,OutlookMsgConverter,EpubConverter,CsvConverter,IpynbConverter
-    converters={'.html':HtmlConverter,'.htm':HtmlConverter,'.xls':XlsConverter,'.pdf':PdfConverter,'.msg':OutlookMsgConverter,'.epub':EpubConverter,'.csv':CsvConverter,'.ipynb':IpynbConverter}
+    from markitdown.converters import HtmlConverter,PdfConverter,OutlookMsgConverter,EpubConverter,CsvConverter,IpynbConverter
+    converters={'.html':HtmlConverter,'.htm':HtmlConverter,'.pdf':PdfConverter,'.msg':OutlookMsgConverter,'.epub':EpubConverter,'.csv':CsvConverter,'.ipynb':IpynbConverter}
     if extension=='.zip':
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             parts=[]

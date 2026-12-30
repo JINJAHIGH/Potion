@@ -12,7 +12,7 @@ import {Autosave,saveTransport} from './autosave.js'
 import {initSidebar} from './sidebar.js'
 import {initShared,copyCode} from './shared.js'
 import {sharedKey,setSharedInfo,sharedPageControls,publishSnapshot} from './shared-page.js'
-import {chooseSheets,showImport,filePayload,acceptFiles,saveExternal,confirmExternal,confirmSafeImport} from './transfer.js'
+import {isExcel,chooseSheets,showImport,filePayload,acceptFiles,saveExternal,confirmExternal,confirmSafeImport} from './transfer.js'
 import {createTree} from './tree.js'
 import {icon,iconButton,setupIcons,setupFormatTooltips} from './icons.js'
 
@@ -692,7 +692,7 @@ let reading=false
 async function readImport(endpoint,request,filename=request.name||''){
   if(reading)throw Error('別のファイルを読み込み中です。')
   const importId=crypto.randomUUID(),controller=new AbortController(),{signal}=controller
-  const kind=/\.xlsx?$/i.test(filename)?'Excel':/\.pptx$/i.test(filename)?'PowerPoint':
+  const kind=isExcel(filename)?'Excel':/\.pptx$/i.test(filename)?'PowerPoint':
     /\.docx$/i.test(filename)?'Word':request.mode==='website'?'ウェブサイト':'ファイル'
   let submitted=false
   const cancel=()=>{

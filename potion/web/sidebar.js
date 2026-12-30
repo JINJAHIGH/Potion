@@ -112,6 +112,7 @@ export function initSidebar(preferences, save) {
   toggle.onclick=toggleOpen
   toggle.ondblclick=()=>change(true)
   pin.onclick=toggleOpen
+  document.getElementById('recovery-label').prepend(icon('undo'))
   document.getElementById('recent-label').prepend(icon('undo'))
   document.getElementById('pages-label').prepend(icon('list'))
   document.getElementById('shared-label').prepend(icon('link'))

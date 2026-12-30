@@ -144,6 +144,10 @@ class Server(ThreadingHTTPServer):
             self.reader.close()
         if hasattr(self, 'shared'):
             self.shared.close()
+        if hasattr(self, 'life'):
+            clients = self.life.clients
+            if self.life.can_exit() or (clients and all(closed for _, closed in clients.values())):
+                self.store.discard_unopened()
         if self.window_bars:
             self.window_bars.release()
 
@@ -430,7 +434,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/page-summary':
             return store.summary(body['id'])
         if self.path == '/api/recoveries':
-            return {'recovery': store.recoveries()}
+            return {'recovery': store.recoveries(startup=True)}
+        if self.path == '/api/recovery-preview':
+            page = store.preview_copy(body['id'], body['digest'])
+            return {**page, 'previews': self.server.images.previews(page['document'])}
+        if self.path == '/api/recovery-delete':
+            return store.discard_copy(body['id'], body['digest'])
         if self.path == '/api/delete-plan':
             return self.server.tree.delete_plan(body['id'])
         if self.path == '/api/delete':
@@ -459,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/draft":
             return store.draft(body["client"], {key: body[key] for key in ("id", "revision", "document", "assets")})
         if self.path == "/api/restore":
-            return store.restore(body["id"])
+            return store.apply_copy(body['id'], body['digest'], body['revision'])
         if self.path == '/api/open-export':
             try:return store.open_export(body.get('exportId'),body.get('target'))
             except (ValueError,OSError,NotImplementedError):raise ImportFailure('開けませんでした。出力ファイルの移動・変更や、既定のアプリの設定を確認してください。') from None

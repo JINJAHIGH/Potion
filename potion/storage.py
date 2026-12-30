@@ -198,6 +198,9 @@ class Store:
         self.exported = {}
         self.author = author or 'この端末'
         self.summaries = {}
+        self.session_drafts = set()
+        self.unopened = {}
+        self.previewed = set()
 
     def acquire(self):
         import msvcrt
@@ -382,6 +385,8 @@ class Store:
             if not any(item['name'] == path.name for item in entries) and len(entries) >= 128:
                 raise ValueError("保護中のページが多すぎます。保存先のrecoveryフォルダーを確認してください。")
             atomic_write(path, raw)
+            self.session_drafts.add(key)
+            self.unopened.pop(key, None)
         return {"ok": True}
 
     def clear_draft(self, client, page_id, document, assets):
@@ -394,29 +399,91 @@ class Store:
             # 保存中のページ離脱が、より新しい編集を保護している場合は残す。
             if payload['document'] == document and payload['assets'] == assets:
                 remove_file(path)
+                self.session_drafts.discard(path.stem)
 
-    def recoveries(self):
+    def recoveries(self, startup=False):
+        with self.lock:
+            return self._recoveries(startup)
+
+    def _recoveries(self, startup):
         result = []
         for info in list_files(self.root / "recovery", '*.json'):
             key = Path(info['name']).stem
             try:
-                payload = self.read_draft(key, info)
+                if startup and key in self.session_drafts:
+                    continue
+                raw = self._draft_bytes(key, info)
+                digest = fingerprint(raw)
+                payload = self.read_draft(key, raw=raw)
+                self.path(payload['id'])
                 result.append({"id": key, "title": title_of(payload["document"]), "icon": payload["document"].get("attrs",{}).get("icon","")})
             except protection.PasswordRequired:
                 result.append({'id':key, 'title':'保護された復旧データ', 'protected':True})
             except (ValueError, OSError, KeyError, TypeError):
                 result.append({"id": key, "title": "読めない保護データ（保存先で確認）", "invalid": True})
+                continue
+            result[-1]['digest'] = digest
+            if startup and key not in self.previewed:
+                self.unopened[key] = digest
         return result
 
-    def read_draft(self, key, info=None):
+    def _draft_bytes(self, key, info=None):
         self.path(key)
         path = self.root / "recovery" / (key + ".json")
         info = info or inspect_path(path)
         if info["reparse"] or not info["file"] or info["length"] > MAX_DOCUMENT * 2:
             raise ValueError("保護データを読み取れません。")
-        payload = protection.decode(read_file(path))
+        return read_file(path)
+
+    def read_draft(self, key, info=None, raw=None):
+        payload = protection.decode(raw if raw is not None else self._draft_bytes(key, info))
         validate(payload["document"], payload["assets"])
         return payload
+
+    def _checked_copy(self, key, digest):
+        raw = self._draft_bytes(key)
+        if fingerprint(raw) != digest or key in self.session_drafts:
+            raise ConflictError('保護データが更新されました。画面を再読み込みしてください。')
+        return raw
+
+    def preview_copy(self, key, digest):
+        with self.lock:
+            raw = self._checked_copy(key, digest)
+            self.previewed.add(key)
+            self.unopened.pop(key, None)
+            payload = self.read_draft(key, raw=raw)
+            page_id = payload['id']
+            path = self.path(page_id)
+            revision = self.read(page_id)['revision'] if inspect_path(path)['exists'] else None
+            return {**payload, 'revision': revision}
+
+    def discard_copy(self, key, digest):
+        with self.lock:
+            self._checked_copy(key, digest)
+            remove_file(self.root / 'recovery' / (key + '.json'))
+            self.unopened.pop(key, None)
+            return {'ok': True}
+
+    def discard_unopened(self):
+        for key, digest in list(self.unopened.items()):
+            try:
+                self.discard_copy(key, digest)
+            except (OSError, ValueError):
+                continue
+
+    def apply_copy(self, key, digest, revision):
+        with self.lock:
+            raw = self._checked_copy(key, digest)
+            payload = self.read_draft(key, raw=raw)
+            page_id = payload['id']
+            if protection.locked(json.loads(raw)):
+                if not inspect_path(self.path(page_id))['exists']:
+                    return self.restore(key)
+                if not self.read(page_id)['protected']:
+                    raise ConflictError('元ページの保護設定が変更されています。')
+            result = self.save(page_id, revision, payload['document'], payload['assets'])
+            self.discard_copy(key, digest)
+            return result
 
     def restore(self, key):
         with self.lock:

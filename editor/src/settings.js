@@ -350,6 +350,7 @@ export async function showSettings({read,save,api,preview,exported,pages,templat
   field(look,'animations','preview','アニメーションを有効にする','Windowsで動きを減らす設定を優先します。')
   field(look,'sidebarPinned','pin','サイドバーの展開を固定する')
   field(look,'showModified','clock','ページの更新日時を表示')
+  field(group(1,'サイドバー'),'hideRecent','clock','最近開いたページを非表示','履歴の記録はプライバシー設定で変更できます。')
   const tabs=group(1,'タブ')
   field(tabs,'showTabs','list','タブバーを表示','非表示にしても開いているタブは残ります。')
   field(tabs,'verticalTabs','layout','タブの配置','',[['false','横型'],['true','縦型']])

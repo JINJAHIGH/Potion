@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .filesystem import ensure_directories, inspect_path, inspect_paths, read_file
+from .filesystem import ensure_directories, inspect_path, inspect_paths, move_file, read_file
 from .shared_history import History
 from .shared_index import Bookmarks, Index, Seen, identifier, login_id, name, parse_code
 from .shared_lock import SharedError, SharedLock, editor_name, require_idle
@@ -291,6 +291,24 @@ class Shared:
             self.bookmarks.remember(index.value)
             return result
         workspace = identifier(body['workspace'])
+        if action in ('leave-project', 'delete-project'):
+            with self.lock:
+                if any(session[1] == workspace for session in self.edits):
+                    raise SharedError('このプロジェクトの編集を終了してください。')
+                if action == 'delete-project':
+                    folder = self._folder(workspace)
+                    with SharedLock(_lock_path(folder, 'index'), self.login, index=True) as lock:
+                        index = Index(folder, self.login)
+                        index.require_owner()
+                        if index.structure() != body.get('structure'):
+                            raise ConflictError('一覧が変わりました。更新して確認してください。')
+                        require_idle([_lock_path(folder, node['id']) for node in index.value['nodes']
+                                      if node['kind'] == 'page'])
+                        lock.verify()
+                        # 一覧だけを退避し、旧版からの参加も止める。本文と履歴は保持する。
+                        move_file(index.path, folder / 'workspace.deleted.json')
+                self.bookmarks.forget(workspace)
+            return {'ok': True}
         if action == 'tree':
             return Index(self._folder(workspace), self.login).result(self.seen.read(workspace))
         if action in ('folder', 'create-page', 'delete', 'restore-trash', 'rename', 'move', 'reorder'):

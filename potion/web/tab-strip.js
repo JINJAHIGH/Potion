@@ -104,8 +104,8 @@ export function createTabStrip(list,{select,close,bind,titleFor,info,dirty}){
     const title=titleFor(tab.id),glyph=info(tab.id).icon||''
     if(button.title!==title||button.dataset.icon!==glyph||button.hasAttribute('data-locked')!==!!tab.protected){
       button.title=title;button.dataset.icon=glyph;button.toggleAttribute('data-locked',!!tab.protected)
-      button.replaceChildren(...(tab.protected?['🔒 ']:[]),tab.temporary?icon('private'):glyph?glyph+' ':icon(tab.shared?'person':'file'),title)
-      if(tab.temporary)button.setAttribute('aria-label',title+'（一時ページ）')
+      button.replaceChildren(...(tab.protected?['🔒 ']:[]),tab.recovery?icon('undo'):tab.temporary?icon('private'):glyph?glyph+' ':icon(tab.shared?'person':'file'),title)
+      if(tab.temporary)button.setAttribute('aria-label',title+(tab.recovery?'（保護データ）':'（一時ページ）'))
       exit.setAttribute('aria-label',title+'のタブを閉じる')
     }
     if(button.getAttribute('aria-selected')!==String(active)){

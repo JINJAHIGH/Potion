@@ -54,6 +54,22 @@ class SharedTests(unittest.TestCase):
     def save(self, revision, value, user=None):
         return self.run_action('save', user, id=self.key, revision=revision, document=value, assets={})
 
+    def test_project_leave_and_delete(self):
+        self.run_action('join', self.other, code=self.team['code'])
+        with self.assertRaises(SharedError):
+            self.run_action('delete-project', self.other, structure=self.page['structure'])
+        self.run_action('leave-project', self.other)
+        self.assertEqual(self.run_action('list', self.other)['workspaces'], [])
+        self.run_action('edit', self.other, id=self.key)
+        with self.assertRaises(SharedError):
+            self.run_action('delete-project', structure=self.page['structure'])
+        self.run_action('release', self.other, id=self.key)
+        self.run_action('delete-project', structure=self.page['structure'])
+        self.assertEqual(self.run_action('list')['workspaces'], [])
+        with self.assertRaises(SharedError):
+            self.run_action('join', self.other, code=self.team['code'])
+        self.assertTrue(self.path.exists())
+
     def test_rename_shared_title(self):
         node = self.page['nodes'][0]
         args = dict(id=self.key, name='新版', revision=node['revision'])

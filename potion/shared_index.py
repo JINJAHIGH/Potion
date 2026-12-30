@@ -74,6 +74,11 @@ class Bookmarks:
             name(item['name'])
         return data['workspaces']
 
+    def forget(self, workspace):
+        with self.lock:
+            items = [item for item in self.read() if item['id'] != workspace]
+            atomic_write(self.path, _encode({'version': 1, 'workspaces': items}))
+
     def remember(self, workspace):
         with self.lock:
             previous = self.read()

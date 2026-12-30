@@ -35,7 +35,8 @@
       <button id="shared-add" aria-controls="shared-menu" aria-expanded="false" title="ワークスペースを追加" aria-label="ワークスペースを追加">＋</button>
     </div>
     <nav id="shared-pages" aria-label="共有ページ" hidden></nav>
-    <div id="recovery"></div>
+    <button id="recovery-label" class="section-label" aria-controls="recovery" aria-expanded="true" hidden>保護データを復元</button>
+    <nav id="recovery" aria-label="保護データを復元" hidden></nav>
   </div>
   <div class="sidebar-bottom">
     <button id="settings" title="設定">設定</button>
@@ -78,6 +79,7 @@
   <span>Potion本体に接続できません。画面を閉じずにお待ちください。<span id="restart-help"></span></span>
   <button id="reconnect">接続を再試行</button><button id="restart">再起動</button><button id="connection-force">強制実行…</button>
 </div>
+<div id="recovery-bar" hidden><span>保護データから復元したページです。Ctrl + S で元のページに上書き保存します。</span><button id="restore-copy">復元</button><button id="discard-copy">削除</button></div>
 <div id="notice" hidden><span id="notice-text"></span><span id="export-actions" hidden><button id="open-export-folder">フォルダを開く</button><button id="open-export-file">ファイルを開く</button></span><button id="retry" hidden>再試行</button><button id="protect" hidden>別ページに保護</button><button id="notice-force" hidden>強制実行…</button></div><main id="scroll"><div id="page-loading" role="status" hidden>読み込み中</div><article id="paper"><div id="page-decoration"><button id="emoji" title="ページアイコンを変更" hidden></button><div id="page-options"><button id="add-icon">☺ アイコンを追加</button></div></div><div id="editor"></div><div id="end-space" aria-label="末尾にテキストを追加"></div></article></main></div></div>
 <dialog id="force-dialog" aria-labelledby="force-title">
   <h2 id="force-title">保存できないときの操作</h2>

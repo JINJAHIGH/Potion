@@ -11,13 +11,13 @@ DEFAULTS = {'recentCollapsed':False, 'pagesCollapsed':False, 'recentPages': [], 
 SETTINGS = {'autoSave': True, 'recentPageCount': 5, 'restoreTabs': True, 'closeToTray': True, 'autoUpdate': True, 'saveIdle': 1500, 'saveInterval': 10000,
             'openExport': 'folder', 'theme': 'system', 'accent': '#7952dc',
             'animations': True, 'tabRows': 2, 'uiFont': 'sans', 'textSize': 16, 'codeSize': 14,
-            'textFont': 'sans', 'keepHistory': True,
+            'textFont': 'sans', 'keepHistory': True, 'hideRecent': False,
             'showTabs': True, 'verticalTabs': False, 'compactTabs': True,
             'showUnread': True, 'showUnreadCount': True, 'updateNotice': True,
             'showModified': True, 'hideWindowTitle': False,
             'confirmBulkClose': False, 'confirmPublish': False, 'confirmDuplicate': False}
 DEFAULTS.update(SETTINGS)
-DEFAULTS.update(sharedCollapsed=False, favorites=[], favoritesCollapsed=False, developer=False, startupPages=[], recentOpened={})
+DEFAULTS.update(sharedIcons={}, sharedCollapsed=False, favorites=[], favoritesCollapsed=False, developer=False, startupPages=[], recentOpened={})
 MAX_PREFERENCES = 65536
 
 
@@ -56,6 +56,10 @@ def validate(values):
                     any(not isinstance(item, str) or not re.fullmatch(pattern, item) for item in value) or
                     len(set(value)) != len(value)):
                 raise ValueError('お気に入りまたは起動時のページの指定が不正です。')
+        if key == 'sharedIcons' and (not isinstance(value, dict) or len(value) > 500 or
+                any(not re.fullmatch('[a-f0-9]{32}', k) or not isinstance(v, str) or len(v) > 32
+                    for k, v in value.items())):
+            raise ValueError('共有アイコンの指定が不正です。')
         if key == 'sidebarWidth' and (type(value) is not int or not 206 <= value <= 360):
             raise ValueError('サイドバーの幅が不正です。')
         if key == 'recentOpened' and (not isinstance(value, dict) or len(value) > 50 or

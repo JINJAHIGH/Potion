@@ -128,6 +128,47 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(restarted.read(page['id'])['document'], blank())
         self.assertEqual(restarted.recoveries(), [])
 
+    def test_recovery_preview_overwrite_and_expiry(self):
+        page = self.store.create()
+        doc = blank()
+        doc['content'][1]['content'] = [{'type':'text', 'text':'復元内容'}]
+        for client in ('one', 'two', 'three'):
+            self.store.draft(client, {**page, 'document':doc, 'assets':{}})
+        store = Store(self.temp.name)
+        a, b, _ = store.recoveries(startup=True)
+        preview = store.preview_copy(a['id'], a['digest'])
+        store.preview_copy(b['id'], b['digest'])
+        self.assertEqual(store.read(page['id'])['document'], blank())
+        store.recoveries(startup=True)
+        store.draft('new', {**page, 'document':doc, 'assets':{}})
+        store.discard_unopened()
+        self.assertEqual(len(store.recoveries()), 3)
+        result = store.apply_copy(a['id'], a['digest'], preview['revision'])
+        self.assertEqual(result['id'], page['id'])
+        self.assertEqual(store.read(page['id'])['document'], doc)
+        self.assertEqual(len(store.recoveries()), 2)
+
+    def test_recovery_after_external_change(self):
+        with patch('potion.filesystem.is_shared', return_value=True):
+            page = self.store.create()
+            doc = blank()
+            doc['content'][1]['content'] = [{'type':'text', 'text':'復元候補'}]
+            self.store.draft('previous', {**page, 'document':doc, 'assets':{}})
+            store = Store(self.temp.name)
+            item, = store.recoveries(startup=True)
+            copy = item['id'], item['digest']
+            preview = store.preview_copy(*copy)
+            doc['content'][1]['content'][0]['text'] = '外部の変更'
+            store.save(page['id'], preview['revision'], doc, {})
+            with self.assertRaises(ConflictError):
+                store.apply_copy(*copy, preview['revision'])
+            self.assertEqual(store.read(page['id'])['document'], doc)
+            self.assertEqual(store.recoveries(), [item])
+            self.store.draft('previous', {**page, 'document':doc, 'assets':{}})
+            with self.assertRaises(ConflictError):
+                store.discard_copy(*copy)
+            self.assertEqual(len(store.recoveries()), 1)
+
     def test_main_replace_failure_has_backup_and_recovery(self):
         page = self.store.create()
         original = self.store.path(page['id']).read_bytes()

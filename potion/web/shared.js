@@ -247,7 +247,7 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
         })
         input.select()
       }])
-      items.push(['delete','trash','削除（ゴミ箱へ移動）',()=>trashPage(tree,node,update)],['divider'])
+      items.push(['divider'])
     }
     if(tree.role==='owner'){
       const destinations=tree.nodes.filter(n=>n.kind==='folder'&&!branch.has(n.id)&&n.id!==node.parent).map(n=>[n.id,path(n)])
@@ -272,21 +272,57 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
       }])
     }
   }
+  function chooseIcon(item){
+    const dialog=formDialog('アイコンを変更','自分のサイドバーに表示します。空欄にすると元に戻ります。','変更')
+    const input=dialog.field('icon','絵文字または記号')
+    input.required=false;input.maxLength=32
+    input.value=preferences.sharedIcons?.[item.id]||''
+    dialog.show(()=>{
+      const sharedIcons={...preferences.sharedIcons}
+      if(input.value.trim())sharedIcons[item.id]=input.value.trim()
+      else delete sharedIcons[item.id]
+      savePreferences({sharedIcons});draw()
+    })
+    input.select()
+  }
+  function removeProject(tree,erase){
+    const title=erase?'プロジェクトを削除':'プロジェクトから脱退'
+    const dialog=formDialog(title,'「'+tree.name+'」'+(erase?
+      'を本当に削除しますか？全員が開けなくなります。共有先に本文と履歴は残ります。':
+      'から脱退しますか？共有コードで再参加できます。'),erase?'削除':'脱退')
+    if(erase)dialog.submit.classList.add('shared-danger')
+    dialog.show(async()=>{
+      busy++
+      try{
+        await api('shared',{action:erase?'delete-project':'leave-project',workspace:tree.id,structure:tree.structure})
+        workspaces.delete(tree.id);expanded.delete(tree.id)
+        const favorites=(preferences.favorites||[]).filter(key=>!key.startsWith('shared:'+tree.id+':'))
+        savePreferences({favorites})
+        removed(tree.id)
+        draw()
+      }finally{busy--}
+    })
+  }
   function nodeMenu(trigger,tree,node){
-    const group=!node||node.kind==='folder',items=[]
-    if(node)organize(items,tree,node)
-    if(group&&canWrite(node||tree)){
+    const items=[['refresh','redo','一覧を更新',()=>refresh(tree.id)],['divider']]
+    if((!node||node.kind==='folder')&&canWrite(node||tree)){
       items.push(['create-page','file','新しい共有ページ',()=>create('create-page',tree,node)],
-        ['folder','folder','新しいフォルダ',()=>create('folder',tree,node)])
+        ['folder','folder','新しいフォルダ',()=>create('folder',tree,node)],['divider'])
     }
     const code=node?.code||tree.code
     items.push(['copy','copy','共有コードをコピー',()=>copyCode(code)],
-      ['link','link','起動リンクをコピー',()=>link(code)])
-    if(!node&&tree.role==='owner')items.push(['trash','trash','ゴミ箱',async()=>restoreTrash(await read(tree.id),update)])
-    items.push(['refresh','redo','一覧を更新',()=>refresh(tree.id)])
+      ['link','link','起動リンクをコピー',()=>link(code)],['divider'],
+      ['icon','smile','アイコンを変更',()=>chooseIcon(node||tree)])
+    if(node){
+      organize(items,tree,node)
+      if(canWrite(node))items.push(['divider'],['delete','trash','削除（ゴミ箱へ移動）',()=>trashPage(tree,node,update)])
+    }else{
+      if(tree.role==='owner')items.push(['trash','undo','削除した項目を復元',async()=>restoreTrash(await read(tree.id),update)])
+      items.push(['divider'],['leave-project','leave','プロジェクトから脱退',()=>removeProject(tree,false)])
+      if(tree.role==='owner')items.push(['delete-project','trash','プロジェクトを削除',()=>removeProject(tree,true)])
+    }
     menu(trigger,items)
   }
-
   function appendRow(tree,node,depth,unread){
     const item=node||tree,kind=node?.kind||'workspace',page=kind==='page',shown=expanded.has(item.id)
     const row=el('div'),button=el('button'),more=el('button'),text=el('span',item.name)
@@ -294,14 +330,15 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     row.style.setProperty('--depth',depth)
     text.className='tree-label';button.title=item.name
     button.className=page?'page-row':'folder-row'
+    const custom=preferences.sharedIcons?.[item.id]||item.icon
     if(page){
-      const glyph=item.icon?el('span',item.icon):icon('file')
+      const glyph=custom?el('span',custom):icon('file')
       glyph.classList.add('page-symbol')
       button.append(glyph,text)
       visiblePages.set('shared:'+tree.id+':'+item.id,button)
       button.onclick=()=>open(tree.id,item.id,tree.name)
     }else{
-      button.append(icon('right'),icon(!node?'cubes':shown?'folderOpen':'folder'),text)
+      button.append(icon('right'),custom?el('span',custom):icon(!node?'cubes':shown?'folderOpen':'folder'),text)
       button.setAttribute('aria-expanded',String(shown))
       button.onclick=()=>{
         if(shown)expanded.delete(item.id)
@@ -330,7 +367,14 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
         more.focus({preventScroll:true})
         more.setAttribute('aria-busy','true')
         try{workspace=await read(tree.id)}
-        catch(error){report(error);return}
+        catch(error){
+          report(error)
+          if(more.isConnected)menu(more,[
+            ['refresh','redo','一覧を更新',()=>refresh(tree.id)],['divider'],
+            ['leave-project','leave','プロジェクトから脱退',()=>removeProject(tree,false)]
+          ])
+          return
+        }
         finally{more.removeAttribute('aria-busy')}
         if(!more.isConnected||document.activeElement!==more)return
         workspaces.set(tree.id,workspace)
@@ -475,5 +519,5 @@ export function initShared({api,notice,open,folder,current,link,preferences,save
     }
     return failed
   }
-  return {render,publish,pathFor,saved,sharePage,loadFavorites,favorite,searchEntries,loadSearch,join:code=>update('join',{code}),get busy(){return busy>0}}
+  return {menu,render,publish,pathFor,saved,sharePage,loadFavorites,favorite,searchEntries,loadSearch,join:code=>update('join',{code}),get busy(){return busy>0}}
 }

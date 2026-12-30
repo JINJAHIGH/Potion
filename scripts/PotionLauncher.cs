@@ -108,7 +108,7 @@ internal static class PotionLauncher
             Application.SetCompatibleTextRenderingDefault(false);
             using (var screen = new PotionFrame { Text = "Potion.exe", TopMost = true })
             {
-                var intro = new PotionIntro(Dark());
+                var intro = new PotionIntro(Dark(), () => screen.WindowAction("move"));
                 screen.Controls.Add(intro);
                 bool finished = false;
                 screen.FormClosing += delegate(object sender, FormClosingEventArgs e) {

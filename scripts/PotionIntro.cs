@@ -30,7 +30,7 @@ internal sealed class PotionIntro : Control
     [DllImport("user32.dll")]
     static extern bool SystemParametersInfoW(uint action, uint param, out bool enabled, uint flags);
 
-    internal PotionIntro(bool dark)
+    internal PotionIntro(bool dark, Action moveWindow)
     {
         Dock = DockStyle.Fill;
         DoubleBuffered = ResizeRedraw = true;
@@ -40,6 +40,20 @@ internal sealed class PotionIntro : Control
             icon = new Bitmap(image);
         bool enabled;
         reduced = SystemParametersInfoW(0x1042, 0, out enabled, 0) && !enabled; // SPI_GETCLIENTAREAANIMATION
+        // 最大化中もクリックだけで通常サイズに戻らないよう、ドラッグ開始を待つ。
+        Rectangle click = Rectangle.Empty;
+        MouseDown += delegate(object sender, MouseEventArgs e) {
+            if (e.Button != MouseButtons.Left) return;
+            Size size = SystemInformation.DragSize;
+            click = new Rectangle(e.X - size.Width / 2, e.Y - size.Height / 2, size.Width, size.Height);
+        };
+        MouseUp += delegate { click = Rectangle.Empty; };
+        MouseCaptureChanged += delegate { click = Rectangle.Empty; };
+        MouseMove += delegate(object sender, MouseEventArgs e) {
+            if (e.Button != MouseButtons.Left || click.IsEmpty || click.Contains(e.Location)) return;
+            click = Rectangle.Empty;
+            moveWindow();
+        };
         timer.Tick += delegate {
             long closing = Closing(clock.ElapsedMilliseconds);
             if (closing >= TravelStart + TravelTime)

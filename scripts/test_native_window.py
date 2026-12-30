@@ -23,9 +23,11 @@ def compile_test(folder):
         str(compiler), '/nologo', '/target:exe', '/main:TestPotionWindow', '/platform:x64', '/codepage:65001',
         '/out:' + str(target), '/win32icon:' + str(ROOT / 'assets/potion.ico'),
         '/resource:' + str(ROOT / 'assets/potion.ico') + ',app.ico',
+        '/resource:' + str(ROOT / 'potion/web/potion.png') + ',potion.png',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
         *('/reference:' + str(folder / name) for name in ASSEMBLIES),
-        *(str(ROOT / 'scripts' / name) for name in ('PotionFrame.cs', 'PotionWindow.cs', 'TestPotionWindow.cs')),
+        *(str(ROOT / 'scripts' / name) for name in
+          ('PotionFrame.cs', 'PotionIntro.cs', 'PotionWindow.cs', 'TestPotionWindow.cs')),
     ], cwd=ROOT, check=True)
     return target
 

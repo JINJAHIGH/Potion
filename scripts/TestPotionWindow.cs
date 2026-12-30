@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -195,6 +196,61 @@ internal static class TestPotionWindow
         Console.WriteLine("PASS detached window received tab and closed independently");
     }
 
+    static void IntroDrag(PotionFrame splash)
+    {
+        // マウスイベントから移動要求までを検査する。OSのカーソルは動かさない。
+        step = "intro-drag";
+        int left = splash.Left;
+        using (var intro = new PotionIntro(false, () => splash.Left += 32))
+        {
+            splash.Controls.Add(intro);
+            Action<string, MouseButtons, int> mouse = (name, button, x) =>
+                typeof(Control).GetMethod("OnMouse" + name, BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(intro, new object[] { new MouseEventArgs(button, 1, x, 30, 0) });
+            int far = 30 + SystemInformation.DragSize.Width;
+            mouse("Down", MouseButtons.Right, 30);
+            mouse("Move", MouseButtons.Right, far);
+            mouse("Up", MouseButtons.Right, far);
+            mouse("Down", MouseButtons.Left, 30);
+            mouse("Move", MouseButtons.Left, 30);
+            mouse("Up", MouseButtons.Left, 30);
+            mouse("Move", MouseButtons.Left, far);
+            Check(splash.Left == left);
+            mouse("Down", MouseButtons.Left, 30);
+            mouse("Move", MouseButtons.Left, far);
+            mouse("Move", MouseButtons.Left, far + 10);
+            mouse("Up", MouseButtons.Left, far + 10);
+            Check(splash.Left == left + 32);
+        }
+        Console.WriteLine("PASS simulated launcher click and drag");
+    }
+
+    static async Task<PotionWindow> ReopenFromIntro(WindowSession session, string url)
+    {
+        string name = @"Local\Potion-Test-" + Guid.NewGuid().ToString("N");
+        using (var splash = new PotionFrame())
+        using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, name))
+        using (var reveal = new EventWaitHandle(false, EventResetMode.ManualReset, name + "-Reveal"))
+        using (var shown = new EventWaitHandle(false, EventResetMode.ManualReset, name + "-Shown"))
+        {
+            splash.Show();
+            Environment.SetEnvironmentVariable("POTION_SPLASH", splash.Handle.ToInt64().ToString());
+            try
+            {
+                var window = await session.Open(url.Replace("/#", "/?intro=1#"), false, name);
+                Check(await Task.Run(() => ready.WaitOne(20000)));
+                IntroDrag(splash);
+                step = "intro-reveal";
+                reveal.Set();
+                Check(await Task.Run(() => shown.WaitOne(5000)));
+                Check(window.Visible && window.Bounds == splash.Bounds);
+                Console.WriteLine("PASS editor inherited moved launcher bounds");
+                return window;
+            }
+            finally { Environment.SetEnvironmentVariable("POTION_SPLASH", null); }
+        }
+    }
+
     static async Task Run(WindowSession session, string url)
     {
         var window = await session.Start(url);
@@ -236,7 +292,7 @@ internal static class TestPotionWindow
         step = "window-close";
         await Close(window);
         step = "reopen";
-        window = await session.Open(url, false);
+        window = await ReopenFromIntro(session, url);
         await Ready(window);
         await Frame(window, false);
         await Wait(window, "document.querySelector('#editor').textContent.includes('本文1')");

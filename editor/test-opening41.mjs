@@ -12,6 +12,18 @@ try{
     const page=await browser.newPage({colorScheme:mode==='dark'?'dark':'light',reducedMotion:mode==='reduce'?'reduce':'no-preference'})
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))
+    if(mode==='light')await page.addInitScript(()=>{
+      // 移動要求だけを記録し、試験中のEdge自体は動かさない。
+      window.moves=0
+      const host=window.chrome.webview=new EventTarget()
+      host.postMessage=action=>{if(action==='move')window.moves++}
+    })
+    async function drag(x,y,distance,button='left'){
+      await page.mouse.move(x,y)
+      await page.mouse.down({button})
+      await page.mouse.move(x+distance,y,{steps:4})
+      await page.mouse.up({button})
+    }
     await page.addInitScript(()=>{
       const observer=new MutationObserver(()=>{
         if(document.querySelector('#opening.playing'))window.began??=performance.now()
@@ -31,6 +43,16 @@ try{
       assert.equal(await layer.count(),1)
       await page.mouse.click(300,240)
       assert.equal(await layer.count(),1)
+      if(mode==='light'){
+        await drag(100,100,2)
+        await drag(100,100,40,'right')
+        assert.equal(await page.evaluate(()=>window.moves),0)
+        await drag(100,100,40)
+        const canvas=await layer.locator('canvas').boundingBox()
+        await drag(canvas.x+canvas.width/2,canvas.y+canvas.height/2,40)
+        assert.equal(await page.evaluate(()=>window.moves),2)
+        assert.equal(await layer.count(),1)
+      }
       if(mode==='dark')await page.keyboard.press('Escape')
       else{
         await page.setViewportSize({width:980,height:720})
@@ -83,6 +105,10 @@ try{
         await page.locator('#settings-panel-6').getByRole('button',{name:'再生',exact:true}).click()
         await page.waitForSelector('#opening.playing canvas',{timeout:5000})
         assert.deepEqual(await page.evaluate(()=>window.previewOrder.splice(0)),['closed','opening'])
+        if(mode==='light'){
+          await drag(100,100,40)
+          assert.equal(await page.evaluate(()=>window.moves),attempt+1)
+        }
         if(attempt)await page.keyboard.press('Escape')
         await layer.waitFor({state:'detached',timeout:6500})
         if(!attempt){

@@ -41,6 +41,29 @@ internal static class Fixture
                 e.Response = env.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes(body)),
                     code, "Mock", "Content-Type: " + type + "; charset=utf-8");
             void Json(object d) => Respond(JsonSerializer.Serialize(new {d}));
+            if (mode?.StartsWith("read") == true)
+            {
+                if (e.Request.Method != "GET") throw new System.Exception("Reader attempted write");
+                var data = mode switch {
+                    "readBinary" => new byte[]{0,1,0},
+                    "readUtf16" => new byte[]{0xff,0xfe,0x42,0x30},
+                    "read932" => new byte[]{0x82,0xa0},
+                    _ => Encoding.UTF8.GetBytes("確認用の本文\n" + new string('x',35000) + "\n最終行")
+                };
+                if (path == "/sites/demo/") Respond("<title>Site</title>",200,"text/html");
+                else if (path.Contains("GetFileByUrl")) {
+                    if (mode == "readDenied") Respond("",403);
+                    else Json(new {ServerRelativePath=new {DecodedUrl=folder+"/"+name}});
+                }
+                else if (path.Contains("GetFileByServerRelativePath(decodedUrl='"+folder+"/"+name+"')"))
+                {
+                    if (path.EndsWith("/$value"))
+                        e.Response = env.CreateWebResourceResponse(new System.IO.MemoryStream(data),200,"OK","Content-Type: application/octet-stream");
+                    else Json(new {Name=name,ServerRelativePath=new {DecodedUrl=folder+"/"+name},Length=data.Length});
+                }
+                else Respond("",404);
+                return;
+            }
             if (uri.Host == "login.example.invalid")
             {
                 Respond("<title>Sign in</title>",200,"text/html");
@@ -65,15 +88,29 @@ internal static class Fixture
                 if (mode == "denied") Respond("",403);
                 else Json(new {Id=1});
             }
+            else if (path.EndsWith("/ShareLink")) {
+                if (!uploaded || e.Request.Method != "POST" || e.Request.Headers.GetHeader("X-RequestDigest") != "test")
+                    throw new System.Exception("Unexpected sharing request");
+                using var payload = new System.IO.MemoryStream();
+                e.Request.Content.CopyTo(payload);
+                using var doc = JsonDocument.Parse(payload.ToArray());
+                var settings = doc.RootElement.GetProperty("request").GetProperty("settings");
+                if (settings.GetProperty("linkKind").GetInt32() != 1) throw new System.Exception("Unexpected sharing scope");
+                if (mode == "fallback" && path.Contains("ListItemAllFields")) { Respond("",404); return; }
+                if (mode == "shareDenied") { Respond("",403); return; }
+                Json(new {ShareLink=new {sharingLinkInfo=new {
+                    LinkKind=mode=="scope" ? 2 : 1,
+                    Url=mode=="foreign" ? "https://other.invalid/" : "https://example.sharepoint.com/:t:/s/demo/test?e=abc"
+                }}});
+            }
+            else if (path.EndsWith("/ListItemAllFields")) Json(new {Id=5,ParentList=new {Id="11111111-1111-1111-1111-111111111111"}});
             else if (path.Contains("GetFileByServerRelativePath")) {
                 if (!uploaded) throw new System.Exception("Unexpected preflight");
-                if (mode == "fallback" && uri.Query.Contains("LinkingUri")) { Respond("",400); return; }
                 Json(new {
                     Exists=true, ServerRelativePath=new {DecodedUrl=folder+"/"+name},
                     Length=mode=="wrongSize" ? "2":length.ToString(),
                     UniqueId="test-id", TimeCreated="2026-12-01T00:00:00Z", TimeLastModified="2026-12-30T00:00:00Z",
                     ETag=mode=="stale" ? "old" : "new", UIVersionLabel=mode=="duplicate" ? "2.0" : "1.0",
-                    LinkingUri=mode=="fallback" ? null : mode=="foreign" ? "https://other.invalid/" : "https://example.sharepoint.com/sites/demo/Doc.aspx?d=test"
                 });
             }
             else if (path.EndsWith("/contextinfo")) Json(new {GetContextWebInformation=new {FormDigestValue="test"}});

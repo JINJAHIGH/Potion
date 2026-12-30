@@ -35,24 +35,45 @@ async function upload({site, folder, name, size}, read) {
         });
         phase = "保存結果の確認";
         const fields = file + "?$select=ServerRelativePath,Length,Name,UniqueId,TimeCreated,TimeLastModified,ETag,UIVersionLabel";
-        let saved;
-        try {
-            saved = await request(fields + ",LinkingUri,LinkingUrl");
-        } catch (error) {
-            // リンク用プロパティが未対応の場合も、書き込みは繰り返さない。
-            if (error.message !== "HTTP 400") throw error;
-            saved = await request(fields);
-        }
+        const saved = await request(fields);
         const path = saved.ServerRelativePath?.DecodedUrl;
         if (path !== full || saved.Length == null || Number(saved.Length) !== size ||
             (written.UniqueId && written.UniqueId !== saved.UniqueId) ||
             (written.ETag && written.ETag !== saved.ETag)) throw new Error();
+        // 保存確認とは別に、既存のアクセス権を使うリンク (Direct) だけを要求する。
+        let Link = null, LinkError = null;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const options = {
+                method: "POST", signal: controller.signal,
+                headers: {"Content-Type":"application/json;odata=nometadata", "X-RequestDigest":digest},
+                body: JSON.stringify({request:{createLink:true, settings:{linkKind:1}}})
+            };
+            let result;
+            try {
+                result = await request(file + "/ListItemAllFields/ShareLink", options);
+            } catch (err) {
+                if (!/^HTTP (400|404|405)$/.test(err.message)) throw err;
+                const item = await request(file + "/ListItemAllFields?$select=Id,ParentList/Id&$expand=ParentList", {signal: controller.signal});
+                const list = item.ParentList?.Id;
+                if (!/^[a-f0-9-]{36}$/i.test(list) || !Number.isSafeInteger(item.Id)) throw err;
+                result = await request("web/lists(guid'" + list + "')/items(" + item.Id + ")/ShareLink", options);
+            }
+            const shared = result.ShareLink ?? result;
+            const info = shared.sharingLinkInfo ?? shared.SharingLinkInfo;
+            const kind = info?.LinkKind ?? info?.linkKind;
+            if (kind != null && ![1,"1","Direct"].includes(kind)) LinkError = "共有範囲が異なります";
+            else if (typeof info?.Url === "string" && info.Url) Link = info.Url;
+            else LinkError = "ShareLink 応答に URL がありません";
+        } catch (error) {
+            LinkError = /^HTTP [0-9]{3}$/.test(error.message) ? error.message :
+                controller.signal.aborted ? "タイムアウト" : "ShareLink 通信または応答エラー";
+        } finally { clearTimeout(timeout); }
         return JSON.stringify({
             Path: path, Length: Number(saved.Length), UniqueId: saved.UniqueId,
             Created: saved.TimeCreated, Modified: saved.TimeLastModified,
-            Version: saved.UIVersionLabel, ETag: saved.ETag,
-            Link: saved.LinkingUri?.DecodedUrl || saved.LinkingUri?.Url ||
-                (typeof saved.LinkingUri === "string" && saved.LinkingUri) || saved.LinkingUrl || null
+            Version: saved.UIVersionLabel, ETag: saved.ETag, Link, LinkError
         });
     } catch (error) {
         const http = /^HTTP [0-9]{3}$/.test(error.message) ? " " + error.message : "";

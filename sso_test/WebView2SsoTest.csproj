@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <AssemblyName Condition="'$(Reader)' == 'true'">SharePointTextReader</AssemblyName>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <RuntimeIdentifier>win-x86</RuntimeIdentifier>
@@ -12,7 +13,10 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="upload.js" LogicalName="upload.js" />
+    <Compile Remove="TextReaderWindow.cs" Condition="'$(Reader)' != 'true'" />
+    <Compile Remove="Program.cs;Upload.cs" Condition="'$(Reader)' == 'true'" />
+    <EmbeddedResource Include="upload.js" LogicalName="upload.js" Condition="'$(Reader)' != 'true'" />
+    <EmbeddedResource Include="read.js" LogicalName="read.js" Condition="'$(Reader)' == 'true'" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" GeneratePathProperty="true" />
     <None Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt"
           Link="WebView2-%(Filename)%(Extension)" CopyToPublishDirectory="Always" />

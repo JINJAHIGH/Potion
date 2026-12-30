@@ -1,3 +1,4 @@
+using System.Linq;
 using Microsoft.Web.WebView2.Core;
 using System;
 using System.Drawing;
@@ -25,39 +26,13 @@ internal sealed class Program : Form
     static int Main()
     {
         Console.WriteLine("SharePoint Online | Windows SSO 検証");
-        Console.WriteLine("承認済みの接続先を指定してください。ID・パスワードは入力しないでください。");
-        Uri? url;
-        while (true)
-        {
-            Console.Write("1. SharePoint 共有 URL（空欄で終了）> ");
-            var line = Console.ReadLine()?.Trim();
-            if (string.IsNullOrEmpty(line)) return 0;
-            url = Target(line);
-            if (url != null) break;
-            Console.WriteLine("https://＜テナント名＞.sharepoint.com/ で始まる URL を入力してください。");
-        }
-
-        string? proxy = null;
-        while (true)
-        {
-            Console.Write("2. プロキシ URL（例 http://proxy.example:8090/、空欄で端末の既定）> ");
-            var line = Console.ReadLine()?.Trim();
-            if (line == null) return 0;
-            if (line.Length == 0) break;
-            // WebView2 に任意の追加引数や資格情報を渡さない。
-            if (Regex.IsMatch(line, @"\Ahttps?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?\z")
-                && Uri.TryCreate(line, UriKind.Absolute, out var server) && server.Port > 0)
-            {
-                proxy = server.GetLeftPart(UriPartial.Authority);
-                break;
-            }
-            Console.WriteLine("HTTP または HTTPS のプロキシを入力してください。認証情報やパスは指定できません。");
-        }
-
+        if (Connection.Prompt() is not { } input) return 0;
+        var (url, proxy) = input;
         var upload = Upload.Prompt();
         if (upload != null)
         {
             Console.WriteLine($"送信先 {url.IdnHost}  |  {upload.Name}（{upload.Bytes.Length:N0} バイト）");
+            Console.WriteLine("送信後、既にアクセス権がある人向けの共有リンクを取得します。");
             Console.Write("同名ファイルは確認なしで上書きします。送信しますか？ [y/N] > ");
             if (!string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase)) return 0;
         }
@@ -86,12 +61,6 @@ internal sealed class Program : Form
         }
         return 0;
     }
-    static Uri? Target(string input) =>
-        Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri)
-        && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
-        && uri.IdnHost.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase)
-        && uri.IdnHost.Split('.').Length == 3 ? uri : null;
-
     readonly Action initialize;
     Program(Uri url, string? proxy, Upload? upload)
     {
@@ -111,7 +80,7 @@ internal sealed class Program : Form
         address.Text = url.AbsoluteUri;
         address.ReadOnly = true;
         open.Click += (_, _) => {
-            if (Target(address.Text) is not Uri target)
+            if (Connection.Target(address.Text) is not Uri target)
             {
                 status.Text = "https://＜テナント名＞.sharepoint.com/ で始まる URL を指定してください。";
                 return;
@@ -122,13 +91,7 @@ internal sealed class Program : Form
         initialize = async () => {
             try
             {
-                string profile = Path.Combine(Environment.GetFolderPath(
-                    Environment.SpecialFolder.LocalApplicationData), "WebView2SsoTest", "Profile");
-                var options = new CoreWebView2EnvironmentOptions {
-                    AllowSingleSignOnUsingOSPrimaryAccount = true,
-                    AdditionalBrowserArguments = proxy == null ? "" : "--proxy-server=" + proxy
-                };
-                var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
+                var environment = await Connection.Create(proxy);
                 if (IsDisposed) return;
                 await browser.EnsureCoreWebView2Async(environment);
                 if (IsDisposed) return;
@@ -175,10 +138,10 @@ internal sealed class Program : Form
 
     bool background, finished, success;
     sealed record SavedFile(string Path, long Length, string? UniqueId, string? Created,
-        string? Modified, string? Version, string? ETag, string? Link);
+        string? Modified, string? Version, string? ETag, string? Link, string? LinkError);
     SavedFile? saved;
 
-    static void PrintFile(SavedFile file, Uri origin)
+    static void PrintFile(SavedFile file, Uri target)
     {
         static string Display(string? value) => string.IsNullOrWhiteSpace(value)
             ? "取得なし" : Regex.Replace(value, @"\p{Cc}", "");
@@ -191,20 +154,15 @@ internal sealed class Program : Form
         Console.WriteLine($"ファイルID  {Display(file.UniqueId)}");
         Console.WriteLine($"ETag        {Display(file.ETag)}");
 
-        string link;
-        if (!string.IsNullOrWhiteSpace(file.Link) && Uri.TryCreate(origin, file.Link, out var uri)
-            && uri.GetLeftPart(UriPartial.Authority) == origin.GetLeftPart(UriPartial.Authority)
-            && uri.Fragment.Length == 0 && uri.AbsolutePath != "/")
+        if (string.IsNullOrWhiteSpace(file.Link) || Connection.Target(file.Link) is not Uri linkUri ||
+            linkUri.IdnHost != target.IdnHost || linkUri.AbsolutePath == "/" || file.Link.Any(char.IsControl))
         {
-            link = uri.AbsoluteUri;
-            Console.WriteLine("共有リンク（既存のアクセス権）");
+            Console.WriteLine($"共有リンク取得失敗（{Display(file.LinkError ?? "URL を確認できません")}）。直接 URL には置き換えていません。");
+            Console.WriteLine("再送せず、SharePoint の対象ファイルで「リンクのコピー」を実行してください。");
+            return;
         }
-        else
-        {
-            link = origin.GetLeftPart(UriPartial.Authority)
-                + string.Join("/", Array.ConvertAll(file.Path.Split('/'), Uri.EscapeDataString));
-            Console.WriteLine("共有リンクを取得できなかったため、ファイルの直接 URL を使用します。");
-        }
+        string link = file.Link;
+        Console.WriteLine("共有リンク（既にアクセス権がある人）");
         Console.WriteLine(link);
         try
         {
@@ -273,7 +231,7 @@ internal sealed class Program : Form
                     if (elapsed > 60000) ShowForLogin();
                     return;
                 }
-                bool sameHost = Target(core.Source)?.IdnHost == target.IdnHost;
+                bool sameHost = Connection.Target(core.Source)?.IdnHost == target.IdnHost;
                 if (!sameHost || !core.DocumentTitle.StartsWith(Prefix, StringComparison.Ordinal))
                 {
                     stable = null;

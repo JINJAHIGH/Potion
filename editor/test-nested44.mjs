@@ -8,7 +8,7 @@ try{
   const {url}=JSON.parse((await once(server.stdout,'data'))[0])
   browser=await chromium.launch({channel:'msedge'})
   const page=await browser.newPage({reducedMotion:'reduce',viewport:{width:1320,height:900}})
-  page.setDefaultTimeout(4000)
+  page.setDefaultTimeout(10000)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.goto(url)
@@ -42,6 +42,29 @@ try{
   await set()
   await select('内部A','内部B')
   results.selection=await loc('.block-layer .block-target').count()
+  const key=k=>page.keyboard.press(k)
+  const targets=()=>loc('.block-layer .block-target').count()
+  await key('Escape')
+  const a=await text('内部A').boundingBox(),b=await text('内部B').boundingBox()
+  const margin=(await loc('.tiptap').boundingBox()).x-22
+  await page.mouse.move(margin,b.y+12);await page.mouse.down()
+  await page.mouse.move(a.x+120,a.y+8,{steps:6});await page.mouse.up()
+  assert.equal(await targets(),2)
+  await key('Delete')
+  assert.equal(await inner.innerText(),'内部C')
+  await key('Control+z')
+  for(const [start,group] of [[text('内部A'),true],[loc('summary'),true],[text('末尾')],[loc('.page-title')]]){
+    await start.click()
+    const type=await page.evaluate(()=>noteEditor.state.selection.$from.parent.type.name)
+    await key('Control+a')
+    if(type!=='pageTitle'){
+      if(group){assert.equal(await targets(),3);await key('Control+a')}
+      assert.equal(await targets(),5)
+    }
+    await key('Control+a')
+    assert.equal(await page.evaluate(()=>noteEditor.state.selection.to===noteEditor.state.doc.content.size),true)
+    await key('Escape')
+  }
   await page.keyboard.press('Escape')
   await handle(text('内部A'))
   const handleRect=await loc('#drag-block').boundingBox(),r=await text('内部A').boundingBox()

@@ -118,19 +118,22 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     const index=rowAt(rows,pos)
     return index>=start&&index<end&&pos<rows[index].pos+rows[index].node.nodeSize
   }
-  function measure(){
-    const editor=getEditor(),rows=rowsAt(editor.state.doc,drag.base)
+  function measure(base){
+    if(drag.cache.has(base))return drag.cache.get(base)
+    const editor=getEditor(),rows=rowsAt(editor.state.doc,base)
     const top=scroll.getBoundingClientRect().top-scroll.scrollTop
     const bounds=rows.map(row=>{
       const r=editor.view.nodeDOM(row.pos).getBoundingClientRect()
       return {top:r.top-top,bottom:r.bottom-top}
     })
-    return {editor,rows,bounds}
+    const area={editor,rows,bounds,base}
+    drag.cache.set(base,area)
+    return area
   }
   function sweep(){
     frame=0
     if(!drag?.started)return
-    const {editor,rows,bounds,x,y,origin,left}=drag
+    const {editor,x,y,origin,left}=drag
     const r=scroll.getBoundingClientRect()
     const speed=y<r.top+30?-Math.ceil((r.top+30-y)/2):y>r.bottom-30?Math.ceil((y-r.bottom+30)/2):0
     const old=scroll.scrollTop
@@ -141,10 +144,25 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     const top=Math.max(r.top,a+r.top-scroll.scrollTop)
     Object.assign(box.style,{top:top+'px',left:Math.min(left,x)+'px',width:Math.abs(x-left)+'px',
       height:Math.max(0,Math.min(r.bottom,b+r.top-scroll.scrollTop)-top)+'px'})
-    const start=bounds.findIndex((item,i)=>i>=editableStart(rows)&&item.bottom>=a)
-    const end=bounds.findLastIndex(item=>item.top<=b)+1
-    if(start<0||end<=start){clear();return}
-    if(start!==selected?.start||end!==selected?.end)select(editor,rows,start,end,drag.base)
+    // 余白からでも、見出しを含まない範囲は一番内側の本文で判定する。
+    let area=measure(drag.base)
+    while(true){
+      const {rows,bounds,base}=area
+      const start=bounds.findIndex((item,i)=>i>=editableStart(rows)&&item.bottom>=a)
+      const end=bounds.findLastIndex(item=>item.top<=b)+1
+      if(start<0||end<=start){clear();return}
+      const row=rows[start]
+      if(end===start+1&&row.node.type.name==='details'&&row.node.attrs.open){
+        const children=measure(row.pos+2+row.node.firstChild.nodeSize)
+        const summary=editor.view.nodeDOM(row.pos+1).getBoundingClientRect()
+        if(a>=summary.bottom-r.top+scroll.scrollTop&&children.bounds.some(item=>item.bottom>=a&&item.top<=b)){
+          area=children
+          continue
+        }
+      }
+      if(base!==selected?.base||start!==selected?.start||end!==selected?.end)select(editor,rows,start,end,base)
+      break
+    }
   }
   function stop(){
     if(!drag)return
@@ -184,24 +202,28 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     }
     if(x>=r.left&&x<=r.right&&event.target!==editor.view.dom){
       const line=event.target.closest('p,h1,h2,h3,h4,h5,h6')
-      if(!line||line.classList.contains('page-title')||!line.textContent&&!area)return
-      const range=document.createRange()
-      range.selectNodeContents(line)
-      const textRects=[...range.getClientRects()].filter(rect=>rect.top<=y&&rect.bottom>=y)
-      if(line.textContent&&(!textRects.length||textRects.some(rect=>x<rect.right+10)))return
-      caret=editor.view.posAtCoords({left:x,top:y})?.pos
+      if(!line&&(!event.target.closest('[data-type=details]')||event.target.closest('summary')))return
+      if(line){
+        if(line.classList.contains('page-title')||!line.textContent&&!area)return
+        const range=document.createRange()
+        range.selectNodeContents(line)
+        const textRects=[...range.getClientRects()].filter(rect=>rect.top<=y&&rect.bottom>=y)
+        if(line.textContent&&(!textRects.length||textRects.some(rect=>x<rect.right+10)))return
+        caret=editor.view.posAtCoords({left:x,top:y})?.pos
+      }
     }
     closeMenu()
     event.preventDefault()
+    while(area?.matches('[data-type=detailsContent]'))area=area.parentElement.closest(selector)
     const base=area?scopeAt(editor.state.doc,editor.view.posAtDOM(area,0)):0
-    drag={base,left:x,origin:y-pane.top+scroll.scrollTop,initial:y,id:event.pointerId,caret}
+    drag={base,cache:new Map(),left:x,origin:y-pane.top+scroll.scrollTop,initial:y,id:event.pointerId,caret}
     scroll.setPointerCapture(event.pointerId)
   },true)
   scroll.addEventListener('pointermove',event=>{
     if(!drag||event.pointerId!==drag.id)return
     if(!drag.started){
       if(Math.hypot(event.clientX-drag.left,event.clientY-drag.initial)<5)return
-      Object.assign(drag,measure(),{started:true})
+      Object.assign(drag,measure(drag.base),{started:true})
       const {editor}=drag
       if(!editor.state.selection.empty)editor.commands.setTextSelection(editor.state.selection.from)
       editor.view.focus()
@@ -246,7 +268,7 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     if(action==='duplicate')at=end
     if(action==='up')at--
     if(action==='down')at++
-    if(at<editableStart(rows)||at>next.length)return
+    if((at<editableStart(rows)&&action!=='delete')||at>next.length)return
     if(action!=='delete')next.splice(at,0,...items)
     clear()
     rewrite(editor,next,at,base)
@@ -395,11 +417,60 @@ export function blockSelection({getEditor,getAssets,closeMenu,notify,showHandle}
     event.preventDefault();event.stopPropagation()
     paste(clipboard)
   },true)
+  // 同じ選択のまま押した場合だけ、次の範囲へ進む。
+  let step
+  document.addEventListener('pointerdown',()=>{step=null},true)
+  function expand(editor){
+    const {selection,doc}=editor.state
+    const previous=step?.editor===editor&&step.selection===selection&&step.doc===doc?step.scope:null
+    const {$from}=selection
+    clear()
+    let scope='body'
+    if(previous&&previous!=='group'){
+      editor.commands.selectAll()
+      scope='page'
+    }else if(!previous&&$from.parent.type.name==='pageTitle'){
+      editor.commands.setTextSelection({from:1,to:doc.firstChild.nodeSize-1})
+      scope='title'
+    }else{
+      let base=0
+      if(!previous){
+        for(let d=$from.depth;d>0;d--){
+          const node=$from.node(d)
+          if(['detailsContent','blockquote','callout','column'].includes(node.type.name)){
+            base=$from.start(d);break
+          }
+          if(node.type.name==='details'){
+            base=$from.start(d)+node.firstChild.nodeSize+1;break
+          }
+        }
+      }
+      if(base)scope='group'
+      const rows=rowsAt(doc,base),start=base?0:1
+      // 書式変更や入力にも選択を渡し、非テキストの端はブロック選択で補う。
+      const from=rows[start].pos,to=rows.at(-1).pos+rows.at(-1).node.nodeSize
+      const range=TextSelection.between(doc.resolve(from),doc.resolve(to))
+      if(range.from>=from&&range.to<=to)editor.view.dispatch(editor.state.tr.setSelection(range))
+      else if(!selection.empty)editor.commands.setTextSelection(selection.from)
+      select(editor,rows,start,rows.length,base)
+    }
+    step={editor,selection:editor.state.selection,doc,scope}
+  }
   function key(event){
+    if(!['Control','Meta','a','A'].includes(event.key))step=null
+    if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='a'&&inEditor(event)){
+      event.preventDefault();event.stopPropagation()
+      if(!event.repeat)expand(getEditor())
+      return true
+    }
     if(!active()||!inEditor(event)||event.isComposing)return false
     const k=event.key.toLowerCase()
     let action
-    if(k==='escape')reset()
+    if(k==='escape'){
+      const editor=getEditor()
+      reset()
+      if(!editor.state.selection.empty)editor.commands.setTextSelection(editor.state.selection.from)
+    }
     else if(k==='delete'||k==='backspace')action='delete'
     else if((event.ctrlKey||event.metaKey)&&k==='d')action='duplicate'
     else if(event.altKey&&k==='arrowup')action='up'

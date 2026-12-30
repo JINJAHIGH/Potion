@@ -68,7 +68,7 @@ function updateStatus() {
   requestAnimationFrame(()=>{refreshOutline(editor);refreshPaths(editor)})
   const title=editor.state.doc.firstChild.textContent||window.Note?.displayTitle?.()||'無題'
   $('crumb').textContent = [...(window.Note?.folderPath?.()||[]),title].join('/')
-  setPageTitle(window.Note?.temporaryPage?.(activeTab)?'一時ページ — Potion':title+' — Potion')
+  setPageTitle(window.Note?.recoveryPage?.(activeTab)?title+'（保護データ） — Potion':window.Note?.temporaryPage?.(activeTab)?'一時ページ — Potion':title+' — Potion')
 }
 function setDocAttr(name, value) { const tr = editor.state.tr.setDocAttribute(name, value); editor.view.dispatch(closeHistory(tr)); applyPageStyle() }
 function applyPageStyle() {
@@ -83,7 +83,9 @@ function applyPageStyle() {
   emoji.disabled=temporary
   emoji.hidden=!temporary&&!attrs.icon
   $('add-icon').hidden=temporary||!!attrs.icon
-  if(temporary){
+  if(window.Note?.recoveryPage?.(activeTab)){
+    emoji.hidden=!attrs.icon;emoji.textContent=attrs.icon||'';emoji.title='保護データ'
+  }else if(temporary){
     if(!emoji.querySelector('.private-icon'))emoji.replaceChildren(faIcon('private'))
     emoji.title='一時ページは閉じると破棄されます'
   }else{
@@ -211,7 +213,6 @@ const NoteImage = Image.extend({
 
 const NoteCode = CodeBlockLowlight.extend({
   addAttributes() { return { ...this.parent?.(), lines: { default: false }, wrap: { default: false } } },
-  addKeyboardShortcuts(){return {...this.parent?.(),'Mod-a':()=>{const {$from}=this.editor.state.selection;if($from.parent.type.name!=='codeBlock')return false;return this.editor.commands.setTextSelection({from:$from.start(),to:$from.end()})}}},
   addNodeView() { return ({ node, getPos, editor: ed }) => {
     let current = node, previewMode=true,rendered='',renderTicket=0,alive=true
     const dom = el('div', 'code-block'), bar = el('div', 'code-bar'), select = el('select'), actions = el('div', 'code-actions'), content = el('div', 'code-content'), numbers = el('div', 'line-numbers'), pre = el('pre'), code = el('code')
@@ -338,6 +339,7 @@ function chooseBlock(kind) {
   const range = slashRange && { ...slashRange }; closeMenu()
   let chain = editor.chain().focus()
   if (range) chain = chain.deleteRange(range)
+  if(editor.state.selection.$from.parent.type.name==='heading'&&['bullet','number','task','quote','callout','toggle'].includes(kind))chain=chain.setParagraph()
   chain.run()
   if(choices.some(c=>c[0]===kind)){insertBlock(editor,kind);return}
   if(kind.startsWith('columns')){if(!insertColumns(editor,Number(kind.slice(-1))))toast('本文の段落や見出しで選んでください');return}
@@ -664,6 +666,17 @@ document.addEventListener('keydown', event => {
   if(event.target.closest?.('dialog[open]'))return
   if(blockPanel){blockPanel.keydown(event);return}
   if(blocks.key(event))return
+  if(event.key==='Tab'&&!$('handles').hidden&&editor.view.dom.contains(event.target)){
+    const source=editor
+    requestAnimationFrame(()=>{
+      if(source!==editor||menuMode)return
+      const {$from}=editor.state.selection
+      const target=$from.depth&&editor.view.nodeDOM($from.before())
+      hovered=null
+      $('handles').hidden=true
+      if(target)showHandle(target)
+    })
+  }
   if (!$('menu').hidden) {
     if (event.key === 'Tab') { closeMenu(); return }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); const { $from } = editor.state.selection; dismissedSlash = `${$from.start()}:${$from.parent.textBetween(0, $from.parentOffset, '\n')}`; closeMenu(); editor.commands.focus(); return }
@@ -746,7 +759,7 @@ window.Note = {
     doc.check()
     const next=state.constructor.create({doc,plugins:state.plugins})
     tab.editor.view.updateState(next)
-    tab.assets=page.assets
+    tab.assets={...page.assets,...page.previews}
     tab.savedJSON=JSON.stringify(doc.toJSON())
     tab.revision=0
   },

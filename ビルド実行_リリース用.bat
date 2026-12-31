@@ -1,9 +1,8 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -File ".\scripts\build.ps1" -Mode Release %*
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -File ".\scripts\build.ps1" -Mode Release -PauseOnExit %*
 set "RESULT=%errorlevel%"
 popd
-pause
 exit /b %RESULT%

@@ -1,4 +1,5 @@
 """Node.jsを使わない資材作成の検証。"""
+import io
 import os
 import json
 import shutil
@@ -7,6 +8,12 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from scripts import build
+from scripts.build_console import Console, width
+from scripts.build_log import Build, BuildError, FREEZE_STEPS, safe_text
+
 ROOT=Path(__file__).absolute().parents[1]
 class BuildToolsTests(unittest.TestCase):
  def test_assets_build_without_node_path(self):
@@ -33,152 +40,172 @@ class BuildEncodingAndBatchTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='potion build ')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.env = dict(os.environ)
-        self.env.update(PATH='', PROGRAMFILES=str(self.root / 'programs'),
-                        LOCALAPPDATA=str(self.root / 'local'))
-        self.env['PROGRAMFILES(X86)'] = str(self.root / 'x86')
-        self.env['POTION_TEST_PROGRAMS'] = str(self.root / 'programs')
-        self.env['POTION_TEST_TOOLS'] = str(ROOT / 'scripts/build_tools.ps1')
+        self.local = self.root / 'local'
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.local)))
+        self.console = Mock()
+        self.job = Build(self.root, self.console)
+        self.addCleanup(self.job.log.close)
 
-    def run_ps(self, body, encoding='utf-8'):
-        shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        return subprocess.run(
-            [str(shell), '-NoProfile', '-NonInteractive', '-Command',
-             "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); "
-             "$ErrorActionPreference='Stop'; "
-             "$env:ProgramFiles=$env:POTION_TEST_PROGRAMS; "
-             ". $env:POTION_TEST_TOOLS; " + body],
-            env=self.env, capture_output=True, encoding=encoding, timeout=20)
+    def test_log_reuses_open_handle(self):
+        self.job.log.write('先頭')
+        path = self.job.log.path
+        self.job.log.write('追記')
+        self.assertEqual(len(list(path.parent.iterdir())), 1)
+        self.assertIn('追記', path.read_text(encoding='utf-8'))
+        self.assertFalse(self.local.exists())
+        self.console.notice.assert_not_called()
 
-    def test_log_append_when_another_handle_denies_reads(self):
-        self.env['POTION_TEST_LOG'] = str(self.root / 'build.log')
-        self.env['POTION_TEST_TEXT'] = '固定依存を確認しました。'
-        (self.root / 'build.log').write_text('既存の行\n', encoding='utf-8')
-        result = self.run_ps(
-            "$ログ=$env:POTION_TEST_LOG; "
-            "$handle=[IO.File]::Open($ログ,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::Write); "
-            "try { Write-BuildMessage $env:POTION_TEST_TEXT } finally { $handle.Dispose() }")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), self.env['POTION_TEST_TEXT'])
-        self.assertEqual((self.root / 'build.log').read_text(encoding='utf-8-sig').splitlines(),
-                         ['既存の行', self.env['POTION_TEST_TEXT']])
-
-    def test_log_failure_preserves_message_and_uses_local_fallback(self):
-        blocked = self.root / 'unwritable.log'
-        blocked.mkdir()
-        self.env['POTION_TEST_LOG'] = str(blocked)
-        self.env['POTION_TEST_TEXT'] = '元のビルドエラーを表示'
-        result = self.run_ps("$ログ=$env:POTION_TEST_LOG; Write-BuildMessage $env:POTION_TEST_TEXT; Write-BuildMessage 'second'")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(self.env['POTION_TEST_TEXT'], result.stdout)
-        logs = list((self.root / 'local/Potion/build-logs').glob('*.log'))
+    def test_append_failure_switches_to_local_and_keeps_previous_log(self):
+        self.job.log.write('既存の行')
+        path = self.job.log.path
+        with patch.object(self.job.log.file, 'write', side_effect=OSError):
+            self.job.log.write('元のビルドエラーを表示')
+        self.job.log.write('second')
+        logs = list((self.local / 'Potion/build-logs').glob('*.log'))
         self.assertEqual(len(logs), 1)
-        self.assertIn(self.env['POTION_TEST_TEXT'], logs[0].read_text(encoding='utf-8-sig'))
-        self.assertIn('second', logs[0].read_text(encoding='utf-8-sig'))
+        self.assertIn('既存の行', path.read_text(encoding='utf-8'))
+        self.assertIn('元のビルドエラーを表示', logs[0].read_text(encoding='utf-8'))
+        self.assertIn('second', logs[0].read_text(encoding='utf-8'))
+        self.console.notice.assert_called_once()
 
     def test_all_log_locations_fail_without_hiding_original_error(self):
-        blocked = self.root / 'unwritable.log'
-        blocked.mkdir()
-        local = self.root / 'not-a-folder'
-        local.write_text('fixture', encoding='utf-8')
-        self.env.update(POTION_TEST_LOG=str(blocked), LOCALAPPDATA=str(local))
-        result = self.run_ps("$ログ=$env:POTION_TEST_LOG; Write-BuildMessage 'original failure'; Write-BuildMessage 'still visible'; exit 7")
-        self.assertEqual(result.returncode, 7)
-        self.assertIn('original failure', result.stdout)
-        self.assertIn('still visible', result.stdout)
-        self.assertEqual(result.stderr, '')
+        (self.root / 'build').touch()
+        self.local.touch()
+        with patch.object(build, 'package', side_effect=BuildError('original failure', 7)):
+            self.assertEqual(build.execute(self.job, SimpleNamespace(prepare=False, mode='Release')), 7)
+        self.assertIn('original failure', str(self.console.notice.call_args))
+        self.assertEqual(self.console.result.call_args.args[2], {})
 
     def test_log_directory_creation_failure_uses_local_fallback(self):
-        blocked = self.root / 'not-a-folder'
-        blocked.write_text('fixture', encoding='utf-8')
-        self.env['POTION_TEST_LOG'] = str(blocked / 'logs')
-        result = self.run_ps("Initialize-BuildLog $env:POTION_TEST_LOG; Write-BuildMessage 'continued'")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        logs = list((self.root / 'local/Potion/build-logs').glob('*.log'))
-        self.assertEqual(len(logs), 1)
-        self.assertIn('continued', logs[0].read_text(encoding='utf-8-sig'))
+        (self.root / 'build').touch()
+        self.job.log.write('continued')
+        self.assertEqual(self.job.log.path.parent, self.local / 'Potion/build-logs')
+        self.assertIn('continued', self.job.log.path.read_text(encoding='utf-8'))
 
-    def test_encoding_initialization_preserves_host_code_page(self):
-        result = self.run_ps("[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(932); Initialize-BuildEncoding; [Console]::OutputEncoding.CodePage")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '932')
-
-    def test_japanese_output_and_log_from_legacy_console(self):
-        self.env['POTION_TEST_PYTHON'] = sys.executable
-        self.env['POTION_TEST_LOG'] = str(self.root / 'build.log')
-        self.env['POTION_TEST_TEXT'] = '固定依存を確認しました。'
-        source = self.root / 'output.py'
-        source.write_text('import os; print(os.environ["POTION_TEST_TEXT"])', encoding='utf-8')
-        self.env['POTION_TEST_SOURCE'] = str(source)
-        result = self.run_ps(
-            "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(932); "
-            "Initialize-BuildEncoding; $ログ=$env:POTION_TEST_LOG; "
-            "$code=Invoke-BuildProcess $env:POTION_TEST_PYTHON @($env:POTION_TEST_SOURCE); exit $code", encoding='cp932')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), self.env['POTION_TEST_TEXT'])
-        self.assertEqual((self.root / 'build.log').read_text(encoding='utf-8-sig').strip(),
-                         self.env['POTION_TEST_TEXT'])
+    def test_encoding_and_flags_from_legacy_console(self):
+        scripts = self.root / 'scripts'
+        scripts.mkdir()
+        shutil.copyfile(ROOT/'scripts/build.ps1', scripts/'build.ps1')
+        (scripts/'build.py').write_text(
+            'import json, sys; print(json.dumps(sys.argv, ensure_ascii=False)); sys.exit(7)', encoding='utf-8')
+        shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        body = ("[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(932); "
+                "& $env:PS_BUILD -Mode development -Python指定 $env:TEST_PYTHON -StageOnly -FullTests -Yes -Clean; "
+                "$code=$LASTEXITCODE; [Console]::OutputEncoding.CodePage; exit $code")
+        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command', body],
+                                env={**os.environ, 'PS_BUILD': str(scripts/'build.ps1'), 'TEST_PYTHON': sys.executable},
+                                capture_output=True, encoding='utf-8', timeout=20)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        argv, codepage = result.stdout.splitlines()
+        self.assertEqual(json.loads(argv)[1:], ['--prepare', '--mode', 'Development', '--yes',
+                                                '--stage-only', '--full-tests', '--clean'])
+        self.assertEqual(codepage, '932')
 
     def test_process_drains_both_streams_preserves_arguments_and_exit(self):
-        arguments=['','日本語 path','C:\\space path\\','a"b',r'\\"quoted"','$(nothing) & ! %']
-        self.env.update(POTION_TEST_PYTHON=sys.executable,POTION_TEST_LOG=str(self.root/'process.log'),POTION_TEST_ARGS=json.dumps(arguments,ensure_ascii=False))
-        script=self.root/'streams.py'
-        script.write_text("import sys,json\nfor i in range(1000):\n print('標準出力'+str(i));print('標準エラー'+str(i),file=sys.stderr)\nprint(json.dumps(sys.argv[1:],ensure_ascii=False))\nsys.exit(7)\n",encoding='utf-8')
-        self.env['POTION_TEST_SOURCE']=str(script)
-        result=self.run_ps("Initialize-BuildEncoding; $ログ=$env:POTION_TEST_LOG; $items=ConvertFrom-Json $env:POTION_TEST_ARGS; $values=@($env:POTION_TEST_SOURCE)+$items; $code=Invoke-BuildProcess $env:POTION_TEST_PYTHON $values; exit $code")
-        self.assertEqual(result.returncode,7,result.stderr)
-        lines=(self.root/'process.log').read_text(encoding='utf-8').splitlines()
-        self.assertEqual(sum(line.startswith('標準出力') for line in lines),1000)
-        self.assertEqual(sum(line.startswith('標準エラー') for line in lines),1000)
-        self.assertEqual(json.loads(next(line for line in lines if line.startswith('['))),arguments)
+        arguments = ['', '日本語 path', 'C:\\space path\\', 'a"b', r'\\"quoted"', '$(nothing) & ! %']
+        script = self.root / 'streams.py'
+        script.write_text("import sys,json\nfor i in range(1000):\n print('標準出力'+str(i));"
+                          "print('標準エラー'+str(i),file=sys.stderr)\n"
+                          "print(json.dumps(sys.argv[1:],ensure_ascii=False))\nsys.exit(7)\n", encoding='utf-8')
+        with self.assertRaises(BuildError) as caught:
+            self.job.run([sys.executable, script, *arguments])
+        self.assertEqual(caught.exception.code, 7)
+        lines = self.job.log.path.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(sum('標準出力' in line for line in lines), 1000)
+        self.assertEqual(sum('標準エラー' in line for line in lines), 1000)
+        self.assertEqual(json.loads(next(line[20:] for line in lines if line[20:].startswith('['))), arguments)
 
     def test_process_rejects_invalid_utf8(self):
-        script=self.root/'invalid.py';script.write_text("import sys;sys.stdout.buffer.write(b'\\x93\\n')",encoding='utf-8')
-        self.env.update(POTION_TEST_PYTHON=sys.executable,POTION_TEST_LOG=str(self.root/'process.log'),POTION_TEST_SOURCE=str(script))
-        result=self.run_ps("$ログ=$env:POTION_TEST_LOG; Invoke-BuildProcess $env:POTION_TEST_PYTHON @($env:POTION_TEST_SOURCE)")
-        self.assertNotEqual(result.returncode,0)
+        with self.assertRaises(UnicodeDecodeError):
+            self.job.run([sys.executable, '-c', r"import sys;sys.stdout.buffer.write(b'\x93\n')"])
+
+    def test_two_line_error_includes_filename_and_guidance(self):
+        with self.assertRaisesRegex(BuildError, 'assets/potion.ico.*戻してください'):
+            self.job.run([sys.executable, '-c', r"raise SystemExit('資材不足 assets/potion.ico\n戻してください')"])
+
+    def test_version_check_uses_only_complete_stdout(self):
+        result = self.job.run([sys.executable, '-c',
+                               "import sys; print('debug'); print('other'); print('Potion 1.0.0', file=sys.stderr)"],
+                              capture=True)
+        self.assertEqual(result.stdout, 'debug\nother\n')
+        self.assertIn('Potion 1.0.0', self.job.log.path.read_text(encoding='utf-8'))
+
+    def test_interrupted_child_cancels_even_when_check_is_optional(self):
+        with self.assertRaises(BuildError) as caught:
+            self.job.run([sys.executable, '-c', 'raise SystemExit(130)'], check=False)
+        self.assertEqual(caught.exception.code, 130)
 
     def test_build_runs_only_optional_unit_tests_and_stops_on_failure(self):
-        project=self.root/'build fixture';scripts=project/'scripts';scripts.mkdir(parents=True)
-        shutil.copyfile(ROOT/'scripts/build.ps1',scripts/'build.ps1')
-        helper=(ROOT/'scripts/build_tools.ps1').read_text(encoding='utf-8-sig')
-        helper+='''
-function Invoke-BuildProcess([string]$Executable,[string[]]$Arguments) {
- [IO.File]::AppendAllText($env:POTION_TEST_CALLS,(ConvertTo-Json -InputObject @($Arguments) -Compress)+[Environment]::NewLine)
- if($Arguments -contains '--report') { [IO.File]::WriteAllText($Arguments[[Array]::IndexOf($Arguments,'--report')+1],'{"install":[]}') }
- if($env:POTION_TEST_FAIL_UNIT -eq '1' -and $Arguments[0] -eq 'scripts/test_unit.py'){return 5}
- return 0
-}
-'''
-        (scripts/'build_tools.ps1').write_text(helper,encoding='utf-8-sig')
-        shell=str(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe')
-        for full,fail in [(False,False),(True,False),(True,True)]:
-            with self.subTest(full=full,fail=fail):
-                calls=self.root/f'calls-{full}-{fail}.jsonl'
-                env={**os.environ,'POTION_TEST_CALLS':str(calls),'POTION_TEST_FAIL_UNIT':str(int(fail))}
-                command=[shell,'-NoProfile','-File',str(scripts/'build.ps1'),'-Mode','Development','-Yes','-Python',sys.executable]
-                if full:command.append('-FullTests')
-                result=subprocess.run(command,env=env,capture_output=True,timeout=20)
-                self.assertEqual(result.returncode,1 if fail else 0,result.stderr)
-                invoked=[json.loads(line) for line in calls.read_text(encoding='utf-8').splitlines()]
-                for args in invoked:
-                    self.assertNotIn('--report',args)
-                    self.assertNotIn('--browser-tests',args)
-                    self.assertNotIn('requirements-test.txt',args)
-                steps=[args for args in invoked if args[0] in (
-                    'scripts/test_unit.py','scripts/test_browser.py','scripts/smoke_conversion.py','scripts/build.py')]
-                expected=[['scripts/test_unit.py']] if full else []
-                if not fail:
-                    expected.append(['scripts/build.py','--mode','Development'])
-                self.assertEqual(steps,expected)
+        def simulate(command, **options):
+            if fail and command[1] == 'scripts/test_unit.py':
+                raise BuildError('unit', 5)
+            return subprocess.CompletedProcess(command, 0, 'ok')
+
+        for full, fail in [(False, False), (True, False), (True, True)]:
+            with self.subTest(full=full, fail=fail), patch.object(build, 'package') as package, \
+                    patch.object(self.job, 'run', side_effect=simulate) as run:
+                args = SimpleNamespace(mode='Development', prepare=True, in_use=False, full_tests=full)
+                self.assertEqual(build.execute(self.job, args), 5 if fail else 0)
+                invoked = [call.args[0][1:] for call in run.call_args_list]
+                expected = [['scripts/check_dependencies.py', '--environment-only'],
+                            ['scripts/check_build_sources.py'], ['scripts/check_dependencies.py'],
+                            ['scripts/check_dependencies.py'], ['-m', 'pip', 'check'], ['scripts/build_assets.py']]
+                if full:
+                    expected.append(['scripts/test_unit.py'])
+                self.assertEqual(invoked, expected)
+                self.assertEqual(package.called, not fail)
+
+    def test_declined_install_removes_plan_and_stops_before_build(self):
+        def simulate(command, **options):
+            if '--report' in command:
+                plan = Path(command[command.index('--report') + 1])
+                plan.write_text('{"install":[{"metadata":{"name":"sample","version":"1"}}]}', encoding='utf-8')
+            return subprocess.CompletedProcess(command, int(not options.get('check', True)), 'ok')
+
+        args = SimpleNamespace(mode='Release', prepare=True, yes=False, in_use=False)
+        with patch.object(self.job, 'run', side_effect=simulate) as run, patch.object(build, 'package') as package, \
+                patch('sys.stdin', io.StringIO()):
+            self.assertEqual(build.execute(self.job, args), 130)
+            self.assertEqual(self.console.result.call_args.args[0], '中止')
+            self.assertFalse(Path(run.call_args.args[0][-3]).exists())
+            package.assert_not_called()
+
+    def test_log_and_console_strip_control_sequences_and_secrets(self):
+        self.job.run([sys.executable, '-c',
+                      r"print('\033[31mWARNING: https://user:pwd@site.invalid/file?sig=priv\033[0m')"])
+        self.job.output(safe_text('ERROR: Authorization: Bearer fake-test-credential'), False)
+        log = self.job.log.path.read_text(encoding='utf-8')
+        for value in (log, str(self.console.notice.call_args_list)):
+            self.assertNotIn('fake-test-credential', value)
+            self.assertNotIn('user:pwd', value)
+            self.assertNotIn('sig=priv', value)
+            self.assertNotIn('\033', value)
+        self.assertEqual([call.args[0] for call in self.console.notice.call_args_list], ['警告', 'エラー'])
+
+    def test_freeze_ignores_duplicate_and_skipped_stages_and_never_reaches_100_on_error(self):
+        for _, _, label in FREEZE_STEPS:
+            self.assertLessEqual(width(label), 28)
+        with patch('sys.stdout', io.StringIO()) as output:
+            self.job.console = Console()
+            self.job.step(24, 'PyInstaller の準備')
+            for msg in ('Analyzing modules for base_library.zip', 'Analyzing C:\\app\\potion.py',
+                        'hook-pandas.py', 'hook-pandas.py', 'hook-PIL.py', 'Building PKG', 'Building EXE'):
+                self.job.output('123 INFO: ' + msg, True)
+            self.job.step(98, '成果物の配置')
+            self.job.result('失敗', '1.2秒', '試験エラー')
+        lines = output.getvalue().splitlines()
+        self.assertEqual([int(line.split('·')[1].partition('%')[0]) for line in lines if '%' in line],
+                         [24, 28, 34, 63, 84, 88, 98])
+        self.assertIn('ビルド失敗', output.getvalue())
+        self.assertIn('試験エラー', output.getvalue())
 
     def test_batch_keeps_selected_directory_and_exit_code(self):
         project = self.root / '日本語 project'
         (project / 'scripts').mkdir(parents=True)
         (project / 'scripts/build.ps1').write_text(
-            "param([string]$Mode, [switch]$Yes)\n"
+            "param([string]$Mode, [switch]$Yes, [switch]$PauseOnExit)\n"
             "[Console]::OutputEncoding=[Text.UTF8Encoding]::new()\n"
-            "Write-Output $PSScriptRoot\nWrite-Output $Mode\nexit 7\n",
+            "Write-Output $PSScriptRoot\nWrite-Output $Mode\nif(-not $PauseOnExit){exit 1}\nexit 7\n",
             encoding='utf-8-sig')
         for filename, mode in [('ビルド実行_開発用.bat', 'Development'),
                                ('ビルド実行_リリース用.bat', 'Release')]:

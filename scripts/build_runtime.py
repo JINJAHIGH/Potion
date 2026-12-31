@@ -20,7 +20,7 @@ def build_environment():
     return env
 
 
-def verify_runtime_sources(toc_path):
+def verify_runtime_sources(toc_path, *, report=print):
     allowed={str(p.resolve()).casefold() for p in runtime_directories()}
     found=[]
     def visit(value):
@@ -35,5 +35,5 @@ def verify_runtime_sources(toc_path):
                 for item in value:visit(item)
     visit(ast.literal_eval(Path(toc_path).read_text(encoding='utf-8')))
     if not found:raise ValueError('実行時DLLの取込元を確認できません。')
-    for name,source in found:print('実行時DLL: '+name+' <- '+source,flush=True)
+    for name,source in found:report('実行時DLL: '+name+' <- '+source)
     return found

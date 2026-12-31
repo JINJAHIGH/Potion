@@ -16,7 +16,7 @@ LOADER = 'WebView2Loader.dll'
 WINDOW_FILES = ('PotionWindow.exe', *ASSEMBLIES, LOADER)
 
 
-def sdk_bytes(root):
+def sdk_bytes(root, report=print):
     """開発ソース同梱版を優先し、旧ビルドのキャッシュも同じ指紋で検証する。"""
     bundled = root / 'scripts/nuget' / PACKAGE
     cache = root / 'build/nuget' / PACKAGE
@@ -27,26 +27,27 @@ def sdk_bytes(root):
         data = stream.read(16 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != SHA256:
         raise ValueError(f'WebView2 SDKのSHA-256が一致しません。{path} の取得元と版を確認してください。')
-    print(f'WebView2 SDK {VERSION} を確認しました（{path.relative_to(root)}）。', flush=True)
+    report(f'WebView2 SDK {VERSION} を確認しました（{path.relative_to(root)}）。')
     return data
 
 
-def prepare_sdk(root, output):
-    with zipfile.ZipFile(io.BytesIO(sdk_bytes(root))) as package:
+def prepare_sdk(root, output, report=print):
+    with zipfile.ZipFile(io.BytesIO(sdk_bytes(root, report))) as package:
         for name in ASSEMBLIES:
             (output / name).write_bytes(package.read('lib/net462/' + name))
         (output / LOADER).write_bytes(package.read('runtimes/win-x64/native/' + LOADER))
 
 
-def build_webview(root=ROOT):
+def build_webview(root=ROOT, *, run=None, report=print):
     compiler = Path(os.environ['SystemRoot']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     output = root / 'build/defaults/window'
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         stage = Path(folder)
-        prepare_sdk(root, stage)
-        subprocess.run([
-            str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
+        prepare_sdk(root, stage, report)
+        run = run or subprocess.run
+        run([
+            str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001', '/utf8output',
             '/out:' + str(stage / 'PotionWindow.exe'), '/win32icon:' + str(root / 'assets/potion.ico'),
             '/resource:' + str(root / 'assets/potion.ico') + ',app.ico',
             '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',

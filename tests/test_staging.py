@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 ROOT = Path(__file__).absolute().parents[1]
 
@@ -41,23 +41,20 @@ class StagingTests(unittest.TestCase):
             external_zip = root/'dist/Potion-0.1.2.zip'
             external_zip.write_bytes(b'external')
             args = ['build', '--stage-only'] if stage_only else ['build', '--mode', 'Release']
-            def inspect(path):
-                self.assertEqual(path, root/'dist/build-version.txt')
-                return {'exists': path.exists(), 'file': path.is_file()}
+            config = {'配布用フォルダ': str(root / 'launcher')}
             with patch.object(build, 'ROOT', root), patch.object(build, '__version__', '0.1.2'), \
-                 patch.object(build, 'load_config', return_value={}), \
-                 patch.object(build, 'inspect_path', side_effect=inspect), \
+                 patch.object(build, 'load_config', return_value=config), \
                  patch.object(build, 'ensure_directories', side_effect=lambda paths: [p.mkdir(parents=True, exist_ok=True) for p in paths]), \
                  patch.object(build, 'check_release'), \
-                 patch.object(build, 'publish') as publish, \
+                 patch.object(build, 'publish', return_value=root/'release/Potion_v0.1.2.exe') as publish, \
                  patch.object(build, 'build_webview', return_value=root/'build/defaults/window') as window, \
                  patch.object(build, 'verify_runtime_sources'), \
                  patch.object(build, 'verify_sources') as verify_sources, \
-                 patch.object(build.subprocess, 'run', return_value=SimpleNamespace(stdout='Potion 0.1.2\n')) as run, \
+                 patch.object(build.Build, 'run', return_value=SimpleNamespace(stdout='Potion 0.1.2\n')) as run, \
                  patch.object(sys, 'argv', args):
-                build.main()
+                self.assertEqual(build.main(), 0)
                 verify_sources.assert_called_once_with(root)
-                window.assert_called_once_with(root)
+                window.assert_called_once_with(root, run=run, report=ANY)
                 command = next(call.args[0] for call in run.call_args_list if 'PyInstaller' in call.args[0])
                 bundled = {arg for arg in command if arg.endswith(':_MEIHost/window')}
                 self.assertEqual(bundled, {str(window.return_value/name) + ':_MEIHost/window'
@@ -90,7 +87,7 @@ class StagingTests(unittest.TestCase):
                 self.assertEqual((root/'build/package/build-version.txt').read_text(), '0.1.2\n')
             else:
                 outputs.remove('Potion_v0.1.2')
-                publish.assert_called_once_with(root/'dist/Potion.exe', {})
+                publish.assert_called_once_with(root/'dist/Potion.exe', config, run=run)
                 self.assertEqual((root/'dist/Potion.exe').read_bytes(), b'staged executable')
                 self.assertEqual((root/'dist/build-version.txt').read_text(), '0.1.2\n')
                 self.assertEqual({p.name for p in (root/'dist').iterdir()}, outputs | {external_zip.name})

@@ -11,15 +11,17 @@ if sys.platform != 'win32' or struct.calcsize('P') != 8 or sys.version_info < (3
 if '--environment-only' in sys.argv:
     raise SystemExit(0)
 errors = []
+count = 0
 files=['requirements.txt', 'requirements-build.txt']
 for filename in files:
     for line in (root / filename).read_text(encoding='utf-8').splitlines():
         if '==' not in line or line.startswith('#'): continue
         name, expected = line.strip().split('==')
+        count += 1
         try: actual = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError: actual = '未導入'
         if actual != expected: errors.append(f'{name}: {actual} → 必要な版 {expected}')
 if errors:
     print('\n'.join(errors)); print('READMEに従い固定依存を導入してください: '+files[-1])
     sys.exit(1)
-print('固定依存を確認しました。')
+print(f'固定依存を確認しました。版確認 {count}件')

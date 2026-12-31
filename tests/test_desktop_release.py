@@ -132,7 +132,7 @@ class ReleaseTests(unittest.TestCase):
                        '更新確認間隔秒 = 0', '秘密 = "x"', '保存先フォルダ = str(1)']:
             with self.subTest(source=source), self.assertRaises(ValueError): parse_config(source)
 
-    def test_publish_version_is_immutable_and_launcher_is_written_last(self):
+    def test_publish_replaces_same_version_and_reuses_launcher(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); exe=root/'input.exe'; exe.write_bytes(b'test EXE')
             config={**DEFAULTS,'リリース先フォルダ':str(root/'release'), '配布用フォルダ':str(root/'start')}
@@ -142,7 +142,11 @@ class ReleaseTests(unittest.TestCase):
                 self.assertFalse((root/'release/Potion_v0.1.4').exists())
                 launcher = root / 'start/Potion.exe'
                 self.assertEqual(launcher.read_bytes()[:2], b'MZ')
-                with self.assertRaises(ValueError): publish(exe,config)
+                exe.write_bytes(b'rebuilt EXE')
+                with patch('potion.release.build_launcher') as compile_exe:
+                    self.assertEqual(publish(exe, config), target)
+                    compile_exe.assert_not_called()
+                self.assertEqual(target.read_bytes(), b'rebuilt EXE')
             launcher.write_bytes(b'existing launcher')
             with patch('potion.release.__version__','0.1.9'), patch('potion.release.build_launcher') as compile_exe:
                 publish(exe, config)

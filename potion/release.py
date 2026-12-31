@@ -3,6 +3,7 @@
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -11,7 +12,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from . import __version__
 from .config import load_config
-from .filesystem import inspect_path, inspect_paths, ensure_directories
+from .filesystem import inspect_path, ensure_directories
 
 LAUNCHER = 'Potion.exe'
 ROOT = Path(__file__).absolute().parents[1]
@@ -42,14 +43,15 @@ def atomic_write(path, data):
                 pass
 
 
-def build_launcher(stage, release):
+def build_launcher(stage, release, *, run=None):
     """版名を埋め込まず、次回以降も同じ配布用EXEを使えるようにする。"""
     compiler = Path(os.environ['SystemRoot']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     settings = stage / 'paths.txt'
     settings.write_text(str(release), encoding='utf-8')
     target = stage / LAUNCHER
-    subprocess.run([
-        str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
+    run = run or subprocess.run
+    run([
+        str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001', '/utf8output',
         '/out:' + str(target), '/win32icon:' + str(ROOT / 'assets/potion.ico'),
         '/resource:' + str(ROOT / 'assets/potion.ico') + ',app.ico',
         '/resource:paths.txt,paths.txt', '/resource:' + str(ROOT / 'potion/web/potion.png') + ',potion.png',
@@ -81,22 +83,24 @@ def check_release(config):
     release, distribution = release_paths(config)
     ensure_directories([release, distribution])
     target = release / f'Potion_v{__version__}.exe'
-    if any(item['exists'] for item in inspect_paths([target, target.with_suffix('')])):
-        raise ValueError('この版のEXEまたは資材フォルダはすでに存在します。バージョンを確認してください。')
+    info = inspect_path(target)
+    if info['exists'] and (not info['file'] or info['reparse']):
+        raise ValueError(f'リリース先の{target.name}が通常のファイルではありません。')
     return release, distribution, target
 
 
-def install_new(executable, target):
-    """同じフォルダに書き終えてから公開。Windowsのrenameは既存名を置換しない。"""
-    temporary = None
-    try:
-        with NamedTemporaryFile(dir=target.parent, suffix='.tmp', delete=False) as file:
-            temporary = Path(file.name)
-            file.write(executable.read_bytes()); file.flush(); os.fsync(file.fileno())
-        os.rename(temporary, target)
-    finally:
-        if temporary:
-            temporary.unlink(missing_ok=True)
+def _stage_copy(executable, target, cleanup):
+    """転送途中のEXEをランチャーが検出しないよう、公開先と同じ場所で書き終える。"""
+    with NamedTemporaryFile(dir=target.parent, suffix='.tmp', delete=False) as file:
+        temporary = Path(file.name)
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        with executable.open('rb') as source:
+            shutil.copyfileobj(source, file)
+        if not file.tell():
+            raise ValueError(f'{executable.name}が空です。')
+        file.flush()
+        os.fsync(file.fileno())
+    return temporary
 
 
 def has_launcher(path):
@@ -106,23 +110,28 @@ def has_launcher(path):
     return info['exists']
 
 
-def publish(executable, config):
+def publish(executable, config, *, run=None):
     release, distribution, target = check_release(config)
     launcher = distribution / LAUNCHER
     with ExitStack() as cleanup, ExitStack() as rollback:
         compiled = None
         if not has_launcher(launcher):
             folder = cleanup.enter_context(TemporaryDirectory(dir=executable.parent))
-            compiled = build_launcher(Path(folder), release)
-        install_new(executable, target)
-        rollback.callback(target.unlink, missing_ok=True)
+            compiled = build_launcher(Path(folder), release, run=run)
+        staged = _stage_copy(executable, target, cleanup)
         if compiled:
+            staged_launcher = _stage_copy(compiled, launcher, cleanup)
             try:
-                install_new(compiled, launcher)
+                # Windows の rename は既存ファイルを置換しない。
+                os.rename(staged_launcher, launcher)
             except FileExistsError:
                 # 並行ビルドが先に設置した場合も、既存のランチャーを保つ。
                 if not has_launcher(launcher):
                     raise
+            else:
+                rollback.callback(launcher.unlink, missing_ok=True)
+        # 本体の差し替えは最後に行い、転送やランチャーの準備の失敗で前の版を失わない。
+        os.replace(staged, target)
         rollback.pop_all()
     return target
 
